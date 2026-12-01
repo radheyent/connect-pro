@@ -4,7 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { FolderOpen, FileText, IdCard, ExternalLink, Loader2 } from 'lucide-react';
+import { FolderOpen, FileText, IdCard, Paperclip, ExternalLink, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface DocRow {
@@ -21,6 +21,7 @@ const BUCKET = 'employee-docs';
 const SECTIONS: Array<{ type: string; title: string; icon: React.ElementType }> = [
   { type: 'offerLetter', title: 'Offer Letter', icon: FileText },
   { type: 'employeeId', title: 'Employee ID Card', icon: IdCard },
+  { type: 'otherFile', title: 'Other Documents (increment letter etc.)', icon: Paperclip },
 ];
 
 const fmtDate = (iso: string): string =>
