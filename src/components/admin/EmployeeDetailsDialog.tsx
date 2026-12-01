@@ -509,7 +509,7 @@ const EmployeeDetailsDialog: React.FC<{
                   {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Upload
                 </Button>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">PDF, JPG, PNG or Word. Maximum 10 MB. Offer Letter and ID Card are visible to the employee; Government ID and Other files are admin-only.</p>
+              <p className="mt-1 text-[11px] text-slate-500">PDF, JPG, PNG or Word. Maximum 10 MB. Offer Letter, ID Card and Other files (such as an increment letter) are visible to the employee. Government ID is admin-only.</p>
             </div>
 
             {DOC_TYPES.map(t => {
