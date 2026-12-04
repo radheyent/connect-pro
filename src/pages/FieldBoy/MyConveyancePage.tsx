@@ -8,7 +8,39 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import { MapPin, IndianRupee, Plus, ChevronDown, ChevronUp, Calculator, Car, AlertTriangle } from 'lucide-react';
+import {
+  MapPin, IndianRupee, Plus, ChevronDown, ChevronUp, ChevronLeft, ChevronRight,
+  Calculator, Car, AlertTriangle, Filter, Calendar, Search,
+} from 'lucide-react';
+
+/* ─────────────────────────────────────────────────────────────
+   Field Boy — My Conveyance (with filters + month-wise fetch)
+   File: src/pages/FieldBoy/MyConveyancePage.tsx
+   Drop-in replacement for the old file. No other file needs
+   changing: same route, same `field_expenses` table, same
+   Add Expense modal, budget check and credit breakdown.
+   Only the listing logic is new.
+
+   Filters (all server-side, so a long history stays fast):
+   1. Month       — <input type="month">, default = current month
+                    (+ "All months" toggle)
+   2. Date range  — From / To date (set karne par month ki jagah
+                    ye range use hoti hai)
+   3. Status      — All / Pending / Approved / Rejected
+   4. Search      — description / notes / lead (customer) name
+   5. Closure type — All / Ad-hoc / Closure-linked
+   6. Credit      — All / Credit collected / No credit
+   7. Amount range — conveyance ₹ min / max
+   8. Sort        — Date newest / oldest, Amount high→low,
+                    KM high→low
+   + Pagination (20 per page, server-side range + exact count)
+   + Summary cards (KM / Conveyance ₹ / Credit) for the
+     SELECTED month/range — not only the current month.
+   Budget check on submit still uses the CURRENT month's
+   usage, even when an old month is being viewed.
+   ───────────────────────────────────────────────────────────── */
+
+const PAGE_SIZE = 20;
 
 const EMPTY_FORM = {
   expense_date:      new Date().toISOString().split('T')[0],
@@ -25,6 +57,19 @@ const EMPTY_CREDIT = {
   other_description: '',
 };
 
+type CreditFilter = 'all' | 'with_credit' | 'no_credit';
+type SortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'km_desc';
+
+const currentMonth = () => new Date().toISOString().slice(0, 7);
+
+/** "2026-12" -> [startISO, endISO) for that calendar month. */
+const monthRange = (month: string): [string, string] => {
+  const [y, m] = month.split('-').map(Number);
+  return [new Date(y, m - 1, 1).toISOString(), new Date(y, m, 1).toISOString()];
+};
+
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 const StatusBadge = ({ s }: { s: string }) => {
   const map: Record<string, string> = {
     pending:  '🟡 Pending  — bg-yellow-100 text-yellow-800 border-yellow-200',
@@ -40,11 +85,33 @@ const MyConveyancePage: React.FC = () => {
   const [expenses,  setExpenses]  = useState<any[]>([]);
   const [leadMap,   setLeadMap]   = useState<Record<string, string>>({});
   const [loading,   setLoading]   = useState(true);
+  const [total,     setTotal]     = useState(0);
   const [saving,    setSaving]    = useState(false);
   const [kmRate,    setKmRate]    = useState(5);
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [statusFilter, setStatusFilter] = useState('all');
   const [expandedId,   setExpandedId]   = useState<string | null>(null);
+  const [closureTypes, setClosureTypes] = useState<string[]>([]);
+
+  // ── Filters ─────────────────────────────────────────────
+  const [month, setMonth] = useState(currentMonth());
+  const [allMonths, setAllMonths] = useState(false);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [closureFilter, setClosureFilter] = useState('all');
+  const [creditFilter, setCreditFilter] = useState<CreditFilter>('all');
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
+  const [sort, setSort] = useState<SortKey>('date_desc');
+  const [page, setPage] = useState(1);
+  const [showFilters, setShowFilters] = useState(false);
+
+  // ── Summary for the SELECTED period ─────────────────────
+  const [summary, setSummary] = useState({ totalKm: 0, totalConv: 0, totalCred: 0, usedBudget: 0 });
+  // ── Budget usage for the CURRENT month (submit validation) ──
+  const [currentMonthUsed, setCurrentMonthUsed] = useState(0);
 
   // Budget state
   const [monthlyBudget, setMonthlyBudget] = useState<number | null>(null);
@@ -60,22 +127,98 @@ const MyConveyancePage: React.FC = () => {
     [credit]
   );
 
+  // Effective date range: custom From/To wins, else selected month, else none.
+  const range = useMemo((): [string, string] | null => {
+    if (fromDate || toDate) {
+      const start = fromDate ? new Date(`${fromDate}T00:00:00`).toISOString() : new Date(2000, 0, 1).toISOString();
+      const end = toDate
+        ? new Date(new Date(`${toDate}T00:00:00`).getTime() + 24 * 60 * 60 * 1000).toISOString()
+        : new Date(2100, 0, 1).toISOString();
+      return [start, end];
+    }
+    if (allMonths) return null;
+    return monthRange(month);
+  }, [fromDate, toDate, allMonths, month]);
+
+  const periodLabel = useMemo(() => {
+    if (fromDate || toDate) return `${fromDate || '…'} to ${toDate || '…'}`;
+    if (allMonths) return 'All months';
+    return format(new Date(`${month}-01T00:00:00`), 'MMMM yyyy');
+  }, [fromDate, toDate, allMonths, month]);
+
+  const isCurrentMonthView = !fromDate && !toDate && !allMonths && month === currentMonth();
+
   const fetchData = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
-      const [expRes, setRes, budgetRes] = await Promise.all([
-        supabase.from('field_expenses')
-          .select('*')
-          .eq('field_boy_id', user.id)
-          .order('expense_date', { ascending: false }),
+      // ── Main list — server-side filters + pagination ──
+      let query = supabase.from('field_expenses').select('*', { count: 'exact' }).eq('field_boy_id', user.id);
+      if (range) query = query.gte('expense_date', range[0]).lt('expense_date', range[1]);
+      if (statusFilter !== 'all') query = query.eq('status', statusFilter);
+      if (closureFilter === 'adhoc') query = query.eq('closure_type', 'adhoc');
+      else if (closureFilter === 'closure') query = query.neq('closure_type', 'adhoc');
+      else if (closureFilter !== 'all') query = query.eq('closure_type', closureFilter);
+      if (creditFilter === 'with_credit') query = query.gt('credit_total', 0);
+      if (creditFilter === 'no_credit') query = query.eq('credit_total', 0);
+      if (minAmount) query = query.gte('conveyance_amount', parseFloat(minAmount) || 0);
+      if (maxAmount) query = query.lte('conveyance_amount', parseFloat(maxAmount) || 0);
+
+      const q = search.trim();
+      if (q) {
+        const safe = escapeLike(q);
+        // Lead (customer) name search: find matching lead ids first.
+        let leadIds: string[] = [];
+        try {
+          const { data: leadsData } = await supabase
+            .from('leads')
+            .select('id')
+            .ilike('name', `%${safe}%`)
+            .limit(100);
+          leadIds = (leadsData || []).map((l: any) => l.id);
+        } catch { /* fall back to description/notes only */ }
+        const orParts = [`description.ilike.%${safe}%`, `notes.ilike.%${safe}%`];
+        if (leadIds.length > 0) orParts.push(`lead_id.in.(${leadIds.join(',')})`);
+        query = query.or(orParts.join(','));
+      }
+
+      if (sort === 'date_asc') query = query.order('expense_date', { ascending: true });
+      else if (sort === 'amount_desc') query = query.order('conveyance_amount', { ascending: false });
+      else if (sort === 'km_desc') query = query.order('kilometres', { ascending: false });
+      else query = query.order('expense_date', { ascending: false });
+      query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
+
+      // ── Summary for selected period + current month (no pagination) ──
+      const summaryFor = async (r: [string, string] | null) => {
+        let s = supabase.from('field_expenses')
+          .select('kilometres,conveyance_amount,credit_total,status')
+          .eq('field_boy_id', user.id);
+        if (r) s = s.gte('expense_date', r[0]).lt('expense_date', r[1]);
+        const { data } = await s;
+        const rows = data || [];
+        const approved = rows.filter((e: any) => e.status === 'approved');
+        const forBudget = rows.filter((e: any) => e.status !== 'rejected');
+        return {
+          totalKm: approved.reduce((a: number, e: any) => a + (Number(e.kilometres) || 0), 0),
+          totalConv: approved.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
+          totalCred: approved.reduce((a: number, e: any) => a + (Number(e.credit_total) || 0), 0),
+          usedBudget: forBudget.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
+        };
+      };
+
+      const [expRes, setRes, budgetRes, periodSummary, currentSummary] = await Promise.all([
+        query,
         supabase.from('app_settings').select('value').eq('key', 'km_rate_per_km').single(),
-        // Try fetching budget — handle gracefully if table doesn't exist
         supabase.from('expense_budgets').select('monthly_limit,note').eq('user_id', user.id).maybeSingle(),
+        summaryFor(range),
+        summaryFor(monthRange(currentMonth())),
       ]);
 
       const data = expRes.data || [];
       setExpenses(data);
+      setTotal(expRes.count ?? 0);
+      setSummary(periodSummary);
+      setCurrentMonthUsed(currentSummary.usedBudget);
 
       const leadIds = [...new Set(data.map((e: any) => e.lead_id).filter(Boolean))];
       if (leadIds.length > 0) {
@@ -96,34 +239,67 @@ const MyConveyancePage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, range, statusFilter, closureFilter, creditFilter, minAmount, maxAmount, search, sort, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  // ── Summaries (approved + pending this month) ─────────────────────────────
-  const thisMonth = new Date().toISOString().slice(0, 7);
-  const { totalKm, totalConv, totalCred, usedBudget } = useMemo(() => {
-    const approved = expenses.filter(e => e.status === 'approved' && e.expense_date?.startsWith(thisMonth));
-    // Budget usage includes pending + approved (not rejected)
-    const forBudget = expenses.filter(e => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth));
-    return {
-      totalKm:    approved.reduce((s, e) => s + (Number(e.kilometres) || 0), 0),
-      totalConv:  approved.reduce((s, e) => s + (Number(e.conveyance_amount) || 0), 0),
-      totalCred:  approved.reduce((s, e) => s + (Number(e.credit_total) || 0), 0),
-      usedBudget: forBudget.reduce((s, e) => s + (Number(e.conveyance_amount) || 0), 0),
-    };
-  }, [expenses, thisMonth]);
+  // Distinct closure types (once)
+  useEffect(() => {
+    if (!user) return;
+    (async () => {
+      const { data } = await supabase
+        .from('field_expenses')
+        .select('closure_type')
+        .eq('field_boy_id', user.id)
+        .not('closure_type', 'is', null)
+        .limit(500);
+      setClosureTypes(Array.from(new Set((data || []).map((d: any) => String(d.closure_type)))).sort());
+    })();
+  }, [user]);
 
-  const budgetPct       = monthlyBudget ? Math.min(100, (usedBudget / monthlyBudget) * 100) : 0;
-  const overBudget      = monthlyBudget !== null && usedBudget >= monthlyBudget;
-  const remainingBudget = monthlyBudget !== null ? monthlyBudget - usedBudget : null;
+  // ── Budget (current month — for submit validation) ───────
+  const budgetPct       = monthlyBudget ? Math.min(100, (currentMonthUsed / monthlyBudget) * 100) : 0;
+  const overBudget      = monthlyBudget !== null && currentMonthUsed >= monthlyBudget;
+  const remainingBudget = monthlyBudget !== null ? monthlyBudget - currentMonthUsed : null;
 
-  const filtered = useMemo(() =>
-    statusFilter === 'all' ? expenses : expenses.filter(e => e.status === statusFilter),
-    [expenses, statusFilter]
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const activeFilterCount = useMemo(
+    () =>
+      [
+        statusFilter !== 'all',
+        closureFilter !== 'all',
+        creditFilter !== 'all',
+        !!search,
+        !!minAmount || !!maxAmount,
+        !!fromDate || !!toDate,
+        allMonths || month !== currentMonth(),
+      ].filter(Boolean).length,
+    [statusFilter, closureFilter, creditFilter, search, minAmount, maxAmount, fromDate, toDate, allMonths, month],
   );
 
-  // ── KM auto-fill ─────────────────────────────────────────────────────────
+  const resetFilters = () => {
+    setMonth(currentMonth());
+    setAllMonths(false);
+    setFromDate('');
+    setToDate('');
+    setStatusFilter('all');
+    setSearchInput('');
+    setSearch('');
+    setClosureFilter('all');
+    setCreditFilter('all');
+    setMinAmount('');
+    setMaxAmount('');
+    setSort('date_desc');
+    setPage(1);
+  };
+
+  const applySearch = () => {
+    setPage(1);
+    setSearch(searchInput);
+  };
+
+  // ── KM auto-fill ─────────────────────────────────────────
   const handleKmChange = (val: string) => {
     setForm(p => ({
       ...p,
@@ -139,16 +315,15 @@ const MyConveyancePage: React.FC = () => {
     setIsAddOpen(false);
   };
 
-  // ── Submit with budget check ───────────────────────────────────────────────
+  // ── Submit with budget check (current month) ─────────────
   const handleSubmit = async () => {
     if (!form.description.trim())              { toast.error('Description is required'); return; }
     if (!form.kilometres || parseFloat(form.kilometres) <= 0) { toast.error('Kilometres must be greater than 0'); return; }
     if (!form.conveyance_amount || parseFloat(form.conveyance_amount) < 0) { toast.error('Conveyance amount required'); return; }
     if (showCredit && creditTotal === 0)        { toast.error('Enter at least one credit amount'); return; }
 
-    // ── Budget validation ──────────────────────────────────────────────────
     const newAmount = parseFloat(form.conveyance_amount) || 0;
-    if (monthlyBudget !== null && (usedBudget + newAmount) > monthlyBudget) {
+    if (monthlyBudget !== null && (currentMonthUsed + newAmount) > monthlyBudget) {
       toast.error(
         `Expense limit exceeded. Your monthly budget is ₹${monthlyBudget.toFixed(0)} and you have ₹${Math.max(0, remainingBudget!).toFixed(0)} remaining. Please contact Admin.`,
         { duration: 7000 }
@@ -191,7 +366,7 @@ const MyConveyancePage: React.FC = () => {
 
   // Preview — would this exceed budget?
   const previewAmount   = parseFloat(form.conveyance_amount) || 0;
-  const wouldExceed     = monthlyBudget !== null && (usedBudget + previewAmount) > monthlyBudget;
+  const wouldExceed     = monthlyBudget !== null && (currentMonthUsed + previewAmount) > monthlyBudget;
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -200,7 +375,7 @@ const MyConveyancePage: React.FC = () => {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold dark:text-white">My Conveyance</h1>
-          <p className="text-xs text-slate-500 mt-0.5">This month — approved entries only in summary</p>
+          <p className="text-xs text-slate-500 mt-0.5">{periodLabel} — approved entries only in summary</p>
         </div>
         <Button
           onClick={() => { setForm(EMPTY_FORM); setCredit(EMPTY_CREDIT); setShowCredit(false); setIsAddOpen(true); }}
@@ -211,8 +386,8 @@ const MyConveyancePage: React.FC = () => {
         </Button>
       </div>
 
-      {/* Budget alert banner */}
-      {monthlyBudget !== null && (
+      {/* Budget alert banner — current month only */}
+      {monthlyBudget !== null && isCurrentMonthView && (
         <div className={`rounded-xl p-4 border flex items-start gap-3 ${
           overBudget
             ? 'bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-800'
@@ -228,7 +403,7 @@ const MyConveyancePage: React.FC = () => {
                 {budgetNote && <span className="text-xs text-slate-400 italic">— {budgetNote}</span>}
               </div>
               <span className={`text-sm font-black ${overBudget ? 'text-red-600' : 'text-blue-700 dark:text-blue-300'}`}>
-                ₹{usedBudget.toFixed(0)} / ₹{monthlyBudget.toFixed(0)}
+                ₹{currentMonthUsed.toFixed(0)} / ₹{monthlyBudget.toFixed(0)}
               </span>
             </div>
             <div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
@@ -246,12 +421,12 @@ const MyConveyancePage: React.FC = () => {
         </div>
       )}
 
-      {/* Summary cards */}
+      {/* Summary cards — selected month / range */}
       <div className="grid grid-cols-3 gap-3">
         {[
-          { label: 'Total KM (Month)', value: `${totalKm.toFixed(1)} km`, icon: Car,          color: 'text-blue-600',   bg: 'bg-blue-50 dark:bg-blue-950/30' },
-          { label: 'Conveyance ₹',     value: `₹${totalConv.toFixed(0)}`, icon: IndianRupee,  color: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-950/30' },
-          { label: 'Credit Collected', value: `₹${totalCred.toFixed(0)}`, icon: Calculator,   color: 'text-green-600',  bg: 'bg-green-50 dark:bg-green-950/30' },
+          { label: `Total KM (${periodLabel})`, value: `${summary.totalKm.toFixed(1)} km`, icon: Car,          color: 'text-blue-600',   bg: 'bg-blue-50 dark:bg-blue-950/30' },
+          { label: 'Conveyance ₹',     value: `₹${summary.totalConv.toFixed(0)}`, icon: IndianRupee,  color: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-950/30' },
+          { label: 'Credit Collected', value: `₹${summary.totalCred.toFixed(0)}`, icon: Calculator,   color: 'text-green-600',  bg: 'bg-green-50 dark:bg-green-950/30' },
         ].map(({ label, value, icon: Icon, color, bg }) => (
           <Card key={label} className={`border-0 ${bg}`}>
             <CardContent className="p-3 sm:p-4">
@@ -263,33 +438,158 @@ const MyConveyancePage: React.FC = () => {
         ))}
       </div>
 
-      {/* Filter */}
-      <div className="flex items-center gap-2">
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-40 h-8 text-xs"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Status</SelectItem>
-            <SelectItem value="pending">🟡 Pending</SelectItem>
-            <SelectItem value="approved">✅ Approved</SelectItem>
-            <SelectItem value="rejected">❌ Rejected</SelectItem>
-          </SelectContent>
-        </Select>
-        <span className="text-xs text-slate-400">{filtered.length} entries</span>
+      {/* Search + Filters toggle */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[200px]">
+          <Input
+            placeholder="Search description / lead name…"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
+            className="h-9 text-sm"
+          />
+        </div>
+        <Button size="sm" onClick={applySearch} className="h-9">
+          <Search className="h-4 w-4 mr-1" /> Search
+        </Button>
+        <Button
+          variant={showFilters ? 'default' : 'outline'}
+          size="sm"
+          onClick={() => setShowFilters((v) => !v)}
+          className="h-9 gap-2"
+        >
+          <Filter className="h-4 w-4" /> Filters
+          {activeFilterCount > 0 && (
+            <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
+          )}
+        </Button>
+        <Button variant="outline" size="sm" onClick={fetchData} className="h-9" title="Refresh">
+          Refresh
+        </Button>
+        <span className="text-xs text-slate-400 ml-auto">{total} entries · Page {page} of {totalPages}</span>
       </div>
+
+      {/* Filters panel */}
+      {showFilters && (
+        <Card>
+          <CardContent className="p-4 space-y-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              {/* Month */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 flex items-center gap-1">
+                  <Calendar className="h-3 w-3" /> Month
+                </label>
+                <Input
+                  type="month"
+                  value={month}
+                  disabled={allMonths || !!fromDate || !!toDate}
+                  onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setPage(1); } }}
+                />
+                <label className="flex items-center gap-2 mt-2 text-xs text-slate-600">
+                  <input type="checkbox" checked={allMonths} onChange={(e) => { setAllMonths(e.target.checked); setPage(1); }} />
+                  All months
+                </label>
+              </div>
+
+              {/* Date range */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 block">From date</label>
+                <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} />
+                <label className="text-xs font-medium text-slate-600 mb-1 mt-2 block">To date</label>
+                <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} />
+                <p className="text-[11px] text-slate-400 mt-1">Set karne par month ki jagah ye range chalegi.</p>
+              </div>
+
+              {/* Status */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 block">Status</label>
+                <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(1); }}>
+                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="pending">🟡 Pending</SelectItem>
+                    <SelectItem value="approved">✅ Approved</SelectItem>
+                    <SelectItem value="rejected">❌ Rejected</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Closure type */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 block">Type</label>
+                <select
+                  value={closureFilter}
+                  onChange={(e) => { setClosureFilter(e.target.value); setPage(1); }}
+                  className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+                >
+                  <option value="all">All types</option>
+                  <option value="adhoc">Ad-hoc</option>
+                  <option value="closure">Closure-linked</option>
+                  {closureTypes.filter((t) => t !== 'adhoc').map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Credit */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 block">Credit</label>
+                <select
+                  value={creditFilter}
+                  onChange={(e) => { setCreditFilter(e.target.value as CreditFilter); setPage(1); }}
+                  className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+                >
+                  <option value="all">All</option>
+                  <option value="with_credit">Credit collected</option>
+                  <option value="no_credit">No credit</option>
+                </select>
+              </div>
+
+              {/* Amount range */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 block">Conveyance ₹ (min – max)</label>
+                <div className="flex gap-2">
+                  <Input type="number" min="0" placeholder="Min" value={minAmount} onChange={(e) => { setMinAmount(e.target.value); setPage(1); }} />
+                  <Input type="number" min="0" placeholder="Max" value={maxAmount} onChange={(e) => { setMaxAmount(e.target.value); setPage(1); }} />
+                </div>
+              </div>
+
+              {/* Sort */}
+              <div>
+                <label className="text-xs font-medium text-slate-600 mb-1 block">Sort by</label>
+                <select
+                  value={sort}
+                  onChange={(e) => { setSort(e.target.value as SortKey); setPage(1); }}
+                  className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+                >
+                  <option value="date_desc">Date — newest first</option>
+                  <option value="date_asc">Date — oldest first</option>
+                  <option value="amount_desc">Amount — high to low</option>
+                  <option value="km_desc">KM — high to low</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <Button variant="outline" size="sm" onClick={resetFilters}>Clear all filters</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* List */}
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
           <div className="py-12 text-center text-slate-400">Loading...</div>
-        ) : filtered.length === 0 ? (
+        ) : expenses.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             <MapPin className="h-8 w-8 text-slate-300 mx-auto" />
-            <p className="text-slate-400 text-sm">No expenses found</p>
-            <p className="text-slate-300 text-xs">Add your first expense above</p>
+            <p className="text-slate-400 text-sm">No expenses found for these filters</p>
+            <p className="text-slate-300 text-xs">Try another month, or Clear all filters</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-700">
-            {filtered.map(exp => {
+            {expenses.map(exp => {
               const isExpanded = expandedId === exp.id;
               const hasCredit  = Number(exp.credit_total) > 0;
               return (
@@ -362,6 +662,19 @@ const MyConveyancePage: React.FC = () => {
         )}
       </div>
 
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between">
+          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+            <ChevronLeft className="h-4 w-4 mr-1" /> Previous
+          </Button>
+          <span className="text-xs text-slate-400">Page {page} of {totalPages} ({total} entries)</span>
+          <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+            Next <ChevronRight className="h-4 w-4 ml-1" />
+          </Button>
+        </div>
+      )}
+
       {/* ── Add Expense Modal ── */}
       <Dialog open={isAddOpen} onOpenChange={v => { if (!v && !saving) resetAndClose(); }}>
         <DialogContent className="sm:max-w-[460px] max-h-[90vh] overflow-y-auto">
@@ -372,7 +685,6 @@ const MyConveyancePage: React.FC = () => {
             </DialogTitle>
           </DialogHeader>
 
-          {/* Budget warning inside modal */}
           {monthlyBudget !== null && (
             <div className={`rounded-lg p-3 text-xs flex items-center gap-2 ${
               overBudget
@@ -384,11 +696,10 @@ const MyConveyancePage: React.FC = () => {
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               {overBudget
                 ? 'Budget limit reached. Cannot submit new expenses.'
-                : `Budget: ₹${usedBudget.toFixed(0)} used of ₹${monthlyBudget.toFixed(0)} — ₹${remainingBudget!.toFixed(0)} remaining`}
+                : `Budget: ₹${currentMonthUsed.toFixed(0)} used of ₹${monthlyBudget.toFixed(0)} — ₹${remainingBudget!.toFixed(0)} remaining`}
             </div>
           )}
 
-          {/* Real-time budget preview */}
           {monthlyBudget !== null && previewAmount > 0 && (
             <div className={`rounded-lg p-2.5 text-xs flex items-center gap-2 ${
               wouldExceed
@@ -396,8 +707,8 @@ const MyConveyancePage: React.FC = () => {
                 : 'bg-green-50 border border-green-200 text-green-700'
             }`}>
               {wouldExceed
-                ? `⚠️ This expense of ₹${previewAmount.toFixed(0)} would exceed your budget by ₹${((usedBudget + previewAmount) - monthlyBudget).toFixed(0)}`
-                : `✅ After this: ₹${(usedBudget + previewAmount).toFixed(0)} of ₹${monthlyBudget.toFixed(0)}`}
+                ? `⚠️ This expense of ₹${previewAmount.toFixed(0)} would exceed your budget by ₹${((currentMonthUsed + previewAmount) - monthlyBudget).toFixed(0)}`
+                : `✅ After this: ₹${(currentMonthUsed + previewAmount).toFixed(0)} of ₹${monthlyBudget.toFixed(0)}`}
             </div>
           )}
 
@@ -446,7 +757,6 @@ const MyConveyancePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Credit toggle */}
             <button
               type="button"
               onClick={() => setShowCredit(v => !v)}
