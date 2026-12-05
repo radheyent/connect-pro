@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { BellRing, Target, Check } from 'lucide-react';
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesTabs,
-  SalesNotConfigured, SalesTableSkeleton, formatSaleDate,
+  SalesNotConfigured, SalesTableSkeleton, formatSaleDate, formatSaleDateShort,
 } from '@/components/sales/SalesUi';
 import { useSalesEmployees } from '@/components/sales/salesAdminShared';
 
@@ -224,11 +224,11 @@ const SalesFollowUpsPage: React.FC = () => {
                     const overdue = !!r.follow_up_date && r.follow_up_date < todayLocal();
                     return (
                       <tr key={r.id} className={`border-b border-slate-100 dark:border-slate-800 last:border-0 ${overdue ? 'bg-red-50/70 dark:bg-red-950/20' : 'odd:bg-slate-50/60 dark:odd:bg-slate-800/30'}`}>
-                        <td className={`py-2 pr-2 whitespace-nowrap font-semibold tabular-nums ${overdue ? 'text-red-700 dark:text-red-400' : ''}`}>
-                          {formatSaleDate(r.follow_up_date || '')}
+                        <td className={`py-2 pr-2 whitespace-nowrap font-semibold tabular-nums ${overdue ? 'text-red-700 dark:text-red-400' : ''}`} title={formatSaleDate(r.follow_up_date || '')}>
+                          {formatSaleDateShort(r.follow_up_date || '')}
                           {overdue && <span className="ml-2 text-[10px] font-bold uppercase">Overdue</span>}
                         </td>
-                        <td className="py-2 pr-2 whitespace-nowrap tabular-nums">{formatSaleDate(r.sale_date)}</td>
+                        <td className="py-2 pr-2 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
                         <td className="py-2 pr-2 font-medium">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                         <td className="py-2 pr-2">{empLabel(r)}</td>
                         <td className="py-2 pr-2">{r.closed_by || '—'}</td>

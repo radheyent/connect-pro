@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search } from 'lucide-react';
 import {
   SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
-  ActivationBadge, MoneyCell, formatSaleDate,
+  ActivationBadge, MoneyCell, formatSaleDate, formatSaleDateShort,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -607,7 +607,7 @@ const SalesUploadPage: React.FC = () => {
                 <tbody>
                   {filteredPreview.slice(0, 10).map((r, i) => (
                     <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
-                      <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
+                      <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
                       <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}{(() => { const e = employees.find((x) => x.id === r.employee_id); return e && e.is_active === false ? ' (Disabled)' : ''; })()}</td>
                       <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
                       <td className="py-1.5 pr-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>

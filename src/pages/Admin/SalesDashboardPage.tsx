@@ -17,7 +17,7 @@ import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesR
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats, SalesTabs,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
-  downloadSalesCsv, StatusBadge,
+  formatSaleDateShort, downloadSalesCsv, StatusBadge,
 } from '@/components/sales/SalesUi';
 import {
   currentMonth, monthRange, escapeLike, emptyStatus,
@@ -226,7 +226,7 @@ const SalesDashboardPage: React.FC = () => {
 
   const handleDelete = async (r: SalesRecord) => {
     // Same confirm pattern as AdminAttendancePage delete.
-    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${r.sale_date}, expense ₹${Number(r.expense || 0)} / credit ₹${Number(r.credit || 0)}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${formatSaleDate(r.sale_date)}, expense ₹${Number(r.expense || 0)} / credit ₹${Number(r.credit || 0)}? This cannot be undone.`)) return;
     try {
       const { error } = await supabaseSales.from('sales_records').delete().eq('id', r.id);
       if (error) throw error;
@@ -474,7 +474,7 @@ const SalesDashboardPage: React.FC = () => {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
-                    <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
+                    <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
                     <td className="py-2.5 px-3 font-medium">{empLabel(r)}</td>
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
                     <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
@@ -525,7 +525,7 @@ const SalesDashboardPage: React.FC = () => {
           <DialogHeader>
             <DialogTitle>Edit Sale</DialogTitle>
             <DialogDescription>
-              {editingRow ? `${editingRow.customer_name || ''} (${editingRow.customer_phone || ''}) — ${editingRow.sale_date}` : ''}
+              {editingRow ? `${editingRow.customer_name || ''} (${editingRow.customer_phone || ''}) — ${formatSaleDate(editingRow.sale_date)}` : ''}
             </DialogDescription>
           </DialogHeader>
           {editingRow && (
