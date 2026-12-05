@@ -75,7 +75,7 @@ const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'activation_type', label: 'ActivationType (MNP / New / P2P)' },
   { value: 'remarks', label: 'Remarks' },
   { value: 'final_remarks', label: 'Final Remarks' },
-  { value: 'expense', label: 'Expense — Visit charge (₹, hamesha 0 ya zyada; -100 → 100)' },
+  { value: 'expense', label: 'Expense — Visit charge (₹, always 0 or more; -100 → 100)' },
   { value: 'revenue_remarks', label: 'Expense Remarks' },
 ];
 
@@ -570,14 +570,13 @@ const SalesUploadPage: React.FC = () => {
               </p>
             )}
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Credit 0 — sheet mein nahi hai: the sheet has no collected-amount column, so every
-              uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit.
+              Credit 0 — not in the sheet: the sheet has no collected-amount column, so every uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit.
             </p>
             {preview.some((r) => (r as any).expenseConverted && !r.skipNote) && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                Minus nahi chalega — purani sheet ki −100 wali rows Expense 100 ban jayengi
-                (Dr/Cr alag hain, isliye koi minus amount nahi hoga).
+                Negative values are not allowed — old sheet rows of −100 become Expense 100
+                (Dr/Cr are separate, so there are no minus amounts).
               </p>
             )}
             {preview.some((r) => r.monthMismatch && !r.skipNote) && (
@@ -590,9 +589,7 @@ const SalesUploadPage: React.FC = () => {
             {preview.some((r) => r.duplicateOf && !r.skipNote) && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {preview.filter((r) => r.duplicateOf && !r.skipNote).length} rows mein ye customer phone
-                pehle se hai (date / employee / activation type pill mein hai) — ye rows phir bhi upload
-                hongi; sirf bilkul same sale (same employee + date + phone + expense) skip hoti hai.
+                {preview.filter((r) => r.duplicateOf && !r.skipNote).length} rows have a customer phone that already exists (see the date / employee / activation type in the pill) — these rows will still be uploaded; only an exactly identical sale (same employee + date + phone + expense) is skipped.
               </p>
             )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
@@ -621,7 +618,7 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5">{r.skipNote
                         ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>
                         : r.duplicateOf
-                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" title="Ye phone pehle se hai — row phir bhi upload hogi (sirf bilkul same sale skip hoti hai)">Duplicate phone — pehle se hai: {r.duplicateOf.sale_date}, {r.duplicateOf.employee_name || 'Unknown'}, {r.duplicateOf.activation_type || '—'}</span>
+                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" title="This phone already exists — the row will still be uploaded (only an exactly identical sale is skipped)">Duplicate phone — already exists: {r.duplicateOf.sale_date}, {r.duplicateOf.employee_name || 'Unknown'}, {r.duplicateOf.activation_type || '—'}</span>
                           : r.monthMismatch
                             ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
                             : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>

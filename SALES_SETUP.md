@@ -78,8 +78,7 @@ tab at a time** — month = the tab name:
    in the app. No Reason column either (dropped per Ricky).
    There is also **no Credit column** in the sheet — the collected
    amount is never in the uploaded data, so every uploaded row gets
-   `credit = 0` and the preview says so ("Credit 0 — sheet mein
-   nahi hai"). Credit is entered later, per sale, in Add Sale / Edit.
+   `credit = 0` and the preview says so ("Credit 0 — not in the sheet"). Credit is entered later, per sale, in Add Sale / Edit.
    Columns left as "Ignore" are kept verbatim in the row's `raw`
    JSONB, not lost.
 6. **Preview** the first 10 rows. Check the Result column.
@@ -145,11 +144,11 @@ The sheet has **no employee code or email column — name only**.
     pick the date (defaults to today), employee (searchable dropdown —
     type a name or EMP code to filter the list), Closed By (field boy),
     customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
-    Expense — Visit charge (hamesha 0 ya zyada — minus nahi chalega) and Credit — agar collect hua ho
+    Expense — Visit charge (always 0 or more — no negative values) and Credit — if collected
     (amount collected from the customer, 0 if nothing collected). Month is derived from the
     date, so a sale added today lands in this month. After saving, date + employee
     + Closed By stay filled, so the next sale is fast to add. Saving the
-    same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
+    the same sale twice is blocked by the duplicate guard ("This sale already exists").
   - **Upload Sales** tab — see step 4 above (month-wise .xlsx/.csv upload).
     The preview table has its own search box (customer / employee /
     phone / Closed By / activation / remarks) to find rows before uploading.
@@ -183,8 +182,8 @@ The sheet has **no employee code or email column — name only**.
   — only their own sales, always. Same as the admin view: month /
   date-range / Closed By / ActivationType filters, search, expense
   remarks shown, and Export CSV (own rows only). No edit/delete.
-  The summary cards show **"Aapka Expense (Visit charge)"** and
-  **"Aapka Credit (Collected)"** — their own totals for the period.
+  The summary cards show **"My Expense (Visit charge)"** and
+  **"My Credit (Collected)"** — their own totals for the period.
 
 ## 5.1 How sale status is derived (no status column)
 
@@ -223,7 +222,7 @@ totals, month-wise stats and CSV export all show **Expense**
 Dr/Cr are separate, so a minus amount never appears: an old
 sheet's **-100 becomes Expense 100 on upload** (the preview
 says so), the Add Sale / Edit form rejects a negative with
-"Minus nahi chalega", and the database enforces it with
+"Negative values are not allowed", and the database enforces it with
 `CHECK (expense >= 0)` / `CHECK (credit >= 0)` — the migration
 block in `sales-setup.sql` first converts any already-stored
 negative values with `ABS()` before adding the checks.
@@ -231,7 +230,7 @@ negative values with `ABS()` before adding the checks.
 | Field | Meaning | Where it comes from |
 |---|---|---|
 | `expense` | Visit charge for the sale (always >= 0; old -100 → 100) | Sheet's Revenue column on upload; Expense field in Add Sale / Edit |
-| `credit` | Amount collected from the customer | **Not in the sheet** — 0 on upload; entered in Add Sale / Edit ("Credit — agar collect hua ho") |
+| `credit` | Amount collected from the customer | **Not in the sheet** — 0 on upload; entered in Add Sale / Edit ("Credit — if collected") |
 | `revenue_remarks` | Note about the visit charge | Sheet's "Revenue Remakrs" column; shown in the UI as **"Expense Remarks"** (DB column name unchanged, so old rows keep working) |
 | `revenue` (legacy) | Old visit-charge values, kept only for backward compatibility | Never shown in the UI; every Add / Edit / Upload write sets `revenue = expense` |
 
@@ -240,8 +239,8 @@ negative values with `ABS()` before adding the checks.
 / credit values per field boy by the "Closed By" name on each sale
 (total Expense, total Credit, and Credit pending = credit 0 and
 status Confirm or Pending). My Sales still shows each field boy his
-own Expense and Credit totals ("Aapka Expense (Visit charge)" /
-"Aapka Credit (Collected)"). No expenses page was built in this
+own Expense and Credit totals ("My Expense (Visit charge)" /
+"My Credit (Collected)"). No expenses page was built in this
 change and `field_expenses` was not touched.
 
 ## 6. The honest RLS limitation
@@ -309,7 +308,7 @@ more than once). New projects get everything from the main script.
 - **RULE — achieved = ALL of the employee's sales with
   `sale_date = today`, every status counts (Cancelled too).**
   The rule is written in the UI next to the table.
-- The employee sees it on My Sales as **"Aaj ka target: X me se Y"**
+- The employee sees it on My Sales as **"Today's target: X of Y"**
   with the same progress bar (own sales only).
 
 ### 8.3 Field Boy Collection (grouped by Closed By)
@@ -334,11 +333,11 @@ more than once). New projects get everything from the main script.
 
 - When a phone number is typed in Add Sale / Edit, the form checks
   `sales_records` by `customer_phone` (any month). If it already
-  exists, an amber warning appears: **"Ye customer pehle se hai —
+  exists, an amber warning appears: **"This customer already exists —
   \<date\>, \<employee\>, \<activation_type\>"** with the most
   recent existing row's details.
 - Saving is still allowed — admin's choice — but only after
-  ticking **"Phir bhi save karo"** under the warning. In Edit mode
+  ticking **"Save anyway"** under the warning. In Edit mode
   the row being edited is not its own duplicate.
 - In the **Upload preview**, rows whose phone already exists get
   an amber **"Duplicate phone"** pill with the same existing-row
@@ -357,7 +356,7 @@ more than once). New projects get everything from the main script.
   admin sets any rate.
 - Admin sets the per-sale rate for MNP / New / P2P from the Reports
   tab (`/admin/sales/reports`, "Incentive Rates" — one input per type + Save).
-- **RULE — Incentive sirf Confirm sales par milta hai:**
+- **RULE — Incentive is paid only on Confirm sales:**
   incentive = (Confirm MNP × MNP rate) + (Confirm New × New rate)
   + (Confirm P2P × P2P rate). Cancel / Rejected / Pending earn
   nothing. The note is shown in the UI ("Incentive sirf Confirm

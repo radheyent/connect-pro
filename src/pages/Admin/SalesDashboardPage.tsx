@@ -188,7 +188,7 @@ const SalesDashboardPage: React.FC = () => {
   const handleSaveEdit = async (v: SalesFormValues) => {
     if (!editingRow) return;
     const emp = employees.find((e) => e.id === v.employee_id);
-    if (!emp) { toast.error('Employee chuno'); return; }
+    if (!emp) { toast.error('Select an employee'); return; }
     setSavingEdit(true);
     try {
       const { error } = await supabaseSales
@@ -214,11 +214,11 @@ const SalesDashboardPage: React.FC = () => {
         })
         .eq('id', editingRow.id);
       if (error) throw error;
-      toast.success('Sale update ho gaya');
+      toast.success('Sale updated');
       setEditingRow(null);
       fetchData();
     } catch (e: any) {
-      toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Update failed: ' + (e?.message || 'unknown error'));
     } finally {
       setSavingEdit(false);
     }
@@ -230,10 +230,10 @@ const SalesDashboardPage: React.FC = () => {
     try {
       const { error } = await supabaseSales.from('sales_records').delete().eq('id', r.id);
       if (error) throw error;
-      toast.success('Sale delete ho gaya');
+      toast.success('Sale deleted');
       fetchData();
     } catch (e: any) {
-      toast.error('Delete nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Delete failed: ' + (e?.message || 'unknown error'));
     }
   };
 
@@ -262,12 +262,12 @@ const SalesDashboardPage: React.FC = () => {
         if ((data || []).length < 1000) break;
         from += 1000;
       }
-      if (all.length === 0) { toast.error('Export ke liye koi sale nahi hai'); return; }
+      if (all.length === 0) { toast.error('No sales to export'); return; }
       const stamp = (fromDate || toDate) ? `${fromDate || 'start'}_to_${toDate || 'end'}` : allMonths ? 'all-months' : month;
       downloadSalesCsv(`sales-${stamp}.csv`, all, empLabel);
-      toast.success(`${all.length} sales export ho gayi (CSV)`);
+      toast.success(`${all.length} sales exported (CSV)`);
     } catch (e: any) {
-      toast.error('Export nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Export failed: ' + (e?.message || 'unknown error'));
     } finally {
       setExporting(false);
     }

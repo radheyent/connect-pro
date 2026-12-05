@@ -84,7 +84,7 @@ const SalesEntryPage: React.FC = () => {
 
   const handleSave = async (v: SalesFormValues) => {
     const selectedEmp = employees.find((e) => e.id === v.employee_id) || null;
-    if (!selectedEmp) { toast.error('Employee chuno'); return; }
+    if (!selectedEmp) { toast.error('Select an employee'); return; }
     const month = v.sale_date.slice(0, 7); // YYYY-MM, derived from the date
     const [y, m] = month.split('-');
     const sourceSheet = `Manual — ${MONTH_NAMES[parseInt(m, 10) - 1]} ${y}`;
@@ -117,21 +117,21 @@ const SalesEntryPage: React.FC = () => {
         // Duplicate guard (unique index on employee_id + sale_date +
         // customer_phone + expense) — same sale already saved.
         if ((error as any).code === '23505' || /duplicate/i.test(error.message)) {
-          toast.error('Ye sale pehle se hai — same employee, date, customer phone aur expense pehle se save hai.');
+          toast.error('This sale already exists — the same employee, date, customer phone and expense are already saved.');
         } else {
-          toast.error('Save nahi hua: ' + error.message);
+          toast.error('Save failed: ' + error.message);
         }
         return;
       }
       setLastSaved(`${selectedEmp.name} — ${v.customer_name} (${v.customer_phone}), ${v.activation_type}, expense ₹${v.expense} / credit ₹${v.credit} on ${v.sale_date}`);
-      toast.success('Sale save ho gaya');
+      toast.success('Sale saved');
       // Keep date + employee + closed by for the next entry.
       setSaleDate(v.sale_date);
       setEmployeeId(v.employee_id);
       setClosedBy(v.closed_by);
       setFormKey((k) => k + 1); // clears customer/amount/remarks in the form
     } catch (e: any) {
-      toast.error('Save nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Save failed: ' + (e?.message || 'unknown error'));
     } finally {
       setSaving(false);
     }
@@ -185,7 +185,7 @@ const SalesEntryPage: React.FC = () => {
       />
 
       <p className="text-[11px] text-slate-400">
-        Save karne ke baad date, employee aur Closed By wahi rehte hain — agla sale turant daal sakte ho.
+        After saving, the date, employee and Closed By stay filled — so you can enter the next sale right away.
       </p>
     </div>
   );
