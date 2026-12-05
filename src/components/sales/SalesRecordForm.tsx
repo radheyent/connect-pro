@@ -15,8 +15,8 @@ import { ACTIVATION_TYPES, supabaseSales } from '@/lib/supabaseSales';
      Date | Employee | Closed By | CustomerName | CustomerNo |
      ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) |
      Remarks | Final Remarks | Expense (visit charge) | Credit
-     (amount collected from the customer — NOT in the sheet,
-     entered here) | Expense Remarks (DB column revenue_remarks).
+     (amount collected from the customer — also in the sheet's
+     Credit column on upload, or entered here) | Expense Remarks (DB column revenue_remarks).
    Expense and Credit are ALWAYS >= 0 — Dr/Cr are separate,
    so there are NO negative amounts anywhere in Sales
    (no -100). A negative typed here is rejected with an error.

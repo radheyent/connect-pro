@@ -25,9 +25,11 @@ import {
      ActivationType | Remarks | Final Remarks | the sheet's
      visit-charge column (it maps to Expense here) | the
      visit-charge remarks column (maps to Expense Remarks).
-     Credit is NOT in the sheet: every uploaded row gets
+     Credit comes from the sheet's Credit column when the file
+     has one (map it in Step 2 — "Credit — Collected (₹)"); if
+     the file has no Credit column, every uploaded row gets
      credit = 0 (see sheetRowToExpenseCredit in
-     src/lib/supabaseSales.ts); it is entered later in
+     src/lib/supabaseSales.ts) and it is entered later in
      Add Sale / Edit.
      1. Export ONE month tab to .xlsx / .csv (one month at a time)
      2. Pick that month (YYYY-MM) + the sheet/tab name
@@ -63,7 +65,7 @@ import {
 type FieldKey =
   | 'sale_date' | 'employee_name' | 'closed_by' | 'customer_name'
   | 'customer_phone' | 'activation_type' | 'remarks' | 'final_remarks'
-  | 'expense' | 'revenue_remarks' | 'ignore';
+  | 'expense' | 'credit' | 'revenue_remarks' | 'ignore';
 
 const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'ignore', label: '— Ignore this column —' },
@@ -76,6 +78,7 @@ const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'remarks', label: 'Remarks' },
   { value: 'final_remarks', label: 'Final Remarks' },
   { value: 'expense', label: 'Expense — Visit charge (₹, always 0 or more; -100 → 100)' },
+  { value: 'credit', label: 'Credit — Collected (₹, always 0 or more)' },
   { value: 'revenue_remarks', label: 'Expense Remarks' },
 ];
 
@@ -86,7 +89,7 @@ const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
     column | the visit-charge remarks column. "Final Remarks" is
     checked before "Remarks", and the remarks column before the
     amount column. The sheet's visit-charge column maps to Expense;
-    Credit is not in the sheet (always 0 on upload). */
+    the sheet's Credit column (when present) maps to Credit. */
 const guessField = (header: string): FieldKey => {
   const h = header.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (h === 'date' || h === 'saledate') return 'sale_date';
@@ -98,6 +101,7 @@ const guessField = (header: string): FieldKey => {
   if (h === 'finalremarks') return 'final_remarks';
   if (h === 'remarks') return 'remarks';
   if (h === 'revenueremakrs' || h === 'revenueremarks') return 'revenue_remarks';
+  if (h === 'credit' || h === 'creditcollected' || h === 'collected' || h === 'creditamount' || h === 'amountcollected') return 'credit';
   if (h === 'revenue') return 'expense'; // sheet's visit-charge column -> Expense
   // Fallbacks for differently-worded exports of the same sheet.
   if (/date/.test(h)) return 'sale_date';
@@ -107,6 +111,7 @@ const guessField = (header: string): FieldKey => {
   if (/phone|mobile|contact|number/.test(h)) return 'customer_phone';
   if (/activation/.test(h)) return 'activation_type';
   if (/final/.test(h)) return 'final_remarks';
+  if (/credit|collected/.test(h)) return 'credit';
   if (/remark/.test(h)) return 'remarks';
   if (/revenue/.test(h)) return 'expense'; // sheet's visit-charge column -> Expense
   return 'ignore';
@@ -145,7 +150,9 @@ interface PreviewRow {
   remarks: string;
   final_remarks: string;
   expense: number; // visit charge — from the sheet's visit-charge column
-  credit: number; // always 0 on upload — the sheet has no collected-amount column
+  credit: number; // amount collected — from the sheet's Credit column when mapped, else 0
+  expenseConverted: boolean; // a negative Expense in the sheet was converted to positive
+  creditConverted: boolean; // a negative Credit in the sheet was converted to positive
   revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
   raw: Record<string, unknown>;
   skipNote?: string;
@@ -322,12 +329,14 @@ const SalesUploadPage: React.FC = () => {
         remarks: String(get('remarks') ?? '').trim(),
         final_remarks: String(get('final_remarks') ?? '').trim(),
         duplicateOf,
-        // Sheet visit-charge column -> Expense, Credit = 0
-        // (sheetRowToExpenseCredit — the sheet has no Credit column).
-        // NO negative amounts in Sales: an old sheet's -100 becomes
-        // Expense 100 (Dr/Cr are separate), flagged below.
-        ...sheetRowToExpenseCredit(get('expense')),
+        // Sheet visit-charge column -> Expense, sheet Credit column
+        // -> Credit (0 when the file has no Credit column — see
+        // sheetRowToExpenseCredit). NO negative amounts in Sales:
+        // an old sheet's -100 becomes Expense 100 (Dr/Cr are
+        // separate), flagged below.
+        ...sheetRowToExpenseCredit(get('expense'), get('credit')),
         expenseConverted: parseFloat(String(get('expense') ?? '').replace(/[₹,\s]/g, '')) < 0,
+        creditConverted: parseFloat(String(get('credit') ?? '').replace(/[₹,\s]/g, '')) < 0,
         revenue_remarks: String(get('revenue_remarks') ?? '').trim(),
         raw,
         skipNote,
@@ -339,6 +348,14 @@ const SalesUploadPage: React.FC = () => {
     ok: preview.filter((r) => !r.skipNote).length,
     skipped: preview.filter((r) => r.skipNote).length,
   }), [preview]);
+
+  // True when a sheet column is mapped to Credit — only then does
+  // the preview show real Credit values; otherwise every row gets
+  // Credit 0 (old files without a Credit column keep working).
+  const hasCreditColumn = useMemo(
+    () => headers.some((h) => mapping[h] === 'credit'),
+    [headers, mapping],
+  );
 
   // Preview rows matching the preview search (first 10 shown).
   const filteredPreview = useMemo(() => {
@@ -394,7 +411,7 @@ const SalesUploadPage: React.FC = () => {
           remarks: r.remarks || null,
           final_remarks: r.final_remarks || null,
           expense: r.expense,
-          credit: r.credit, // always 0 on upload — the sheet has no Credit column
+          credit: r.credit, // from the sheet's Credit column when mapped, else 0
           revenue: r.expense, // legacy column kept for old rows — never shown in the UI
           revenue_remarks: r.revenue_remarks || null,
           source_sheet: sourceSheet || null,
@@ -499,8 +516,8 @@ const SalesUploadPage: React.FC = () => {
           )}
           <p className="text-[11px] text-slate-400">
             Columns: Date | Employee | Closed By | CustomerName | CustomerNo | ActivationType | Remarks |
-            Final Remarks | Expense (visit charge) | Expense Remarks. Credit is not in the sheet —
-            every uploaded row gets Credit 0; enter it later in Add Sale / Edit. Employees are matched by name
+            Final Remarks | Expense (visit charge) | Credit (collected) | Expense Remarks. If the file has no
+            Credit column, every uploaded row gets Credit 0; enter it later in Add Sale / Edit. Employees are matched by name
             ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) — unmatched rows are skipped,
             never guessed. "Closed By" is kept as a name only. For a single sale today, use{' '}
             <Link to="/admin/sales/entry" className="text-blue-600 underline">Add Sale</Link> instead.
@@ -569,14 +586,20 @@ const SalesUploadPage: React.FC = () => {
                 Upload {sheetNames.slice(1).join(', ')} separately.
               </p>
             )}
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Credit 0 — not in the sheet: the sheet has no collected-amount column, so every uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit.
-            </p>
-            {preview.some((r) => (r as any).expenseConverted && !r.skipNote) && (
+            {!hasCreditColumn ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No Credit column in this file — every uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit, or add a Credit column to the sheet and re-upload.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Credit is read from the sheet's Credit column — rows with no value get Credit 0.
+              </p>
+            )}
+            {preview.some((r) => (r.expenseConverted || r.creditConverted) && !r.skipNote) && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 Negative values are not allowed — old sheet rows of −100 become Expense 100
-                (Dr/Cr are separate, so there are no minus amounts).
+                (and a negative Credit becomes positive the same way — Dr/Cr are separate, so there are no minus amounts).
               </p>
             )}
             {preview.some((r) => r.monthMismatch && !r.skipNote) && (

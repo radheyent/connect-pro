@@ -58,7 +58,7 @@ export interface SalesRecord {
   /** Visit charge — always >= 0. Expense and Credit are separate
       (Dr/Cr), so there are NO negative amounts anywhere in Sales. */
   expense?: number | null;
-  /** Amount collected from the customer. The sheet has no such column, so 0 on upload; entered later in Add Sale / Edit. */
+  /** Amount collected from the customer. Read from the sheet's Credit column on upload when the file has one (else 0); entered in Add Sale / Edit. */
   credit?: number | null;
   /**
    * LEGACY / HIDDEN — kept only for rows uploaded before the
@@ -117,17 +117,26 @@ export const ACTIVATION_TYPES = ['MNP', 'New', 'P2P'] as const; // P2P = prepaid
 
 /* ── SHEET ROW → EXPENSE / CREDIT ─────────────────────────────
    The sheet's visit-charge column (0, 100, and -100 in old
-   sheets) IS the visit charge, so it maps to `expense`. There
-   are NO negative amounts in Sales — Expense and Credit are
-   separate (Dr/Cr) — so a negative sheet value is converted
-   with Math.abs: -100 → Expense 100, Credit 0. The sheet has
-   NO collected-amount column, so `credit` is always 0 on
+   sheets) IS the visit charge, so it maps to `expense`. The
+   sheet's Credit column (when the file has one — map it in the
+   Upload page) maps to `credit`. There are NO negative amounts
+   in Sales — Expense and Credit are separate (Dr/Cr) — so a
+   negative sheet value is converted with Math.abs: -100 →
+   Expense 100, and a negative Credit becomes positive the same
+   way. If the file has no Credit column, `credit` is 0 on
    upload and is entered / edited later in Add Sale / Edit.
    Used by the Upload page; the Add Sale / Edit form writes
    expense + credit directly (both validated >= 0 there). */
-export function sheetRowToExpenseCredit(sheetVisitCharge: unknown): { expense: number; credit: number } {
+export function sheetRowToExpenseCredit(
+  sheetVisitCharge: unknown,
+  sheetCredit?: unknown,
+): { expense: number; credit: number } {
   const n = parseFloat(String(sheetVisitCharge ?? '').replace(/[₹,\s]/g, ''));
-  return { expense: Number.isFinite(n) ? Math.abs(n) : 0, credit: 0 };
+  const c = parseFloat(String(sheetCredit ?? '').replace(/[₹,\s]/g, ''));
+  return {
+    expense: Number.isFinite(n) ? Math.abs(n) : 0,
+    credit: Number.isFinite(c) ? Math.abs(c) : 0,
+  };
 }
 
 /* ── DERIVED SALE STATUS (no status column in the DB) ──────────

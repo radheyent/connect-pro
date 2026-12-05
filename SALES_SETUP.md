@@ -72,13 +72,16 @@ tab at a time** — month = the tab name:
    | Final Remarks | final_remarks |
    | Revenue | expense — visit charge (always >= 0; an old sheet's -100 becomes Expense 100 on upload) |
    | Revenue Remakrs [sic] | revenue_remarks — shown in the UI as "Expense Remarks" (DB column name unchanged) |
-   | — (no such column in the sheet) | credit = 0 on upload — amount collected from the customer, entered later in Add Sale / Edit |
+   | Credit | credit — amount collected from the customer (always >= 0; a negative value becomes positive on upload). If a file has no Credit column, every row gets credit = 0 and it is entered later in Add Sale / Edit |
 
    There is **no Plan and no Status column** in the sheet, and none
    in the app. No Reason column either (dropped per Ricky).
-   There is also **no Credit column** in the sheet — the collected
-   amount is never in the uploaded data, so every uploaded row gets
-   `credit = 0` and the preview says so ("Credit 0 — not in the sheet"). Credit is entered later, per sale, in Add Sale / Edit.
+   If a file has **no Credit column**, the collected amount is not
+   in the uploaded data, so every uploaded row gets `credit = 0`
+   and the preview says so ("No Credit column in this file").
+   Add a Credit column to the sheet (header "Credit") and it is
+   mapped and uploaded automatically — Credit is also entered
+   later, per sale, in Add Sale / Edit.
    Columns left as "Ignore" are kept verbatim in the row's `raw`
    JSONB, not lost.
 6. **Preview** the first 10 rows. Check the Result column.
@@ -242,7 +245,7 @@ negative values with `ABS()` before adding the checks.
 | Field | Meaning | Where it comes from |
 |---|---|---|
 | `expense` | Visit charge for the sale (always >= 0; old -100 → 100) | Sheet's Revenue column on upload; Expense field in Add Sale / Edit |
-| `credit` | Amount collected from the customer | **Not in the sheet** — 0 on upload; entered in Add Sale / Edit ("Credit — if collected") |
+| `credit` | Amount collected from the customer | Sheet's Credit column on upload (0 if the file has no Credit column); entered in Add Sale / Edit ("Credit — if collected") |
 | `revenue_remarks` | Note about the visit charge | Sheet's "Revenue Remakrs" column; shown in the UI as **"Expense Remarks"** (DB column name unchanged, so old rows keep working) |
 | `revenue` (legacy) | Old visit-charge values, kept only for backward compatibility | Never shown in the UI; every Add / Edit / Upload write sets `revenue = expense` |
 
