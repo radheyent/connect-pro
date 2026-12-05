@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
-import { Settings2, Inbox, BarChart3, PlusCircle, Upload } from 'lucide-react';
+import { Settings2, Inbox, BarChart3, PlusCircle, Upload, FileText, BellRing } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { cn } from '@/lib/utils';
 
@@ -114,22 +114,26 @@ const TONE: Record<SalesStatItem['tone'], { icon: string; value: string }> = {
   teal: { icon: 'bg-teal-50 text-teal-600 dark:bg-teal-950/40', value: 'text-slate-900 dark:text-white' },
 };
 
-/** Summary cards — tinted icon square, uppercase label, big tabular value. */
+/** Summary cards — tinted icon square, uppercase label, big tabular value.
+    Kept compact (~20% smaller than the first version: tighter padding,
+    smaller icon square and value font, smaller gaps) so more cards fit
+    in a row and the page looks less bulky. Same cards and numbers —
+    only the size changed. */
 export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
-  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
     {items.map(({ label, value, subtext, icon: Icon, tone }) => (
       <Card key={label}>
-        <CardContent className="p-3 sm:p-4">
+        <CardContent className="p-2.5 sm:p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className={`inline-flex items-center justify-center h-8 w-8 rounded-lg ${TONE[tone].icon}`}>
-              <Icon className="h-4 w-4" />
+            <span className={`inline-flex items-center justify-center h-6 w-6 rounded-lg ${TONE[tone].icon}`}>
+              <Icon className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className={`mt-2.5 text-xl sm:text-2xl font-bold tabular-nums ${TONE[tone].value}`}>{value}</p>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className={`mt-2 text-lg sm:text-xl font-bold tabular-nums ${TONE[tone].value}`}>{value}</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-0.5">
             {label}
           </p>
-          {subtext ? <p className="text-[11px] text-slate-400 mt-0.5">{subtext}</p> : null}
+          {subtext ? <p className="text-[10px] text-slate-400 mt-0.5">{subtext}</p> : null}
         </CardContent>
       </Card>
     ))}
@@ -296,16 +300,19 @@ export const downloadSalesCsv = (fileName: string, rows: _SalesRecord[], empLabe
 };
 
 /* ── Admin Sales tabs ──────────────────────────────────────────
-   The side menu has only ONE Sales entry (/admin/sales). The
-   Add Sale form and the Upload page live INSIDE the Sales page
-   as tabs — Sales / Add Sale / Upload Sales. Each tab is its own
+   The side menu has only ONE Sales entry (/admin/sales). All five
+   Sales pages live INSIDE it as tabs — Sales / Add Sale /
+   Upload Sales / Reports / Follow-ups. Each tab is its own
    route, so deep links and bookmarks keep working, and the
    active tab follows the current route. Used by
-   SalesDashboardPage, SalesEntryPage and SalesUploadPage. */
+   SalesDashboardPage, SalesEntryPage, SalesUploadPage,
+   SalesReportsPage and SalesFollowUpsPage. */
 const SALES_TABS = [
   { label: 'Sales', path: '/admin/sales', icon: BarChart3 },
   { label: 'Add Sale', path: '/admin/sales/entry', icon: PlusCircle },
   { label: 'Upload Sales', path: '/admin/sales/upload', icon: Upload },
+  { label: 'Reports', path: '/admin/sales/reports', icon: FileText },
+  { label: 'Follow-ups', path: '/admin/sales/follow-ups', icon: BellRing },
 ] as const;
 
 export const SalesTabs: React.FC = () => {
