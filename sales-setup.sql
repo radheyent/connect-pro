@@ -13,8 +13,14 @@
 --     ActivationType | Remarks | Final Remarks | Revenue |
 --     Revenue Remakrs [sic — "Remakrs" in the sheet]
 --   There is NO Plan / Status column in the sheet, so there is
---   none here either. Revenue is NUMERIC and may be negative
---   (-100, 0, 100 — visit charge / SD). CustomerNo is stored
+--   none here either. The sheet's Revenue column IS the visit
+--   charge (-100, 0, 100), so it is stored as `expense` here.
+--   `credit` is the amount collected from the customer — the
+--   sheet has NO collected-amount column, so credit is 0 on
+--   upload and is entered / edited later in Add Sale / Edit.
+--   `revenue` is kept ONLY as a legacy column for rows that were
+--   uploaded before this change; it is never shown in the UI and
+--   every write sets revenue = expense. CustomerNo is stored
 --   as TEXT (10-digit phone, never a number).
 --   sales_uploads — one row per upload batch (audit trail).
 --
@@ -72,8 +78,10 @@ CREATE TABLE IF NOT EXISTS public.sales_records (
   activation_type TEXT CHECK (activation_type IS NULL OR activation_type IN ('MNP', 'New', 'P2P')),
   remarks        TEXT,
   final_remarks  TEXT,
-  revenue        NUMERIC(12, 2) DEFAULT 0,  -- may be NEGATIVE (-100, 0, 100)
-  revenue_remarks TEXT,                      -- sheet header is "Revenue Remakrs" [sic]
+  expense        NUMERIC(12, 2) DEFAULT 0,  -- visit charge from the sheet's Revenue column; may be NEGATIVE (-100, 0, 100)
+  credit         NUMERIC(12, 2) DEFAULT 0,  -- amount collected from the customer; 0 on upload (sheet has no such column), entered later in Add Sale / Edit
+  revenue        NUMERIC(12, 2) DEFAULT 0,  -- LEGACY / HIDDEN: kept only for rows uploaded before the Expense+Credit change; never shown in the UI; every write sets revenue = expense
+  revenue_remarks TEXT,                      -- sheet header is "Revenue Remakrs" [sic]; shown in the UI as "Expense Remarks"
   source_sheet   TEXT,                       -- month-wise sheet/tab name, e.g. 'Nov 2026'
   source_file    TEXT,                       -- uploaded file name
   raw            JSONB DEFAULT '{}'::jsonb,  -- every unmapped sheet column, kept verbatim
@@ -88,9 +96,10 @@ CREATE INDEX IF NOT EXISTS idx_sales_activation_type ON public.sales_records(act
 CREATE INDEX IF NOT EXISTS idx_sales_closed_by      ON public.sales_records(closed_by);
 CREATE INDEX IF NOT EXISTS idx_sales_customer_phone ON public.sales_records(customer_phone);
 
--- Duplicate guard: same employee + date + customer phone + revenue = same sale.
+-- Duplicate guard: same employee + date + customer phone + expense = same sale.
+-- (expense is the sheet's Revenue / visit charge — see the legacy note on `revenue` above.)
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_natural_key
-  ON public.sales_records(employee_id, sale_date, customer_phone, revenue);
+  ON public.sales_records(employee_id, sale_date, customer_phone, expense);
 
 
 -- ────────────────────────────────────────────────────────────────────────────
@@ -149,3 +158,31 @@ UNION ALL
 SELECT 'Columns', 'sales_records.' || column_name FROM information_schema.columns
   WHERE table_schema = 'public' AND table_name = 'sales_records'
 ORDER BY check_type, name;
+
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- MIGRATION — for projects where sales_records already exists
+-- ────────────────────────────────────────────────────────────────────────────
+-- Run this block (only) in a 2nd project where sales-setup.sql was
+-- already run BEFORE the Expense + Credit change: it adds the two
+-- new columns if missing, copies the old visit-charge values from
+-- the legacy `revenue` column into `expense`, and moves the
+-- duplicate-guard unique index from `revenue` to `expense`.
+-- Safe to run more than once (IF NOT EXISTS / WHERE expense IS NULL).
+-- Do NOT run this in the Calling (1st) project.
+
+ALTER TABLE public.sales_records
+  ADD COLUMN IF NOT EXISTS expense NUMERIC(12, 2) DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS credit  NUMERIC(12, 2) DEFAULT 0;
+
+-- Old rows: the sheet's Revenue column WAS the visit charge, so it
+-- becomes Expense. Credit stays 0 — the sheet never had a
+-- collected-amount column; it is entered later in Add Sale / Edit.
+UPDATE public.sales_records SET expense = revenue WHERE expense IS NULL;
+
+-- Move the duplicate guard from revenue to expense (same employee +
+-- date + customer phone + expense = same sale). The old index is
+-- dropped by name; if it was never created, the DROP is a no-op.
+DROP INDEX IF EXISTS public.uq_sales_natural_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_natural_key
+  ON public.sales_records(employee_id, sale_date, customer_phone, expense);

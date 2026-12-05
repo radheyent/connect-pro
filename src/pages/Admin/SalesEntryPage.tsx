@@ -17,7 +17,10 @@ import SalesRecordForm, { type SalesFormEmp, type SalesFormValues } from '@/comp
    Columns match the All_Sales_Data sheet exactly:
      Date | Employee | Closed By | CustomerName | CustomerNo |
      ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks | Final Remarks |
-     Revenue (may be negative) | Revenue Remakrs [sic]
+     Expense (visit charge — the sheet's old visit-charge column,
+     may be negative) | Credit (amount collected — NOT in the
+     sheet, entered here) | Expense Remarks (DB column
+     revenue_remarks).
    No Reason column (dropped per Ricky).
 
    Employee resolution — the Employee dropdown lists ACTIVE and
@@ -101,7 +104,9 @@ const SalesEntryPage: React.FC = () => {
         activation_type: v.activation_type,
         remarks: v.remarks || null,
         final_remarks: v.final_remarks || null,
-        revenue: v.revenue,
+        expense: v.expense,
+        credit: v.credit,
+        revenue: v.expense, // legacy column kept for old rows — never shown in the UI
         revenue_remarks: v.revenue_remarks || null,
         source_sheet: sourceSheet,
         source_file: 'manual-entry',
@@ -109,15 +114,15 @@ const SalesEntryPage: React.FC = () => {
       });
       if (error) {
         // Duplicate guard (unique index on employee_id + sale_date +
-        // customer_phone + revenue) — same sale already saved.
+        // customer_phone + expense) — same sale already saved.
         if ((error as any).code === '23505' || /duplicate/i.test(error.message)) {
-          toast.error('Ye sale pehle se hai — same employee, date, customer phone aur revenue pehle se save hai.');
+          toast.error('Ye sale pehle se hai — same employee, date, customer phone aur expense pehle se save hai.');
         } else {
           toast.error('Save nahi hua: ' + error.message);
         }
         return;
       }
-      setLastSaved(`${selectedEmp.name} — ${v.customer_name} (${v.customer_phone}), ${v.activation_type}, ₹${v.revenue} on ${v.sale_date}`);
+      setLastSaved(`${selectedEmp.name} — ${v.customer_name} (${v.customer_phone}), ${v.activation_type}, expense ₹${v.expense} / credit ₹${v.credit} on ${v.sale_date}`);
       toast.success('Sale save ho gaya');
       // Keep date + employee + closed by for the next entry.
       setSaleDate(v.sale_date);

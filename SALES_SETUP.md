@@ -18,6 +18,15 @@ All of this work is on the **Test** branch only. Nothing here touches `main`.
 3. It creates `sales_records` and `sales_uploads`, indexes, a duplicate-guard
    unique index, and RLS policies. Run the VERIFY block at the bottom of the
    file to confirm both tables exist.
+   `sales_records` has `expense` (visit charge) and `credit` (amount
+   collected) columns. The old `revenue` column is kept in the table
+   only for rows uploaded before this change — it is never shown in
+   the UI and every write sets `revenue = expense`. If the project
+   already has a `sales_records` table from before this change, run
+   the MIGRATION block at the end of `sales-setup.sql` instead of
+   recreating the table: it adds `expense`/`credit`, copies the old
+   visit-charge values (`expense = revenue`), and moves the
+   duplicate-guard index from `revenue` to `expense`.
 
 **Never run this in the Calling (1st) project.**
 
@@ -61,11 +70,16 @@ tab at a time** — month = the tab name:
    | ActivationType | activation_type (MNP / New / P2P — P2P = prepaid to postpaid) |
    | Remarks | remarks |
    | Final Remarks | final_remarks |
-   | Revenue | revenue (number, may be negative: -100, 0, 100) |
-   | Revenue Remakrs [sic] | revenue_remarks |
+   | Revenue | expense — visit charge (number, may be negative: -100, 0, 100) |
+   | Revenue Remakrs [sic] | revenue_remarks — shown in the UI as "Expense Remarks" (DB column name unchanged) |
+   | — (no such column in the sheet) | credit = 0 on upload — amount collected from the customer, entered later in Add Sale / Edit |
 
    There is **no Plan and no Status column** in the sheet, and none
    in the app. No Reason column either (dropped per Ricky).
+   There is also **no Credit column** in the sheet — the collected
+   amount is never in the uploaded data, so every uploaded row gets
+   `credit = 0` and the preview says so ("Credit 0 — sheet mein
+   nahi hai"). Credit is entered later, per sale, in Add Sale / Edit.
    Columns left as "Ignore" are kept verbatim in the row's `raw`
    JSONB, not lost.
 6. **Preview** the first 10 rows. Check the Result column.
@@ -97,7 +111,7 @@ The sheet has **no employee code or email column — name only**.
 - **Unmatched rows are skipped and listed, never guessed.** If a row is
   skipped, fix the name in the sheet (or add the employee in
   Connect Pro first) and re-upload that month — duplicates are skipped
-  automatically (same employee + date + customer phone + revenue).
+  automatically (same employee + date + customer phone + expense).
 
 ## 5. Where to see it
 
@@ -106,13 +120,14 @@ The sheet has **no employee code or email column — name only**.
   (`/admin/sales/entry`) and **Upload Sales** (`/admin/sales/upload`).
   The dashboard shows all employees, month / date-range /
   employee / ActivationType (MNP/New/P2P) / Closed By filters, sort
-  (date / revenue), pagination, search
+  (date / expense / credit), pagination, search
   (customer / phone / employee / Closed By / remarks / final remarks /
-  revenue remarks / activation), per-employee totals **with its own
-  search box (name / EMP code)**, and total revenue (may include
-  negative values). The Employee filter dropdown itself is searchable
-  (name / EMP code). All admin-only — employees/field boys never see
-  this view.
+  expense remarks / activation), per-employee totals (expense +
+  credit per employee) **with its own search box (name / EMP
+  code)**, and Total Expense + Total Credit cards (expense may
+  include negative values — visit charge). The Employee filter
+  dropdown itself is searchable (name / EMP code). All admin-only —
+  employees/field boys never see this view.
   **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
   Edit opens the same form as Add Sale, prefilled, and re-derives the
   month from the new date; Delete asks for confirmation first.
@@ -120,16 +135,16 @@ The sheet has **no employee code or email column — name only**.
   the currently filtered rows with the exact sheet headers.
   **Month-wise view:** below the summary cards, a "Month-wise Sales"
   section shows a **Current vs Previous month** comparison strip
-  (revenue and sales count, with ₹ and % difference — green up, red
-  down) and one row per month present in the data, newest first:
-  sales, revenue, MNP / New / P2P, Confirm / Cancel / Rejected /
-  Pending, and the month's top employee (name + revenue). **Click a
-  month row to filter the table below to that month** (the month
-  filter changes and the table scrolls into view). The month-wise
-  totals are aggregated in code from paginated batches of 5 light
-  columns — no view / RPC / extra SQL is needed, and the dashboard
-  works on any existing setup (see the comment at the top of
-  `src/pages/Admin/SalesDashboardPage.tsx`).
+  (expense, credit and sales count, with ₹ and % difference — green
+  up, red down) and one row per month present in the data, newest
+  first: sales, expense, credit, MNP / New / P2P, Confirm / Cancel /
+  Rejected / Pending, and the month's top employee (name + expense,
+  by expense). **Click a month row to filter the table below to that
+  month** (the month filter changes and the table scrolls into view).
+  The month-wise totals are aggregated in code from paginated
+  batches of 6 light columns — no view / RPC / extra SQL is needed,
+  and the dashboard works on any existing setup (see the comment at
+  the top of `src/pages/Admin/SalesDashboardPage.tsx`).
   **Status counts:** the summary cards, the per-employee totals
   table and the month-wise table all show Confirm / Cancel /
   Rejected / Pending totals, and every row in the sales table has a
@@ -138,8 +153,9 @@ The sheet has **no employee code or email column — name only**.
   pick the date (defaults to today), employee (searchable dropdown —
   type a name or EMP code to filter the list), Closed By (field boy),
   customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
-  revenue (may be negative). Month is derived from the date, so a
-  sale added today lands in this month. After saving, date + employee
+  Expense — Visit charge (may be negative: -100, 0, 100) and Credit — agar collect hua ho
+  (amount collected from the customer, 0 if nothing collected). Month is derived from the
+  date, so a sale added today lands in this month. After saving, date + employee
   + Closed By stay filled, so the next sale is fast to add. Saving the
   same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
 - **Upload Sales** tab — see step 4 above (month-wise .xlsx/.csv upload).
@@ -147,8 +163,10 @@ The sheet has **no employee code or email column — name only**.
   phone / Closed By / activation / remarks) to find rows before uploading.
 - Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
   — only their own sales, always. Same as the admin view: month /
-  date-range / Closed By / ActivationType filters, search, revenue
+  date-range / Closed By / ActivationType filters, search, expense
   remarks shown, and Export CSV (own rows only). No edit/delete.
+  The summary cards show **"Aapka Expense (Visit charge)"** and
+  **"Aapka Credit (Collected)"** — their own totals for the period.
 
 ## 5.1 How sale status is derived (no status column)
 
@@ -173,6 +191,32 @@ in the per-employee totals, and in the month-wise table — all from
 the same helper, so they can never disagree. If the sheet ever gains
 a real status column, replace this helper with a column read instead
 of changing every view.
+
+## 5.2 Expense and Credit — what they mean
+
+The sheet's old **Revenue** column (-100, 0, 100) **is the visit
+charge**, so it is stored as `expense` — not as revenue. The
+**Revenue column no longer exists anywhere in the UI**: tables,
+summary cards, sort options, per-employee totals, month-wise
+stats and CSV export all show **Expense** (visit charge) and
+**Credit** instead.
+
+| Field | Meaning | Where it comes from |
+|---|---|---|
+| `expense` | Visit charge for the sale (-100, 0, 100; may be negative) | Sheet's Revenue column on upload; Expense field in Add Sale / Edit |
+| `credit` | Amount collected from the customer | **Not in the sheet** — 0 on upload; entered in Add Sale / Edit ("Credit — agar collect hua ho") |
+| `revenue_remarks` | Note about the visit charge | Sheet's "Revenue Remakrs" column; shown in the UI as **"Expense Remarks"** (DB column name unchanged, so old rows keep working) |
+| `revenue` (legacy) | Old visit-charge values, kept only for backward compatibility | Never shown in the UI; every Add / Edit / Upload write sets `revenue = expense` |
+
+**Field boy linkage (prepared, not built yet):** these same
+expense / credit values, grouped per field boy by the
+"Closed By" name on each sale, are what will later feed the
+Field Boy expenses view — one field boy's expense is the sum of
+`expense` on the sales he closed, and his credit is the sum of
+`credit` on those sales. No expenses page was built in this
+change and `field_expenses` was not touched; My Sales already
+shows each field boy his own Expense and Credit totals
+("Aapka Expense (Visit charge)" / "Aapka Credit (Collected)").
 
 ## 6. The honest RLS limitation
 

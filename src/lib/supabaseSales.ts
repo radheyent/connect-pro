@@ -51,7 +51,18 @@ export interface SalesRecord {
   activation_type?: string | null;
   remarks?: string | null;
   final_remarks?: string | null;
+  /** Visit charge — the sheet's visit-charge column (-100, 0, 100; may be negative). */
+  expense?: number | null;
+  /** Amount collected from the customer. The sheet has no such column, so 0 on upload; entered later in Add Sale / Edit. */
+  credit?: number | null;
+  /**
+   * LEGACY / HIDDEN — kept only for rows uploaded before the
+   * Expense + Credit change. Never shown in the UI; every write
+   * sets revenue = expense for backward compatibility.
+   * @deprecated Use `expense` instead.
+   */
   revenue?: number | null;
+  /** DB column name stays revenue_remarks; shown in the UI as "Expense Remarks". */
   revenue_remarks?: string | null;
   source_sheet?: string | null;
   source_file?: string | null;
@@ -73,6 +84,17 @@ export interface SalesUpload {
 }
 
 export const ACTIVATION_TYPES = ['MNP', 'New', 'P2P'] as const; // P2P = prepaid to postpaid
+
+/* ── SHEET ROW → EXPENSE / CREDIT ─────────────────────────────
+   The sheet's visit-charge column (-100, 0, 100) IS the visit charge,
+   so it maps to `expense`. The sheet has NO collected-amount
+   column, so `credit` is always 0 on upload and is entered /
+   edited later in Add Sale / Edit. Used by the Upload page;
+   the Add Sale / Edit form writes expense + credit directly. */
+export function sheetRowToExpenseCredit(sheetVisitCharge: unknown): { expense: number; credit: number } {
+  const n = parseFloat(String(sheetVisitCharge ?? '').replace(/[₹,\s]/g, ''));
+  return { expense: Number.isFinite(n) ? n : 0, credit: 0 };
+}
 
 /* ── DERIVED SALE STATUS (no status column in the DB) ──────────
    The sheet has NO status column — status is DERIVED from the

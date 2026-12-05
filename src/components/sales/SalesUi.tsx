@@ -65,8 +65,10 @@ export const StatusBadge: React.FC<{ status: 'Confirm' | 'Cancel' | 'Rejected' |
   );
 };
 
-/** Revenue cell — right aligned, tabular numbers, negatives in red. */
-export const RevenueCell: React.FC<{ value: number | null | undefined; className?: string }> = ({
+/** Money cell — right aligned, tabular numbers, negatives in red.
+    Used for Expense and Credit (the old visit-charge column is gone
+    from the UI — see SALES_SETUP.md). */
+export const MoneyCell: React.FC<{ value: number | null | undefined; className?: string }> = ({
   value,
   className = '',
 }) => {
@@ -237,10 +239,15 @@ export const SalesTableSkeleton: React.FC<{ rows?: number }> = ({ rows = 6 }) =>
 };
 
 /* ── CSV export (in-browser Blob download, no new dependency) ──
-   Headers are the exact sheet headers: Date | Employee | Closed By |
-   CustomerName | CustomerNo | ActivationType | Remarks | Final Remarks |
-   Revenue | Revenue Remakrs [sic]. Employee is shown by name + EMP
-   code resolved by the caller (the CSV stores names, like the sheet). */
+   Headers: Date | Employee | Closed By | CustomerName |
+   CustomerNo | ActivationType | Remarks | Final Remarks |
+   Expense | Credit | Expense Remarks. Expense is the sheet's
+   old visit-charge column; Credit is the amount collected
+   (0 on upload — the sheet has no such column). Employee is
+   shown by name + EMP code resolved by the caller (the CSV
+   stores names, like the sheet). The DB column for the remarks
+   is still named revenue_remarks; only its visible label here
+   is "Expense Remarks". */
 import type { SalesRecord as _SalesRecord } from '@/lib/supabaseSales';
 
 const csvCell = (v: unknown): string => {
@@ -252,7 +259,7 @@ export const salesToCsv = (
   rows: _SalesRecord[],
   empLabel: (r: _SalesRecord) => string,
 ): string => {
-  const header = ['Date', 'Employee', 'Closed By', 'CustomerName', 'CustomerNo', 'ActivationType', 'Remarks', 'Final Remarks', 'Revenue', 'Revenue Remakrs'];
+  const header = ['Date', 'Employee', 'Closed By', 'CustomerName', 'CustomerNo', 'ActivationType', 'Remarks', 'Final Remarks', 'Expense', 'Credit', 'Expense Remarks'];
   const lines = rows.map((r) => [
     r.sale_date || '',
     empLabel(r),
@@ -262,7 +269,8 @@ export const salesToCsv = (
     r.activation_type || '',
     r.remarks || '',
     r.final_remarks || '',
-    r.revenue === null || r.revenue === undefined ? '' : String(r.revenue),
+    r.expense === null || r.expense === undefined ? '' : String(r.expense),
+    r.credit === null || r.credit === undefined ? '' : String(r.credit),
     r.revenue_remarks || '',
   ].map(csvCell).join(','));
   return [header.join(','), ...lines].join('\r\n');
