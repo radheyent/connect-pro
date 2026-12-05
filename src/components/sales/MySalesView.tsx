@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { supabaseSales, isSalesConfigured, salesEmployeeFilter, type SalesRecord } from '@/lib/supabaseSales';
+import { supabaseSales, isSalesConfigured, salesEmployeeFilter, deriveSaleStatus, todayLocal, type SalesRecord } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,11 +10,12 @@ import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, Download, X,
+  BellRing, Target,
 } from 'lucide-react';
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
-  downloadSalesCsv,
+  downloadSalesCsv, StatusBadge,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -73,6 +74,13 @@ const MySalesView: React.FC = () => {
   const [sort, setSort] = useState<SortKey>('date_desc');
   const [page, setPage] = useState(1);
   const [showFilters, setShowFilters] = useState(false);
+  // ── Feature 1 — my own pending follow-ups (scoped, see below) ──
+  const [followUps, setFollowUps] = useState<SalesRecord[]>([]);
+  const [followUpsLoading, setFollowUpsLoading] = useState(true);
+  // ── Feature 2 — my daily target (today) ──
+  const [targetToday, setTargetToday] = useState<number | null>(null);
+  const [achievedToday, setAchievedToday] = useState(0);
+  const [targetLoading, setTargetLoading] = useState(true);
 
   const range = useMemo((): [string, string] | null => {
     if (fromDate || toDate) {
@@ -169,6 +177,59 @@ const MySalesView: React.FC = () => {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  // ── Feature 1 — my OWN pending follow-ups only ─────────────
+  // Same scoping as every other query here (salesEmployeeFilter):
+  // only rows whose employee_id is my own UUID, status Pending,
+  // with a follow_up_date set, earliest date first (overdue first).
+  // Read-only here — only Admin can mark a follow-up done.
+  const fetchMyFollowUps = useCallback(async () => {
+    if (!isSalesConfigured || !user) { setFollowUpsLoading(false); return; }
+    setFollowUpsLoading(true);
+    try {
+      const { data, error } = await salesEmployeeFilter(
+        supabaseSales.from('sales_records').select('*'),
+        user.id, isAdmin,
+      ).not('follow_up_date', 'is', null).order('follow_up_date', { ascending: true }).limit(200);
+      if (error) throw error;
+      setFollowUps(((data || []) as SalesRecord[]).filter(
+        (r) => deriveSaleStatus(r.final_remarks, r.remarks) === 'Pending'));
+    } catch (e: any) {
+      toast.error('Follow-ups nahi load hue: ' + e.message);
+    } finally {
+      setFollowUpsLoading(false);
+    }
+  }, [user, isAdmin]);
+
+  // ── Feature 2 — my daily target (today) ────────────────────
+  // Target comes from sales_targets (set by Admin); achieved = ALL
+  // of MY sales with sale_date = today (every status counts —
+  // same rule as the Admin dashboard, shown in the UI).
+  const fetchMyTarget = useCallback(async () => {
+    if (!isSalesConfigured || !user) { setTargetLoading(false); return; }
+    setTargetLoading(true);
+    try {
+      const today = todayLocal();
+      const [tRes, aRes] = await Promise.all([
+        supabaseSales.from('sales_targets').select('target_count')
+          .eq('employee_id', user.id).eq('target_date', today).maybeSingle(),
+        salesEmployeeFilter(
+          supabaseSales.from('sales_records').select('employee_id'),
+          user.id, isAdmin,
+        ).eq('sale_date', today).limit(5000),
+      ]);
+      if (tRes.error && (tRes.error as any).code !== 'PGRST116') throw tRes.error;
+      if (aRes.error) throw aRes.error;
+      setTargetToday(tRes.data ? Number((tRes.data as any).target_count) || 0 : null);
+      setAchievedToday((aRes.data || []).length);
+    } catch (e: any) {
+      toast.error('Aaj ka target nahi load hua: ' + e.message);
+    } finally {
+      setTargetLoading(false);
+    }
+  }, [user, isAdmin]);
+
+  useEffect(() => { fetchMyFollowUps(); fetchMyTarget(); }, [fetchMyFollowUps, fetchMyTarget]);
+
   const resetFilters = () => {
     setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate('');
     setActivationFilter('all'); setClosedByFilter('all'); setSearchInput(''); setSearch('');
@@ -231,7 +292,7 @@ const MySalesView: React.FC = () => {
             <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="gap-1.5">
               <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
-            <Button variant="outline" size="sm" onClick={fetchData} className="gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => { fetchData(); fetchMyFollowUps(); fetchMyTarget(); }} className="gap-1.5">
               <RefreshCw className="h-4 w-4" /> Refresh
             </Button>
           </>
@@ -248,6 +309,92 @@ const MySalesView: React.FC = () => {
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
         ]}
       />
+
+      {/* ── Feature 2 — Aaj ka target ────────────────────────── */}
+      <Card>
+        <CardContent className="p-4 flex items-center gap-3 flex-wrap">
+          <Target className="h-5 w-5 text-blue-600 shrink-0" />
+          {targetLoading ? (
+            <span className="text-sm text-slate-400">Aaj ka target load ho raha hai…</span>
+          ) : targetToday === null ? (
+            <span className="text-sm">
+              <strong>Aaj ka target:</strong> abhi set nahi hua — Admin se target set karwayein.
+              Aaj aapki <strong>{achievedToday}</strong> sales hain.
+            </span>
+          ) : (
+            <>
+              <span className="text-sm">
+                <strong>Aaj ka target: {achievedToday} me se {targetToday}</strong>
+                {targetToday > 0 && achievedToday >= targetToday ? ' — Target poora!' : ''}
+              </span>
+              <span className="block h-2 flex-1 min-w-[140px] rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achievedToday} of ${targetToday} sales today`}>
+                <span
+                  className={`block h-full rounded-full ${targetToday > 0 && achievedToday >= targetToday ? 'bg-green-500' : 'bg-blue-500'}`}
+                  style={{ width: `${targetToday > 0 ? Math.min(100, Math.round((achievedToday / targetToday) * 100)) : achievedToday > 0 ? 100 : 0}%` }}
+                />
+              </span>
+              <span className="text-sm font-semibold tabular-nums">
+                {targetToday > 0 ? `${Math.min(100, Math.round((achievedToday / targetToday) * 100))}%` : '—'}
+              </span>
+            </>
+          )}
+          <span className="text-[11px] text-slate-400 ml-auto">Achieved = aaj ki saari sales (har status count hoti hai).</span>
+        </CardContent>
+      </Card>
+
+      {/* ── Feature 1 — My pending follow-ups (own rows only) ── */}
+      <Card>
+        <CardContent className="p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold mb-1">
+            <BellRing className="h-4 w-4" /> Mere Pending Follow-ups
+            <span className="font-normal text-slate-400">({followUps.length})</span>
+          </p>
+          <p className="text-[11px] text-slate-400 mb-3">
+            Sirf aapki Pending sales jinki follow-up date set hai — overdue (aaj se pehle ki date) pehle, red mein.
+            Follow-up complete karne ke liye Admin ko batayein.
+          </p>
+          {followUpsLoading ? (
+            <SalesTableSkeleton rows={2} />
+          ) : followUps.length === 0 ? (
+            <p className="text-xs text-slate-400 py-1">Koi pending follow-up nahi hai.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-400 border-b">
+                    <th className="py-2 pr-2">Follow-up Date</th>
+                    <th className="py-2 pr-2">Sale Date</th>
+                    <th className="py-2 pr-2">Customer</th>
+                    <th className="py-2 pr-2">Closed By</th>
+                    <th className="py-2 pr-2">Activation</th>
+                    <th className="py-2 pr-2 text-right">Expense</th>
+                    <th className="py-2 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {followUps.map((r) => {
+                    const overdue = !!r.follow_up_date && r.follow_up_date < todayLocal();
+                    return (
+                      <tr key={r.id} className={`border-b border-slate-100 dark:border-slate-800 last:border-0 ${overdue ? 'bg-red-50/70 dark:bg-red-950/20' : 'odd:bg-slate-50/60 dark:odd:bg-slate-800/30'}`}>
+                        <td className={`py-2 pr-2 whitespace-nowrap font-semibold tabular-nums ${overdue ? 'text-red-700 dark:text-red-400' : ''}`}>
+                          {formatSaleDate(r.follow_up_date || '')}
+                          {overdue && <span className="ml-2 text-[10px] font-bold uppercase">Overdue</span>}
+                        </td>
+                        <td className="py-2 pr-2 whitespace-nowrap tabular-nums">{formatSaleDate(r.sale_date)}</td>
+                        <td className="py-2 pr-2 font-medium">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                        <td className="py-2 pr-2">{r.closed_by || '—'}</td>
+                        <td className="py-2 pr-2"><ActivationBadge type={r.activation_type} /></td>
+                        <td className="py-2 pr-2 text-right"><MoneyCell value={r.expense} /></td>
+                        <td className="py-2 text-right"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">

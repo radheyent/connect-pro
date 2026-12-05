@@ -149,6 +149,10 @@ interface PreviewRow {
   revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
   raw: Record<string, unknown>;
   skipNote?: string;
+  /** Feature 4 — this phone already exists in sales_records (any
+      month). Warning only: the row is NOT skipped (only the
+      identical-row duplicate guard in handleUpload skips). */
+  duplicateOf?: { sale_date: string; employee_name: string | null; activation_type: string | null };
 }
 
 const SalesUploadPage: React.FC = () => {
@@ -165,6 +169,41 @@ const SalesUploadPage: React.FC = () => {
   const [result, setResult] = useState<{ inserted: number; skipped: number; total: number } | null>(null);
   // Search inside the preview table (customer / employee / phone / Closed By / activation / remarks).
   const [previewSearch, setPreviewSearch] = useState('');
+  // ── Feature 4 — existing phones (any month), for the duplicate
+  // warning in the preview. Map: 10-digit phone -> most recent
+  // existing row (date / employee / activation type). Best-effort:
+  // a failed lookup only hides the warning, never blocks upload.
+  const [existingPhones, setExistingPhones] = useState<Map<string, { sale_date: string; employee_name: string | null; activation_type: string | null }>>(new Map());
+
+  useEffect(() => {
+    if (rows.length === 0) { setExistingPhones(new Map()); return; }
+    (async () => {
+      try {
+        const map = new Map<string, { sale_date: string; employee_name: string | null; activation_type: string | null }>();
+        let from = 0;
+        for (;;) {
+          const { data, error } = await supabaseSales
+            .from('sales_records')
+            .select('customer_phone,sale_date,employee_name,activation_type')
+            .range(from, from + 999);
+          if (error) throw error;
+          (data || []).forEach((r: any) => {
+            const ph = String(r.customer_phone || '').replace(/\D/g, '');
+            if (!ph) return;
+            const cur = map.get(ph);
+            if (!cur || (r.sale_date || '') > cur.sale_date) {
+              map.set(ph, { sale_date: r.sale_date, employee_name: r.employee_name, activation_type: r.activation_type });
+            }
+          });
+          if ((data || []).length < 1000) break;
+          from += 1000;
+        }
+        setExistingPhones(map);
+      } catch {
+        // Warning is best-effort — never block the upload.
+      }
+    })();
+  }, [rows.length]);
 
   useEffect(() => {
     (async () => {
@@ -265,6 +304,10 @@ const SalesUploadPage: React.FC = () => {
       }
 
       const rowMonth = saleDate.slice(0, 7);
+      // Feature 4 — duplicate phone (any month): warning only, the
+      // row still uploads unless the identical-row guard skips it.
+      const phoneDigits = String(get('customer_phone') ?? '').replace(/\D/g, '');
+      const duplicateOf = phoneDigits.length === 10 ? existingPhones.get(phoneDigits) : undefined;
       return {
         sale_date: saleDate,
         month: rowMonth,
@@ -278,6 +321,7 @@ const SalesUploadPage: React.FC = () => {
         activation_type: activationNorm,
         remarks: String(get('remarks') ?? '').trim(),
         final_remarks: String(get('final_remarks') ?? '').trim(),
+        duplicateOf,
         // Sheet visit-charge column -> Expense, Credit = 0
         // (sheetRowToExpenseCredit — the sheet has no Credit column).
         // NO negative amounts in Sales: an old sheet's -100 becomes
@@ -289,7 +333,7 @@ const SalesUploadPage: React.FC = () => {
         skipNote,
       };
     });
-  }, [rows, headers, mapping, month, empByName]);
+  }, [rows, headers, mapping, month, empByName, existingPhones]);
 
   const previewCounts = useMemo(() => ({
     ok: preview.filter((r) => !r.skipNote).length,
@@ -530,6 +574,14 @@ const SalesUploadPage: React.FC = () => {
                 under its own date's month. Check the dates before uploading.
               </p>
             )}
+            {preview.some((r) => r.duplicateOf && !r.skipNote) && (
+              <p className="text-xs text-amber-600 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {preview.filter((r) => r.duplicateOf && !r.skipNote).length} rows mein ye customer phone
+                pehle se hai (date / employee / activation type pill mein hai) — ye rows phir bhi upload
+                hongi; sirf bilkul same sale (same employee + date + phone + expense) skip hoti hai.
+              </p>
+            )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-10">
@@ -555,9 +607,11 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
                       <td className="py-1.5">{r.skipNote
                         ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>
-                        : r.monthMismatch
-                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
-                          : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
+                        : r.duplicateOf
+                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" title="Ye phone pehle se hai — row phir bhi upload hogi (sirf bilkul same sale skip hoti hai)">Duplicate phone — pehle se hai: {r.duplicateOf.sale_date}, {r.duplicateOf.employee_name || 'Unknown'}, {r.duplicateOf.activation_type || '—'}</span>
+                          : r.monthMismatch
+                            ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
+                            : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -108,6 +108,7 @@ const SalesEntryPage: React.FC = () => {
         credit: v.credit,
         revenue: v.expense, // legacy column kept for old rows — never shown in the UI
         revenue_remarks: v.revenue_remarks || null,
+        follow_up_date: v.follow_up_date || null,
         source_sheet: sourceSheet,
         source_file: 'manual-entry',
         raw: {},
