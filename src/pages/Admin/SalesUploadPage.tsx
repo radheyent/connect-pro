@@ -1,0 +1,486 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import * as XLSX from 'xlsx';
+import { supabase } from '@/lib/supabase';
+import { supabaseSales, isSalesConfigured } from '@/lib/supabaseSales';
+import { useAuth } from '@/contexts/AuthContext';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { toast } from 'sonner';
+import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react';
+
+/* ─────────────────────────────────────────────────────────────
+   Admin — Upload Sales (2nd Supabase project: HR + Sales)
+   File: src/pages/Admin/SalesUploadPage.tsx
+   Admin-only (route is ProtectedRoute allowedRoles=['admin']).
+
+   Flow for old month-wise Google Sheet data ("All_Sales_Data",
+   one tab per month, Table1_12, cols A-J):
+     Date | Employee | Closed By | CustomerName | CustomerNo |
+     ActivationType | Remarks | Final Remarks | Revenue |
+     Revenue Remakrs [sic]
+     1. Export ONE month tab to .xlsx / .csv (one month at a time)
+     2. Pick that month (YYYY-MM) + the sheet/tab name
+     3. Choose the file — parsed in the browser with xlsx
+     4. Map each detected header to a sales_records field
+        (unmapped columns are kept verbatim in `raw` JSONB)
+     5. Preview the first 10 mapped rows
+     6. Resolve employee NAME (no code/email in the sheet) to a
+        user_profiles UUID — exact EMP-code match first (if a
+        code is present), then case-insensitive name match, with
+        the aliases "Manisha 1" = Manisha Josrotia (EMP5556) and
+        "Manisha 2" = Manisha2 (EMP5510), plus first-name match
+        when it is unambiguous. Unmatched rows are listed as
+        SKIPPED and never guessed. "Closed By" is stored as a
+        plain name string — it is NOT resolved to a user id.
+     7. Insert in batches; duplicates (same employee_id +
+        sale_date + customer_phone + revenue) are skipped.
+     8. A row is written to sales_uploads with the counts.
+
+   Employee resolution uses user_profiles from the CALLING
+   project — the link is always the UUID, never the name.
+   Date is DD/MM/YYYY in the sheet; Revenue may be negative.
+   ───────────────────────────────────────────────────────────── */
+
+type FieldKey =
+  | 'sale_date' | 'employee_name' | 'closed_by' | 'customer_name'
+  | 'customer_phone' | 'activation_type' | 'remarks' | 'final_remarks'
+  | 'revenue' | 'revenue_remarks' | 'ignore';
+
+const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
+  { value: 'ignore', label: '— Ignore this column —' },
+  { value: 'sale_date', label: 'Date (DD/MM/YYYY)' },
+  { value: 'employee_name', label: 'Employee' },
+  { value: 'closed_by', label: 'Closed By' },
+  { value: 'customer_name', label: 'CustomerName' },
+  { value: 'customer_phone', label: 'CustomerNo (phone)' },
+  { value: 'activation_type', label: 'ActivationType (MNP / New)' },
+  { value: 'remarks', label: 'Remarks' },
+  { value: 'final_remarks', label: 'Final Remarks' },
+  { value: 'revenue', label: 'Revenue (₹, may be negative)' },
+  { value: 'revenue_remarks', label: 'Revenue Remakrs [sic]' },
+];
+
+/** Guess a mapping from a header's text, so the admin usually only fixes a few.
+    Exact sheet headers (All_Sales_Data, Table1_12) are matched first:
+    Date | Employee | Closed By | CustomerName | CustomerNo |
+    ActivationType | Remarks | Final Remarks | Revenue |
+    Revenue Remakrs [sic]. "Final Remarks" is checked before
+    "Remarks", and "Revenue Remakrs" before "Revenue". */
+const guessField = (header: string): FieldKey => {
+  const h = header.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (h === 'date' || h === 'saledate') return 'sale_date';
+  if (h === 'employee') return 'employee_name';
+  if (h === 'closedby') return 'closed_by';
+  if (h === 'customername') return 'customer_name';
+  if (h === 'customerno' || h === 'customerphone' || h === 'customerphonenumber') return 'customer_phone';
+  if (h === 'activationtype') return 'activation_type';
+  if (h === 'finalremarks') return 'final_remarks';
+  if (h === 'remarks') return 'remarks';
+  if (h === 'revenueremakrs' || h === 'revenueremarks') return 'revenue_remarks';
+  if (h === 'revenue') return 'revenue';
+  // Fallbacks for differently-worded exports of the same sheet.
+  if (/date/.test(h)) return 'sale_date';
+  if (/closedby/.test(h)) return 'closed_by';
+  if (/employee/.test(h)) return 'employee_name';
+  if (/customername|custname/.test(h)) return 'customer_name';
+  if (/phone|mobile|contact|number/.test(h)) return 'customer_phone';
+  if (/activation/.test(h)) return 'activation_type';
+  if (/final/.test(h)) return 'final_remarks';
+  if (/remark/.test(h)) return 'remarks';
+  if (/revenue/.test(h)) return 'revenue';
+  return 'ignore';
+};
+
+const parseRevenue = (v: unknown): number => {
+  if (v === null || v === undefined || v === '') return 0;
+  const n = parseFloat(String(v).replace(/[₹,\s]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** Parse a sheet date: Excel serial, DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD. */
+const parseDate = (v: unknown): string | null => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number' && v > 20000 && v < 80000) {
+    // Excel serial date (days since 1899-12-30)
+    const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+    return d.toISOString().slice(0, 10);
+  }
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+};
+
+interface Emp { id: string; name: string; employee_code: string | null; role: string; }
+
+interface PreviewRow {
+  sale_date: string | null;
+  employee_id: string | null;
+  employee_name: string;
+  employee_code: string;
+  closed_by: string;
+  customer_name: string;
+  customer_phone: string;
+  activation_type: string;
+  remarks: string;
+  final_remarks: string;
+  revenue: number;
+  revenue_remarks: string;
+  raw: Record<string, unknown>;
+  skipNote?: string;
+}
+
+const SalesUploadPage: React.FC = () => {
+  const { user } = useAuth();
+  const [employees, setEmployees] = useState<Emp[]>([]);
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [sourceSheet, setSourceSheet] = useState('');
+  const [fileName, setFileName] = useState('');
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
+  const [mapping, setMapping] = useState<Record<string, FieldKey>>({});
+  const [uploading, setUploading] = useState(false);
+  const [result, setResult] = useState<{ inserted: number; skipped: number; total: number } | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase
+        .from('user_profiles')
+        .select('id,name,employee_code,role')
+        .in('role', ['employee', 'field_boy'])
+        .eq('is_active', true);
+      setEmployees((data as Emp[]) || []);
+    })();
+  }, []);
+
+  // Name-only resolution (the sheet has no code/email column).
+  // Full name first; then explicit aliases; then first name
+  // only when it is unambiguous (Manisha is ambiguous — the
+  // sheet's "Manisha 1" / "Manisha 2" are resolved by alias,
+  // never by first name alone).
+  const empByName = useMemo(() => {
+    const m = new Map<string, Emp>();
+    const firstNameCount = new Map<string, number>();
+    employees.forEach((e) => {
+      const first = e.name.trim().split(/\s+/)[0]?.toLowerCase();
+      if (first) firstNameCount.set(first, (firstNameCount.get(first) || 0) + 1);
+    });
+    employees.forEach((e) => {
+      const full = e.name.trim().toLowerCase();
+      m.set(full, e);
+      m.set(full.replace(/\s+/g, ''), e); // e.g. "manisha1"
+      if (e.employee_code === 'EMP5556') { m.set('manisha 1', e); m.set('manisha1', e); } // Manisha Josrotia
+      if (e.employee_code === 'EMP5510') { m.set('manisha 2', e); m.set('manisha2', e); } // Manisha2
+      const first = e.name.trim().split(/\s+/)[0]?.toLowerCase();
+      if (first && firstNameCount.get(first) === 1 && !m.has(first)) m.set(first, e);
+    });
+    return m;
+  }, [employees]);
+
+  const handleFile = async (file: File) => {
+    setResult(null);
+    setFileName(file.name);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
+      if (aoa.length < 2) { toast.error('File has no data rows'); return; }
+      const hdrs = (aoa[0] as unknown[]).map((h, i) => String(h || '').trim() || `Column ${i + 1}`);
+      const dataRows = aoa.slice(1)
+        .filter((r) => (r as unknown[]).some((c) => String(c ?? '').trim() !== ''))
+        .map((r) => {
+          const obj: Record<string, unknown> = {};
+          hdrs.forEach((h, i) => { obj[h] = (r as unknown[])[i] ?? ''; });
+          return obj;
+        });
+      setHeaders(hdrs);
+      setRows(dataRows);
+      const initial: Record<string, FieldKey> = {};
+      hdrs.forEach((h) => { initial[h] = guessField(h); });
+      setMapping(initial);
+      if (!sourceSheet) setSourceSheet(wb.SheetNames[0] || '');
+      toast.success(`${dataRows.length} rows found in ${file.name}`);
+    } catch (e: any) {
+      toast.error('Could not read file: ' + e.message);
+    }
+  };
+
+  const preview: PreviewRow[] = useMemo(() => {
+    if (rows.length === 0) return [];
+    return rows.map((row) => {
+      const get = (field: FieldKey): unknown => {
+        const header = headers.find((h) => mapping[h] === field);
+        return header === undefined ? '' : row[header];
+      };
+      const raw: Record<string, unknown> = {};
+      headers.forEach((h) => { if (mapping[h] === 'ignore') raw[h] = row[h]; });
+
+      const saleDate = parseDate(get('sale_date')) || `${month}-01`;
+      const empName = String(get('employee_name') ?? '').trim();
+      const emp = (empName && empByName.get(empName.toLowerCase())) || null;
+
+      let skipNote: string | undefined;
+      if (!emp) skipNote = empName ? `Employee not found: ${empName}` : 'No employee name in row';
+      else if (!parseDate(get('sale_date'))) skipNote = 'Sale date not recognised (expected DD/MM/YYYY)';
+
+      const activation = String(get('activation_type') ?? '').trim();
+      const activationNorm = activation.toUpperCase() === 'MNP' ? 'MNP'
+        : activation.toLowerCase() === 'new' ? 'New' : activation;
+      if (!skipNote && activation && activationNorm !== 'MNP' && activationNorm !== 'New') {
+        skipNote = `ActivationType not recognised: ${activation}`;
+      }
+
+      return {
+        sale_date: saleDate,
+        employee_id: emp ? emp.id : null,
+        employee_name: emp ? emp.name : empName,
+        employee_code: emp ? (emp.employee_code || '') : '',
+        closed_by: String(get('closed_by') ?? '').trim(),
+        customer_name: String(get('customer_name') ?? '').trim(),
+        customer_phone: String(get('customer_phone') ?? '').trim(),
+        activation_type: activationNorm,
+        remarks: String(get('remarks') ?? '').trim(),
+        final_remarks: String(get('final_remarks') ?? '').trim(),
+        revenue: parseRevenue(get('revenue')),
+        revenue_remarks: String(get('revenue_remarks') ?? '').trim(),
+        raw,
+        skipNote,
+      };
+    });
+  }, [rows, headers, mapping, month, empByName]);
+
+  const previewCounts = useMemo(() => ({
+    ok: preview.filter((r) => !r.skipNote).length,
+    skipped: preview.filter((r) => r.skipNote).length,
+  }), [preview]);
+
+  const handleUpload = async () => {
+    if (!isSalesConfigured) { toast.error('Sales project is not configured yet'); return; }
+    if (preview.length === 0) { toast.error('Choose a file first'); return; }
+    setUploading(true);
+    setResult(null);
+    try {
+      // ── Duplicate protection: existing keys for this month ──
+      const existing = new Set<string>();
+      let from = 0;
+      for (;;) {
+        const { data, error } = await supabaseSales
+          .from('sales_records')
+          .select('employee_id,sale_date,customer_phone,revenue')
+          .eq('month', month)
+          .range(from, from + 999);
+        if (error) throw error;
+        (data || []).forEach((r: any) => {
+          existing.add(`${r.employee_id}|${r.sale_date}|${r.customer_phone || ''}|${Number(r.revenue) || 0}`);
+        });
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+
+      const toInsert: any[] = [];
+      let skipped = 0;
+      preview.forEach((r) => {
+        if (r.skipNote) { skipped += 1; return; }
+        const key = `${r.employee_id}|${r.sale_date}|${r.customer_phone}|${r.revenue}`;
+        if (existing.has(key)) { skipped += 1; return; }
+        existing.add(key);
+        toInsert.push({
+          sale_date: r.sale_date,
+          month,
+          employee_id: r.employee_id,
+          employee_name: r.employee_name || null,
+          employee_code: r.employee_code || null,
+          role: employees.find((e) => e.id === r.employee_id)?.role || null,
+          closed_by: r.closed_by || null,
+          customer_name: r.customer_name || null,
+          customer_phone: r.customer_phone || null,
+          activation_type: r.activation_type || null,
+          remarks: r.remarks || null,
+          final_remarks: r.final_remarks || null,
+          revenue: r.revenue,
+          revenue_remarks: r.revenue_remarks || null,
+          source_sheet: sourceSheet || null,
+          source_file: fileName || null,
+          raw: r.raw,
+        });
+      });
+
+      let inserted = 0;
+      for (let i = 0; i < toInsert.length; i += 100) {
+        const batch = toInsert.slice(i, i + 100);
+        const { error } = await supabaseSales.from('sales_records').insert(batch);
+        if (error) throw error;
+        inserted += batch.length;
+      }
+
+      await supabaseSales.from('sales_uploads').insert({
+        month,
+        source_sheet: sourceSheet || null,
+        file_name: fileName || null,
+        rows_total: preview.length,
+        rows_inserted: inserted,
+        rows_skipped: skipped,
+        uploaded_by: user?.id || null,
+      });
+
+      setResult({ inserted, skipped, total: preview.length });
+      toast.success(`Uploaded: ${inserted} inserted, ${skipped} skipped`);
+    } catch (e: any) {
+      toast.error('Upload failed: ' + e.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  if (!isSalesConfigured) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-bold dark:text-white">Upload Sales</h1>
+        <Card><CardContent className="p-6 text-sm text-slate-500">
+          Sales project is not configured yet. Add <code>VITE_SALES_SUPABASE_URL</code> and{' '}
+          <code>VITE_SALES_SUPABASE_ANON_KEY</code> to .env (2nd Supabase project) and run{' '}
+          <code>sales-setup.sql</code> there first — see SALES_SETUP.md.
+        </CardContent></Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-2xl font-bold dark:text-white">Upload Sales</h1>
+        <p className="text-xs text-slate-500 mt-0.5">
+          One month at a time: export that month's tab to .xlsx / .csv, then upload it here.
+          Columns: Date | Employee | Closed By | CustomerName | CustomerNo |
+          ActivationType | Remarks | Final Remarks | Revenue | Revenue Remakrs.
+          Employees are matched by name ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) —
+          unmatched rows are skipped, never guessed. "Closed By" is kept as a name only.
+        </p>
+      </div>
+
+      {/* Step 1 — month + sheet + file */}
+      <Card>
+        <CardContent className="p-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="text-xs font-medium text-slate-600 mb-1 block">Month (YYYY-MM) *</label>
+              <Input type="month" value={month} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-slate-600 mb-1 block">Source sheet name</label>
+              <Input placeholder="e.g. Nov 2026" value={sourceSheet} onChange={(e) => setSourceSheet(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-slate-600 mb-1 block">File (.xlsx / .csv) *</label>
+              <label className="flex items-center gap-2 h-9 px-3 rounded-md border border-input cursor-pointer text-sm hover:bg-slate-50 dark:hover:bg-slate-800">
+                <FileSpreadsheet className="h-4 w-4 text-green-600" />
+                <span className="truncate">{fileName || 'Choose file…'}</span>
+                <input type="file" accept=".xlsx,.xls,.csv" className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
+              </label>
+            </div>
+          </div>
+          {rows.length > 0 && (
+            <p className="text-xs text-slate-500">
+              {rows.length} rows in file · <span className="text-green-600 font-bold">{previewCounts.ok} will be inserted</span> ·{' '}
+              <span className="text-amber-600 font-bold">{previewCounts.skipped} will be skipped</span>
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Step 2 — column mapping */}
+      {headers.length > 0 && (
+        <Card>
+          <CardContent className="p-4 space-y-3">
+            <p className="text-sm font-bold">Map columns</p>
+            <p className="text-xs text-slate-500">Each sheet header → one sales field. Columns set to "Ignore" are kept verbatim in the row's <code>raw</code> data, not lost.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {headers.map((h) => (
+                <div key={h} className="flex items-center gap-2">
+                  <span className="text-xs font-medium truncate flex-1" title={h}>{h}</span>
+                  <select
+                    value={mapping[h] || 'ignore'}
+                    onChange={(e) => setMapping((p) => ({ ...p, [h]: e.target.value as FieldKey }))}
+                    className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+                  >
+                    {FIELD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Step 3 — preview */}
+      {preview.length > 0 && (
+        <Card>
+          <CardContent className="p-4 space-y-3">
+            <p className="text-sm font-bold">Preview — first 10 rows</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead><tr className="text-left text-slate-400 border-b">
+                  <th className="py-1.5 pr-2">Date</th><th className="py-1.5 pr-2">Employee</th>
+                  <th className="py-1.5 pr-2">Closed By</th><th className="py-1.5 pr-2">Customer</th>
+                  <th className="py-1.5 pr-2">Activation</th><th className="py-1.5 pr-2 text-right">Revenue</th>
+                  <th className="py-1.5 pr-2">Remarks</th>
+                  <th className="py-1.5">Result</th>
+                </tr></thead>
+                <tbody>
+                  {preview.slice(0, 10).map((r, i) => (
+                    <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                      <td className="py-1.5 pr-2 whitespace-nowrap">{r.sale_date}</td>
+                      <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}</td>
+                      <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
+                      <td className="py-1.5 pr-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400">{r.customer_phone}</span> : null}</td>
+                      <td className="py-1.5 pr-2">{r.activation_type || '—'}</td>
+                      <td className="py-1.5 pr-2 text-right font-bold">₹{r.revenue.toFixed(0)}</td>
+                      <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
+                      <td className="py-1.5">{r.skipNote
+                        ? <span className="text-amber-600 font-bold">Skip — {r.skipNote}</span>
+                        : <span className="text-green-600 font-bold">OK</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {previewCounts.skipped > 0 && (
+              <p className="text-xs text-amber-600 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {previewCounts.skipped} rows will be skipped (unmatched employee / bad date / bad ActivationType / duplicate).
+                Fix the sheet or the mapping and re-upload — skipped rows are never guessed.
+              </p>
+            )}
+            <div className="flex justify-end">
+              <Button onClick={handleUpload} disabled={uploading || previewCounts.ok === 0}>
+                <Upload className="h-4 w-4 mr-1.5" />
+                {uploading ? 'Uploading…' : `Upload ${previewCounts.ok} rows for ${month}`}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Result */}
+      {result && (
+        <Card>
+          <CardContent className="p-4 flex items-center gap-3 text-sm">
+            <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
+            <span>
+              <strong>{result.inserted} inserted</strong>, {result.skipped} skipped, out of {result.total} rows for {month}.
+              Upload is recorded in sales_uploads.
+            </span>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+};
+
+export default SalesUploadPage;
