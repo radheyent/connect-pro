@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Users, Share2, PhoneMissed,
   BarChart3, Database, LogOut, Menu, Sun, Moon,
   Bell, Wallet, Car, Receipt, ExternalLink, Truck, BookOpenText, IndianRupee, ChevronDown, CalendarClock,
-  CalendarCheck, FileText, FolderOpen, IdCard, Archive
+  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Upload
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -30,6 +30,8 @@ const PAGE_TITLES: Record<string, string> = {
   '/admin/expenses/field':     'Field Expenses',
   '/admin/expenses/ledger':    'Ledger',
   '/admin/expenses/budget':    'Employee Spend Limit',
+  '/admin/sales':             'Sales Dashboard',
+  '/admin/sales/upload':      'Upload Sales',
   '/employee':                'My Dashboard',
   '/employee/leads':          'My Leads',
   '/employee/expenses':       'My Expenses',
@@ -37,8 +39,10 @@ const PAGE_TITLES: Record<string, string> = {
   '/employee/salary':         'My Salary Slips',
   '/employee/documents':      'My Documents',
   '/employee/profile':        'My Profile',
+  '/employee/sales':          'My Sales',
   '/field-boy':               'Field Closure Desk',
   '/field-boy/conveyance':    'My Conveyance',
+  '/field-boy/sales':         'My Sales',
   '/announcements':           'Announcements',
 };
 
@@ -117,6 +121,8 @@ const DashboardLayout: React.FC = () => {
       { name: 'Follow-ups',     path: '/admin/followups',    icon: CalendarClock,   roles: ['admin'] },
       { name: 'Fake Calls',     path: '/admin/fake-calls',   icon: PhoneMissed,     roles: ['admin'] },
       { name: 'Reports',        path: '/admin/reports',      icon: BarChart3,       roles: ['admin'] },
+      { name: 'Sales',          path: '/admin/sales',        icon: BarChart3,       roles: ['admin'] },
+      { name: 'Upload Sales',   path: '/admin/sales/upload', icon: Upload,           roles: ['admin'] },
       { name: 'Expenses', path: '/admin/expenses', icon: Wallet, roles: ['admin'], children: [
           { name: 'Store Expenses', path: '/admin/expenses/store', icon: Wallet },
           { name: 'Field Expenses', path: '/admin/expenses/field', icon: Truck },
@@ -131,8 +137,10 @@ const DashboardLayout: React.FC = () => {
       { name: 'My Salary',      path: '/employee/salary',    icon: FileText,        roles: ['employee'] },
       { name: 'My Documents',   path: '/employee/documents', icon: FolderOpen,      roles: ['employee'] },
       { name: 'My Profile',     path: '/employee/profile',   icon: IdCard,          roles: ['employee'] },
+      { name: 'My Sales',       path: '/employee/sales',     icon: BarChart3,       roles: ['employee'] },
       // ── Field Boy ──
       { name: 'My Conveyance',  path: '/field-boy/conveyance', icon: Car,           roles: ['field_boy'] },
+      { name: 'My Sales',       path: '/field-boy/sales',    icon: BarChart3,       roles: ['field_boy'] },
       // ── Shared ──
       { name: 'Announcements',  path: '/announcements',      icon: Bell,            roles: ['admin','employee','field_boy'] },
     ];

@@ -26,6 +26,10 @@ import MyDocumentsPage from './pages/Employee/MyDocumentsPage';
 import MyProfilePage from './pages/Employee/MyProfilePage';
 import AnnouncementsPage from './pages/AnnouncementsPage';
 import MyConveyancePage from './pages/FieldBoy/MyConveyancePage';
+import SalesDashboardPage from './pages/Admin/SalesDashboardPage';
+import SalesUploadPage from './pages/Admin/SalesUploadPage';
+import EmployeeMySalesPage from './pages/Employee/MySalesPage';
+import FieldBoyMySalesPage from './pages/FieldBoy/MySalesPage';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { Toaster } from './components/ui/sonner';
 import { TooltipProvider } from './components/ui/tooltip';
@@ -133,6 +137,8 @@ function App() {
               <Route path="expenses/ledger" element={<LedgerPage />} />
               <Route path="expenses/budget" element={<BudgetPage />} />
               <Route path="expenses" element={<StoreExpensesPage />} />
+              <Route path="sales" element={<SalesDashboardPage />} />
+              <Route path="sales/upload" element={<SalesUploadPage />} />
             </Route>
 
             {/* ── Employee routes ── */}
@@ -151,6 +157,7 @@ function App() {
               <Route path="salary"     element={<MySalaryPage />} />
               <Route path="documents"  element={<MyDocumentsPage />} />
               <Route path="profile"    element={<MyProfilePage />} />
+              <Route path="sales"      element={<EmployeeMySalesPage />} />
             </Route>
 
             {/* ── Field Boy routes ── */}
@@ -164,6 +171,7 @@ function App() {
             >
               <Route index              element={<FieldBoyDashboard />} />
               <Route path="conveyance"  element={<MyConveyancePage />} />
+              <Route path="sales"       element={<FieldBoyMySalesPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />
