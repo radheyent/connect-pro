@@ -7,7 +7,14 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import { IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search, BarChart3 } from 'lucide-react';
+import {
+  IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
+  Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw,
+} from 'lucide-react';
+import {
+  ActivationBadge, RevenueCell, SalesPageHeader, SalesStats,
+  SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
+} from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
    Employee / Field Boy — My Sales (shared by both roles)
@@ -131,53 +138,47 @@ const MySalesView: React.FC = () => {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   if (!isSalesConfigured) {
-    return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold dark:text-white">My Sales</h1>
-        <Card><CardContent className="p-6 text-sm text-slate-500">
-          Sales project is not configured yet — please ask Admin to set it up (see SALES_SETUP.md).
-        </CardContent></Card>
-      </div>
-    );
+    return <SalesNotConfigured title="My Sales" forEmployee />;
   }
+
+  const avgRevenue = summary.count > 0 ? summary.revenue / summary.count : 0;
+  const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of your sales` : '—');
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold dark:text-white">My Sales</h1>
-        <p className="text-xs text-slate-500 mt-0.5">{periodLabel} — only your own sales are shown here</p>
-      </div>
+      <SalesPageHeader
+        title="My Sales"
+        subtitle={`${periodLabel} · Only your own sales are shown here — never anyone else's`}
+        actions={
+          <Button variant="outline" size="sm" onClick={fetchData} className="gap-1.5">
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        {[
-          { label: `My Sales (${periodLabel})`, value: String(summary.count), icon: BarChart3, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-950/30' },
-          { label: 'My Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, icon: IndianRupee, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-950/30' },
-          { label: 'MNP', value: String(summary.mnp), icon: BarChart3, color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-950/30' },
-          { label: 'New', value: String(summary.newCount), icon: BarChart3, color: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-950/30' },
-          { label: 'P2P', value: String(summary.p2p), icon: BarChart3, color: 'text-teal-600', bg: 'bg-teal-50 dark:bg-teal-950/30' },
-        ].map(({ label, value, icon: Icon, color, bg }) => (
-          <Card key={label} className={`border-0 ${bg}`}>
-            <CardContent className="p-3 sm:p-4">
-              <Icon className={`h-4 w-4 ${color} mb-1.5`} />
-              <p className={`text-lg sm:text-2xl font-black ${color}`}>{value}</p>
-              <p className="text-[10px] sm:text-xs text-slate-500 mt-0.5">{label}</p>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <SalesStats
+        items={[
+          { label: 'My Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
+          { label: 'My Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, subtext: `Avg ₹${avgRevenue.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
+          { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
+          { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
+          { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
+        ]}
+      />
 
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
           <Input
             placeholder="Search customer / phone / remarks / closed by…"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setSearch(searchInput); } }}
-            className="h-9 text-sm"
+            className="h-9 pl-8 text-sm"
           />
         </div>
         <Button size="sm" onClick={() => { setPage(1); setSearch(searchInput); }} className="h-9">
-          <Search className="h-4 w-4 mr-1" /> Search
+          Search
         </Button>
         <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-9 gap-2">
           <Filter className="h-4 w-4" /> Filters
@@ -190,16 +191,16 @@ const MySalesView: React.FC = () => {
           <CardContent className="p-4 space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
                 <Input type="month" value={month} disabled={allMonths}
                   onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setPage(1); } }} />
-                <label className="flex items-center gap-2 mt-2 text-xs text-slate-600">
+                <label className="flex items-center gap-2 mt-2 text-xs text-slate-600 dark:text-slate-300">
                   <input type="checkbox" checked={allMonths} onChange={(e) => { setAllMonths(e.target.checked); setPage(1); }} />
                   All months
                 </label>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Activation Type</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type</label>
                 <Select value={activationFilter} onValueChange={(v) => { setActivationFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -211,7 +212,7 @@ const MySalesView: React.FC = () => {
                 </Select>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Sort by</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Sort by</label>
                 <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); setPage(1); }}
                   className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm">
                   <option value="date_desc">Date — newest first</option>
@@ -226,17 +227,17 @@ const MySalesView: React.FC = () => {
 
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
-          <div className="py-12 text-center text-slate-400">Loading...</div>
+          <SalesTableSkeleton />
         ) : rows.length === 0 ? (
-          <div className="py-12 text-center space-y-2">
-            <BarChart3 className="h-8 w-8 text-slate-300 mx-auto" />
-            <p className="text-slate-400 text-sm">No sales found for these filters</p>
-          </div>
+          <SalesEmptyState
+            title="No sales found for these filters"
+            hint="Your sales for this month will appear here once Admin uploads them or adds them"
+          />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
             <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+              <thead className="sticky top-0 z-10">
+                <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
                   <th className="py-2.5 px-3">Date</th>
                   <th className="py-2.5 px-3">Customer</th>
                   <th className="py-2.5 px-3">Closed By</th>
@@ -247,13 +248,16 @@ const MySalesView: React.FC = () => {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0">
-                    <td className="py-2.5 px-3 whitespace-nowrap">{r.sale_date}</td>
-                    <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400">{r.customer_phone}</span> : null}</td>
+                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
+                    <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
+                    <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
-                    <td className="py-2.5 px-3"><span className="inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full border bg-slate-100 text-slate-600 border-slate-200">{r.activation_type || '—'}</span></td>
-                    <td className="py-2.5 px-3 text-right font-bold">₹{Number(r.revenue || 0).toFixed(0)}</td>
-                    <td className="py-2.5 px-3 text-xs">{r.remarks || '—'}{r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}</td>
+                    <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
+                    <td className="py-2.5 px-3 text-right"><RevenueCell value={r.revenue} /></td>
+                    <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks].filter(Boolean).join(' · ')}>
+                      {r.remarks || '—'}
+                      {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -263,7 +267,7 @@ const MySalesView: React.FC = () => {
       </div>
 
       {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-2">
           <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
             <ChevronLeft className="h-4 w-4 mr-1" /> Previous
           </Button>

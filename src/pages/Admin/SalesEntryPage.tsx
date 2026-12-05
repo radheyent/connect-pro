@@ -2,12 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { supabaseSales, isSalesConfigured, ACTIVATION_TYPES } from '@/lib/supabaseSales';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { PlusCircle, CheckCircle2 } from 'lucide-react';
+import { SalesPageHeader, SalesNotConfigured } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
    Admin — Add Sale, one at a time (per day)
@@ -167,31 +168,18 @@ const SalesEntryPage: React.FC = () => {
   };
 
   if (!isSalesConfigured) {
-    return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold dark:text-white">Add Sale</h1>
-        <Card><CardContent className="p-6 text-sm text-slate-500">
-          Sales project is not configured yet. Add <code>VITE_SALES_SUPABASE_URL</code> and{' '}
-          <code>VITE_SALES_SUPABASE_ANON_KEY</code> to .env (2nd Supabase project) and run{' '}
-          <code>sales-setup.sql</code> there first — see SALES_SETUP.md.
-        </CardContent></Card>
-      </div>
-    );
+    return <SalesNotConfigured title="Add Sale" />;
   }
 
   return (
     <div className="space-y-4 max-w-2xl">
-      <div>
-        <h1 className="text-2xl font-bold dark:text-white">Add Sale</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Per-day single entry. For old month-wise sheet data, use{' '}
-          <Link to="/admin/sales/upload" className="text-blue-600 underline">Upload Sales</Link>{' '}
-          instead.
-        </p>
-      </div>
+      <SalesPageHeader
+        title="Add Sale"
+        subtitle="Per-day single entry — one sale at a time. For old month-wise sheet data, use Upload Sales instead."
+      />
 
       {lastSaved && (
-        <Card>
+        <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
           <CardContent className="p-4 flex items-center gap-3 text-sm">
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>Last saved: <strong>{lastSaved}</strong></span>
@@ -200,14 +188,18 @@ const SalesEntryPage: React.FC = () => {
       )}
 
       <Card>
-        <CardContent className="p-4 space-y-4">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Sale details</CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-0 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Date *</label>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Date *</label>
               <Input type="date" value={saleDate} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} />
+              <p className="text-[11px] text-slate-400 mt-1">Sale ki date — aaj ki date pehle se bhari hai.</p>
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Employee *</label>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee *</label>
               <Select value={employeeId} onValueChange={setEmployeeId} disabled={loadingEmps}>
                 <SelectTrigger><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Employee chuno'} /></SelectTrigger>
                 <SelectContent>
@@ -218,11 +210,12 @@ const SalesEntryPage: React.FC = () => {
                   ))}
                 </SelectContent>
               </Select>
+              <p className="text-[11px] text-slate-400 mt-1">Jis employee ki sale hai — uski ID khud jud jayegi.</p>
             </div>
           </div>
 
           <div>
-            <label className="text-xs font-medium text-slate-600 mb-1 block">Closed By (field boy)</label>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Closed By (field boy)</label>
             <Select value={closedBy} onValueChange={(v) => { setClosedBy(v); if (v !== '__other__') setClosedByOther(''); }}>
               <SelectTrigger><SelectValue placeholder="Field boy chuno (optional)" /></SelectTrigger>
               <SelectContent>
@@ -240,61 +233,74 @@ const SalesEntryPage: React.FC = () => {
                 onChange={(e) => setClosedByOther(e.target.value)}
               />
             )}
+            <p className="text-[11px] text-slate-400 mt-1">Field boy jisne close kiya — sirf naam save hoga.</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Customer Name *</label>
-              <Input placeholder="e.g. Sachin" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Customer No (10 digit) *</label>
-              <Input
-                inputMode="numeric"
-                placeholder="e.g. 9690376080"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Activation Type *</label>
-              <Select value={activationType} onValueChange={setActivationType}>
-                <SelectTrigger><SelectValue placeholder="MNP / New / P2P" /></SelectTrigger>
-                <SelectContent>
-                  {ACTIVATION_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Revenue (₹, negative bhi chalega)</label>
-              <Input
-                inputMode="decimal"
-                placeholder="e.g. -100, 0, 100"
-                value={revenue}
-                onChange={(e) => setRevenue(e.target.value)}
-              />
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Customer</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer Name *</label>
+                <Input placeholder="e.g. Sachin" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer No (10 digit) *</label>
+                <Input
+                  inputMode="numeric"
+                  placeholder="e.g. 9690376080"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                />
+                <p className="text-[11px] text-slate-400 mt-1">10 digit, bina space ke.</p>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="text-xs font-medium text-slate-600 mb-1 block">Remarks</label>
-            <Input placeholder="e.g. port Code, SD 200 pytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-slate-600 mb-1 block">Final Remarks</label>
-            <Input placeholder="e.g. Pending" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-slate-600 mb-1 block">Revenue Remarks</label>
-            <Input placeholder="e.g. Visit charge, No Charge" value={revenueRemarks} onChange={(e) => setRevenueRemarks(e.target.value)} />
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Activation &amp; revenue</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type *</label>
+                <Select value={activationType} onValueChange={setActivationType}>
+                  <SelectTrigger><SelectValue placeholder="MNP / New / P2P" /></SelectTrigger>
+                  <SelectContent>
+                    {ACTIVATION_TYPES.map((t) => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-slate-400 mt-1">P2P = prepaid to postpaid.</p>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Revenue (₹)</label>
+                <Input
+                  inputMode="decimal"
+                  placeholder="e.g. -100, 0, 100"
+                  value={revenue}
+                  onChange={(e) => setRevenue(e.target.value)}
+                />
+                <p className="text-[11px] text-slate-400 mt-1">Visit charge −100, 0 ya 100 — negative bhi chalega.</p>
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 pt-1">
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-4">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Remarks</p>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Remarks</label>
+              <Input placeholder="e.g. port Code, SD 200 pytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Final Remarks</label>
+              <Input placeholder="e.g. Pending" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Revenue Remarks</label>
+              <Input placeholder="e.g. Visit charge, No Charge" value={revenueRemarks} onChange={(e) => setRevenueRemarks(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 pt-1 flex-wrap">
             <Button onClick={handleSave} disabled={saving}>
               <PlusCircle className="h-4 w-4 mr-1.5" />
               {saving ? 'Saving…' : 'Save Sale'}

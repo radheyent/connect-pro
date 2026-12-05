@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { supabaseSales, isSalesConfigured, type SalesRecord } from '@/lib/supabaseSales';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -9,9 +9,13 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
-  BarChart3, Users, Upload, PlusCircle,
+  Receipt, Users, Upload, PlusCircle, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import {
+  ActivationBadge, RevenueCell, SalesPageHeader, SalesStats,
+  SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
+} from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
    Admin — Sales Dashboard (2nd Supabase project: HR + Sales)
@@ -87,6 +91,18 @@ const SalesDashboardPage: React.FC = () => {
     const e = empMap.get(r.employee_id);
     return e ? `${e.name}${e.employee_code ? ` (${e.employee_code})` : ''}` : (r.employee_name || 'Unknown');
   };
+
+  /** How many filters are currently active (for the badge on the Filters button). */
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (empFilter !== 'all') n += 1;
+    if (activationFilter !== 'all') n += 1;
+    if (closedByFilter !== 'all') n += 1;
+    if (fromDate || toDate) n += 1;
+    if (allMonths || month !== currentMonth()) n += 1;
+    if (search.trim()) n += 1;
+    return n;
+  }, [empFilter, activationFilter, closedByFilter, fromDate, toDate, allMonths, month, search]);
 
   // ── Employees (Calling project — names by UUID) ──────────
   useEffect(() => {
@@ -192,72 +208,67 @@ const SalesDashboardPage: React.FC = () => {
   };
 
   if (!isSalesConfigured) {
-    return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold dark:text-white">Sales Dashboard</h1>
-        <Card><CardContent className="p-6 text-sm text-slate-500">
-          Sales project is not configured yet. Add <code>VITE_SALES_SUPABASE_URL</code> and{' '}
-          <code>VITE_SALES_SUPABASE_ANON_KEY</code> to .env (2nd Supabase project) and run{' '}
-          <code>sales-setup.sql</code> there first — see SALES_SETUP.md.
-        </CardContent></Card>
-      </div>
-    );
+    return <SalesNotConfigured title="Sales Dashboard" />;
   }
+
+  const avgRevenue = summary.count > 0 ? summary.revenue / summary.count : 0;
+  const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of sales` : '—');
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold dark:text-white">Sales Dashboard</h1>
-          <p className="text-xs text-slate-500 mt-0.5">{periodLabel}</p>
-        </div>
-        <div className="flex gap-2">
-          <Link to="/admin/sales/entry">
-            <Button variant="outline"><PlusCircle className="h-4 w-4 mr-1.5" /> Add single sale</Button>
-          </Link>
-          <Link to="/admin/sales/upload">
-            <Button><Upload className="h-4 w-4 mr-1.5" /> Upload Sales</Button>
-          </Link>
-        </div>
-      </div>
+      <SalesPageHeader
+        title="Sales Dashboard"
+        subtitle={`${periodLabel} · All employees · Revenue can be negative (visit charge)`}
+        actions={
+          <>
+            <Link to="/admin/sales/entry">
+              <Button variant="outline"><PlusCircle className="h-4 w-4 mr-1.5" /> Add single sale</Button>
+            </Link>
+            <Link to="/admin/sales/upload">
+              <Button><Upload className="h-4 w-4 mr-1.5" /> Upload Sales</Button>
+            </Link>
+          </>
+        }
+      />
 
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        {[
-          { label: `Total Sales (${periodLabel})`, value: String(summary.count), icon: BarChart3, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-950/30' },
-          { label: 'Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, icon: IndianRupee, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-950/30' },
-          { label: 'MNP', value: String(summary.mnp), icon: BarChart3, color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-950/30' },
-          { label: 'New', value: String(summary.newCount), icon: BarChart3, color: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-950/30' },
-          { label: 'P2P', value: String(summary.p2p), icon: BarChart3, color: 'text-teal-600', bg: 'bg-teal-50 dark:bg-teal-950/30' },
-        ].map(({ label, value, icon: Icon, color, bg }) => (
-          <Card key={label} className={`border-0 ${bg}`}>
-            <CardContent className="p-3 sm:p-4">
-              <Icon className={`h-4 w-4 ${color} mb-1.5`} />
-              <p className={`text-lg sm:text-2xl font-black ${color}`}>{value}</p>
-              <p className="text-[10px] sm:text-xs text-slate-500 mt-0.5">{label}</p>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <SalesStats
+        items={[
+          { label: 'Total Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
+          { label: 'Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, subtext: `Avg ₹${avgRevenue.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
+          { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
+          { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
+          { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
+        ]}
+      />
 
       {/* Per-employee totals */}
       {perEmp.length > 0 && (
         <Card>
-          <CardContent className="p-4">
-            <p className="text-sm font-bold mb-3 flex items-center gap-2"><Users className="h-4 w-4" /> Per-Employee Totals ({periodLabel})</p>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <Users className="h-4 w-4" /> Per-Employee Totals
+              <span className="font-normal text-slate-400">({periodLabel})</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-4 pt-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead><tr className="text-left text-xs text-slate-400 border-b">
-                  <th className="py-1.5 pr-2">Employee</th>
-                  <th className="py-1.5 pr-2 text-right">Sales</th>
-                  <th className="py-1.5 text-right">Revenue</th>
-                </tr></thead>
+                <thead>
+                  <tr className="text-left text-xs text-slate-400 border-b">
+                    <th className="py-2 pr-2 w-10">#</th>
+                    <th className="py-2 pr-2">Employee</th>
+                    <th className="py-2 pr-2 text-right">Sales</th>
+                    <th className="py-2 text-right">Revenue</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  {perEmp.map((e) => (
-                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
-                      <td className="py-1.5 pr-2 font-medium">{empLabel({ employee_id: e.id } as SalesRecord)}</td>
-                      <td className="py-1.5 pr-2 text-right">{e.count}</td>
-                      <td className="py-1.5 text-right font-bold">₹{e.revenue.toFixed(0)}</td>
+                  {perEmp.map((e, i) => (
+                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40">
+                      <td className="py-2 pr-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
+                      <td className="py-2 pr-2 font-medium">{empLabel({ employee_id: e.id } as SalesRecord)}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums">{e.count}</td>
+                      <td className="py-2 text-right"><RevenueCell value={e.revenue} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -270,45 +281,61 @@ const SalesDashboardPage: React.FC = () => {
       {/* Search + Filters */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
           <Input
             placeholder="Search customer / phone / remarks / closed by…"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setSearch(searchInput); } }}
-            className="h-9 text-sm"
+            className="h-9 pl-8 text-sm"
           />
         </div>
         <Button size="sm" onClick={() => { setPage(1); setSearch(searchInput); }} className="h-9">
-          <Search className="h-4 w-4 mr-1" /> Search
+          Search
         </Button>
         <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-9 gap-2">
           <Filter className="h-4 w-4" /> Filters
+          {activeFilterCount > 0 && (
+            <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
+          )}
         </Button>
-        <Button variant="outline" size="sm" onClick={fetchData} className="h-9">Refresh</Button>
+        <Button variant="outline" size="sm" onClick={fetchData} className="h-9 gap-1.5" title="Refresh">
+          <RefreshCw className="h-4 w-4" /> Refresh
+        </Button>
+        {activeFilterCount > 0 && (
+          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 gap-1 text-slate-500">
+            <X className="h-4 w-4" /> Clear filters
+          </Button>
+        )}
         <span className="text-xs text-slate-400 ml-auto">{total} sales · Page {page} of {totalPages}</span>
       </div>
 
       {showFilters && (
         <Card>
-          <CardContent className="p-4 space-y-4">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <Filter className="h-4 w-4" /> Filters
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-4 pt-0 space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
                 <Input type="month" value={month} disabled={allMonths || !!fromDate || !!toDate}
                   onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setPage(1); } }} />
-                <label className="flex items-center gap-2 mt-2 text-xs text-slate-600">
+                <label className="flex items-center gap-2 mt-2 text-xs text-slate-600 dark:text-slate-300">
                   <input type="checkbox" checked={allMonths} onChange={(e) => { setAllMonths(e.target.checked); setPage(1); }} />
                   All months
                 </label>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">From date</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">From date</label>
                 <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} />
-                <label className="text-xs font-medium text-slate-600 mb-1 mt-2 block">To date</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 mt-2 block">To date</label>
                 <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} />
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Employee / Field Boy</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee / Field Boy</label>
                 <Select value={empFilter} onValueChange={(v) => { setEmpFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -320,7 +347,7 @@ const SalesDashboardPage: React.FC = () => {
                 </Select>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Activation Type</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type</label>
                 <Select value={activationFilter} onValueChange={(v) => { setActivationFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -332,7 +359,7 @@ const SalesDashboardPage: React.FC = () => {
                 </Select>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Closed By</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Closed By</label>
                 <Select value={closedByFilter} onValueChange={(v) => { setClosedByFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -342,7 +369,7 @@ const SalesDashboardPage: React.FC = () => {
                 </Select>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Sort by</label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Sort by</label>
                 <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); setPage(1); }}
                   className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm">
                   <option value="date_desc">Date — newest first</option>
@@ -361,18 +388,17 @@ const SalesDashboardPage: React.FC = () => {
       {/* Table */}
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
-          <div className="py-12 text-center text-slate-400">Loading...</div>
+          <SalesTableSkeleton />
         ) : rows.length === 0 ? (
-          <div className="py-12 text-center space-y-2">
-            <BarChart3 className="h-8 w-8 text-slate-300 mx-auto" />
-            <p className="text-slate-400 text-sm">No sales found for these filters</p>
-            <p className="text-slate-300 text-xs">Upload month-wise data from the Upload Sales page, or clear filters</p>
-          </div>
+          <SalesEmptyState
+            title="No sales found for these filters"
+            hint="Upload month-wise data from the Upload Sales page, add a single sale, or clear the filters"
+          />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
             <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+              <thead className="sticky top-0 z-10">
+                <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
                   <th className="py-2.5 px-3">Date</th>
                   <th className="py-2.5 px-3">Employee</th>
                   <th className="py-2.5 px-3">Closed By</th>
@@ -384,14 +410,18 @@ const SalesDashboardPage: React.FC = () => {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0">
-                    <td className="py-2.5 px-3 whitespace-nowrap">{r.sale_date}</td>
+                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
+                    <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
                     <td className="py-2.5 px-3 font-medium">{empLabel(r)}</td>
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
-                    <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400">{r.customer_phone}</span> : null}</td>
-                    <td className="py-2.5 px-3"><span className="inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full border bg-slate-100 text-slate-600 border-slate-200">{r.activation_type || '—'}</span></td>
-                    <td className="py-2.5 px-3 text-right font-bold">₹{Number(r.revenue || 0).toFixed(0)}</td>
-                    <td className="py-2.5 px-3 text-xs">{r.remarks || '—'}{r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}{r.revenue_remarks ? <span className="block text-slate-400">₹: {r.revenue_remarks}</span> : null}</td>
+                    <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                    <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
+                    <td className="py-2.5 px-3 text-right"><RevenueCell value={r.revenue} /></td>
+                    <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
+                      {r.remarks || '—'}
+                      {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
+                      {r.revenue_remarks ? <span className="block text-slate-400">₹: {r.revenue_remarks}</span> : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -401,7 +431,7 @@ const SalesDashboardPage: React.FC = () => {
       </div>
 
       {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-2">
           <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
             <ChevronLeft className="h-4 w-4 mr-1" /> Previous
           </Button>

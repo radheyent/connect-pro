@@ -1,0 +1,214 @@
+import React from 'react';
+import { Card, CardContent } from '@/components/ui/card';
+import { Settings2, Inbox } from 'lucide-react';
+import { format, parseISO } from 'date-fns';
+
+/* ─────────────────────────────────────────────────────────────
+   Shared presentational pieces for the Sales pages only.
+   File: src/components/sales/SalesUi.tsx
+
+   LOOK-ONLY — no data logic lives here. Colours and spacing
+   follow the patterns already used across Connect Pro
+   (MyConveyancePage, AdminAttendancePage): white / slate-900
+   cards with a ring, tinted icon squares, uppercase small
+   labels, tabular numbers, and the existing dark: variants.
+   ───────────────────────────────────────────────────────────── */
+
+/** "2026-11-02" -> "02 Nov 2026" (falls back to the raw value). */
+export const formatSaleDate = (iso: string): string => {
+  try {
+    return format(parseISO(iso), 'dd MMM yyyy');
+  } catch {
+    return iso;
+  }
+};
+
+/** Activation type pill — MNP purple, New orange, P2P teal. */
+export const ActivationBadge: React.FC<{ type?: string | null }> = ({ type }) => {
+  const t = (type || '').toUpperCase();
+  const cls =
+    t === 'MNP'
+      ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
+      : t === 'NEW'
+        ? 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800'
+        : t === 'P2P'
+          ? 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800'
+          : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${cls}`}>
+      {type || '—'}
+    </span>
+  );
+};
+
+/** Revenue cell — right aligned, tabular numbers, negatives in red. */
+export const RevenueCell: React.FC<{ value: number | null | undefined; className?: string }> = ({
+  value,
+  className = '',
+}) => {
+  const n = Number(value || 0);
+  return (
+    <span className={`tabular-nums font-bold ${n < 0 ? 'text-red-600 dark:text-red-400' : ''} ${className}`}>
+      ₹{n.toFixed(0)}
+    </span>
+  );
+};
+
+/** Page header — title, subtitle and right-side actions. */
+export const SalesPageHeader: React.FC<{
+  title: string;
+  subtitle: string;
+  actions?: React.ReactNode;
+}> = ({ title, subtitle, actions }) => (
+  <div className="flex items-start justify-between flex-wrap gap-3">
+    <div>
+      <h1 className="text-2xl font-bold dark:text-white">{title}</h1>
+      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{subtitle}</p>
+    </div>
+    {actions ? <div className="flex items-center gap-2 flex-wrap">{actions}</div> : null}
+  </div>
+);
+
+export interface SalesStatItem {
+  label: string;
+  value: string;
+  subtext?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone: 'blue' | 'green' | 'purple' | 'orange' | 'teal';
+}
+
+const TONE: Record<SalesStatItem['tone'], { icon: string; value: string }> = {
+  blue: { icon: 'bg-blue-50 text-blue-600 dark:bg-blue-950/40', value: 'text-slate-900 dark:text-white' },
+  green: { icon: 'bg-green-50 text-green-600 dark:bg-green-950/40', value: 'text-slate-900 dark:text-white' },
+  purple: { icon: 'bg-purple-50 text-purple-600 dark:bg-purple-950/40', value: 'text-slate-900 dark:text-white' },
+  orange: { icon: 'bg-orange-50 text-orange-600 dark:bg-orange-950/40', value: 'text-slate-900 dark:text-white' },
+  teal: { icon: 'bg-teal-50 text-teal-600 dark:bg-teal-950/40', value: 'text-slate-900 dark:text-white' },
+};
+
+/** Summary cards — tinted icon square, uppercase label, big tabular value. */
+export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
+  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+    {items.map(({ label, value, subtext, icon: Icon, tone }) => (
+      <Card key={label}>
+        <CardContent className="p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className={`inline-flex items-center justify-center h-8 w-8 rounded-lg ${TONE[tone].icon}`}>
+              <Icon className="h-4 w-4" />
+            </span>
+          </div>
+          <p className={`mt-2.5 text-xl sm:text-2xl font-bold tabular-nums ${TONE[tone].value}`}>{value}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-0.5">
+            {label}
+          </p>
+          {subtext ? <p className="text-[11px] text-slate-400 mt-0.5">{subtext}</p> : null}
+        </CardContent>
+      </Card>
+    ))}
+  </div>
+);
+
+/** Consistent "Sales project not set up yet" state. */
+export const SalesNotConfigured: React.FC<{ title: string; forEmployee?: boolean }> = ({
+  title,
+  forEmployee,
+}) => (
+  <div className="space-y-4">
+    <SalesPageHeader title={title} subtitle="Sales Dashboard — 2nd Supabase project (HR + Sales)" />
+    <Card>
+      <CardContent className="p-6">
+        <div className="flex items-start gap-3">
+          <span className="inline-flex items-center justify-center h-10 w-10 rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/40 shrink-0">
+            <Settings2 className="h-5 w-5" />
+          </span>
+          <div className="text-sm">
+            <p className="font-bold dark:text-white">Sales project is not configured yet</p>
+            {forEmployee ? (
+              <p className="text-slate-500 dark:text-slate-400 mt-1">
+                Please ask Admin to set it up — see SALES_SETUP.md.
+              </p>
+            ) : (
+              <ol className="list-decimal ml-4 mt-2 space-y-1 text-slate-500 dark:text-slate-400">
+                <li>
+                  Create the 2nd Supabase project (<code>connect-pro-sales</code>).
+                </li>
+                <li>
+                  Run <code>sales-setup.sql</code> in that project only.
+                </li>
+                <li>
+                  Add <code>VITE_SALES_SUPABASE_URL</code> and <code>VITE_SALES_SUPABASE_ANON_KEY</code>{' '}
+                  to .env and Vercel, then redeploy.
+                </li>
+              </ol>
+            )}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  </div>
+);
+
+/** Empty table state — icon, title and a hint. */
+export const SalesEmptyState: React.FC<{ title: string; hint?: string }> = ({ title, hint }) => (
+  <div className="py-12 px-4 text-center space-y-2">
+    <span className="inline-flex items-center justify-center h-12 w-12 rounded-full bg-slate-100 text-slate-400 dark:bg-slate-800 mx-auto">
+      <Inbox className="h-6 w-6" />
+    </span>
+    <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">{title}</p>
+    {hint ? <p className="text-xs text-slate-400">{hint}</p> : null}
+  </div>
+);
+
+/** Loading skeleton — pulsing table rows, same shape as the real table. */
+export const SalesTableSkeleton: React.FC<{ rows?: number }> = ({ rows = 6 }) => (
+  <div className="p-3 space-y-2.5" aria-label="Loading sales">
+    {Array.from({ length: rows }).map((_, i) => (
+      <div key={i} className="flex items-center gap-3 animate-pulse">
+        <div className="h-3.5 w-20 rounded bg-slate-200 dark:bg-slate-700" />
+        <div className="h-3.5 w-28 rounded bg-slate-200 dark:bg-slate-700" />
+        <div className="h-3.5 w-24 rounded bg-slate-200 dark:bg-slate-700 hidden sm:block" />
+        <div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-700 ml-auto" />
+      </div>
+    ))}
+  </div>
+);
+
+/** Upload step indicator — 1 Choose file → 2 Map columns → 3 Preview → 4 Upload. */
+export const StepIndicator: React.FC<{ current: number }> = ({ current }) => {
+  const steps = ['Choose file', 'Map columns', 'Preview', 'Upload'];
+  return (
+    <ol className="flex items-center gap-0 flex-wrap">
+      {steps.map((label, i) => {
+        const n = i + 1;
+        const done = n < current;
+        const active = n === current;
+        return (
+          <li key={label} className="flex items-center">
+            <span className="flex items-center gap-2">
+              <span
+                className={`inline-flex items-center justify-center h-6 w-6 rounded-full text-[11px] font-bold ${
+                  done
+                    ? 'bg-green-600 text-white'
+                    : active
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
+                }`}
+              >
+                {done ? '✓' : n}
+              </span>
+              <span
+                className={`text-xs font-medium ${
+                  active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {label}
+              </span>
+            </span>
+            {n < steps.length ? (
+              <span className={`mx-2 sm:mx-3 h-px w-6 sm:w-10 ${done ? 'bg-green-600' : 'bg-slate-200 dark:bg-slate-700'}`} />
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+};

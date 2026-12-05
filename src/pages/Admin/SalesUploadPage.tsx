@@ -4,11 +4,15 @@ import * as XLSX from 'xlsx';
 import { supabase } from '@/lib/supabase';
 import { supabaseSales, isSalesConfigured } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check } from 'lucide-react';
+import {
+  SalesPageHeader, SalesNotConfigured, StepIndicator,
+  ActivationBadge, RevenueCell, formatSaleDate,
+} from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
    Admin — Upload Sales (2nd Supabase project: HR + Sales)
@@ -341,37 +345,30 @@ const SalesUploadPage: React.FC = () => {
   };
 
   if (!isSalesConfigured) {
-    return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold dark:text-white">Upload Sales</h1>
-        <Card><CardContent className="p-6 text-sm text-slate-500">
-          Sales project is not configured yet. Add <code>VITE_SALES_SUPABASE_URL</code> and{' '}
-          <code>VITE_SALES_SUPABASE_ANON_KEY</code> to .env (2nd Supabase project) and run{' '}
-          <code>sales-setup.sql</code> there first — see SALES_SETUP.md.
-        </CardContent></Card>
-      </div>
-    );
+    return <SalesNotConfigured title="Upload Sales" />;
   }
+
+  // Upload flow step: 1 Choose file → 2 Map columns → 3 Preview → 4 Upload done.
+  const currentStep = result ? 4 : preview.length > 0 ? 3 : headers.length > 0 ? 2 : 1;
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold dark:text-white">Upload Sales</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          One month at a time: export that month's tab to .xlsx / .csv, then upload it here.
-          For a single sale today, use{' '}
-          <Link to="/admin/sales/entry" className="text-blue-600 underline">Add Sale</Link>{' '}
-          instead.
-          Columns: Date | Employee | Closed By | CustomerName | CustomerNo |
-          ActivationType | Remarks | Final Remarks | Revenue | Revenue Remakrs.
-          Employees are matched by name ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) —
-          unmatched rows are skipped, never guessed. "Closed By" is kept as a name only.
-        </p>
-      </div>
+      <SalesPageHeader
+        title="Upload Sales"
+        subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use Add Sale instead."
+      />
+      <StepIndicator current={currentStep} />
 
       {/* Step 1 — month + sheet + file */}
       <Card>
-        <CardContent className="p-4 space-y-4">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-[11px] font-bold">1</span>
+            <FileUp className="h-4 w-4" /> Choose file
+            <span className="font-normal text-slate-400">— one month tab at a time</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-0 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Month (YYYY-MM) *</label>
@@ -392,24 +389,40 @@ const SalesUploadPage: React.FC = () => {
             </div>
           </div>
           {rows.length > 0 && (
-            <p className="text-xs text-slate-500">
-              {rows.length} rows in file · <span className="text-green-600 font-bold">{previewCounts.ok} will be inserted</span> ·{' '}
-              <span className="text-amber-600 font-bold">{previewCounts.skipped} will be skipped</span>
-            </p>
+            <div className="flex items-center gap-2 flex-wrap text-xs">
+              <span className="inline-flex items-center px-2 py-1 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 font-semibold">{rows.length} rows in file</span>
+              <span className="inline-flex items-center px-2 py-1 rounded-full bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 font-semibold">{previewCounts.ok} will be inserted</span>
+              <span className="inline-flex items-center px-2 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold">{previewCounts.skipped} will be skipped</span>
+            </div>
           )}
+          <p className="text-[11px] text-slate-400">
+            Columns: Date | Employee | Closed By | CustomerName | CustomerNo | ActivationType | Remarks |
+            Final Remarks | Revenue | Revenue Remakrs. Employees are matched by name
+            ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) — unmatched rows are skipped,
+            never guessed. "Closed By" is kept as a name only. For a single sale today, use{' '}
+            <Link to="/admin/sales/entry" className="text-blue-600 underline">Add Sale</Link> instead.
+          </p>
         </CardContent>
       </Card>
 
       {/* Step 2 — column mapping */}
       {headers.length > 0 && (
         <Card>
-          <CardContent className="p-4 space-y-3">
-            <p className="text-sm font-bold">Map columns</p>
-            <p className="text-xs text-slate-500">Each sheet header → one sales field. Columns set to "Ignore" are kept verbatim in the row's <code>raw</code> data, not lost.</p>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-[11px] font-bold">2</span>
+              <ListChecks className="h-4 w-4" /> Map columns
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-4 pt-0 space-y-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Each sheet header → one sales field. Columns set to "Ignore" are kept verbatim in the row's <code>raw</code> data, not lost.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {headers.map((h) => (
                 <div key={h} className="flex items-center gap-2">
                   <span className="text-xs font-medium truncate flex-1" title={h}>{h}</span>
+                  {(mapping[h] || 'ignore') !== 'ignore' && (
+                    <Check className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                  )}
                   <select
                     value={mapping[h] || 'ignore'}
                     onChange={(e) => setMapping((p) => ({ ...p, [h]: e.target.value as FieldKey }))}
@@ -427,30 +440,37 @@ const SalesUploadPage: React.FC = () => {
       {/* Step 3 — preview */}
       {preview.length > 0 && (
         <Card>
-          <CardContent className="p-4 space-y-3">
-            <p className="text-sm font-bold">Preview — first 10 rows</p>
-            <div className="overflow-x-auto">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-[11px] font-bold">3</span>
+              <Eye className="h-4 w-4" /> Preview — first 10 rows
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-4 pt-0 space-y-3">
+            <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
               <table className="w-full text-xs">
-                <thead><tr className="text-left text-slate-400 border-b">
-                  <th className="py-1.5 pr-2">Date</th><th className="py-1.5 pr-2">Employee</th>
-                  <th className="py-1.5 pr-2">Closed By</th><th className="py-1.5 pr-2">Customer</th>
-                  <th className="py-1.5 pr-2">Activation</th><th className="py-1.5 pr-2 text-right">Revenue</th>
-                  <th className="py-1.5 pr-2">Remarks</th>
-                  <th className="py-1.5">Result</th>
-                </tr></thead>
+                <thead className="sticky top-0 z-10">
+                  <tr className="text-left text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+                    <th className="py-2 px-2">Date</th><th className="py-2 px-2">Employee</th>
+                    <th className="py-2 px-2">Closed By</th><th className="py-2 px-2">Customer</th>
+                    <th className="py-2 px-2">Activation</th><th className="py-2 px-2 text-right">Revenue</th>
+                    <th className="py-2 px-2">Remarks</th>
+                    <th className="py-2 px-2">Result</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {preview.slice(0, 10).map((r, i) => (
-                    <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
-                      <td className="py-1.5 pr-2 whitespace-nowrap">{r.sale_date}</td>
+                    <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
+                      <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
                       <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}</td>
                       <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
-                      <td className="py-1.5 pr-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400">{r.customer_phone}</span> : null}</td>
-                      <td className="py-1.5 pr-2">{r.activation_type || '—'}</td>
-                      <td className="py-1.5 pr-2 text-right font-bold">₹{r.revenue.toFixed(0)}</td>
+                      <td className="py-1.5 pr-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                      <td className="py-1.5 pr-2"><ActivationBadge type={r.activation_type} /></td>
+                      <td className="py-1.5 pr-2 text-right"><RevenueCell value={r.revenue} /></td>
                       <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
                       <td className="py-1.5">{r.skipNote
-                        ? <span className="text-amber-600 font-bold">Skip — {r.skipNote}</span>
-                        : <span className="text-green-600 font-bold">OK</span>}</td>
+                        ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>
+                        : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -463,7 +483,11 @@ const SalesUploadPage: React.FC = () => {
                 Fix the sheet or the mapping and re-upload — skipped rows are never guessed.
               </p>
             )}
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-400">
+                <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-blue-600 text-white text-[10px] font-bold mr-1.5">4</span>
+                Step 4 — Upload: duplicates are skipped automatically.
+              </p>
               <Button onClick={handleUpload} disabled={uploading || previewCounts.ok === 0}>
                 <Upload className="h-4 w-4 mr-1.5" />
                 {uploading ? 'Uploading…' : `Upload ${previewCounts.ok} rows for ${month}`}
@@ -475,12 +499,13 @@ const SalesUploadPage: React.FC = () => {
 
       {/* Result */}
       {result && (
-        <Card>
+        <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
           <CardContent className="p-4 flex items-center gap-3 text-sm">
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>
               <strong>{result.inserted} inserted</strong>, {result.skipped} skipped, out of {result.total} rows for {month}.
-              Upload is recorded in sales_uploads.
+              Upload is recorded in sales_uploads.{' '}
+              <Link to="/admin/sales" className="text-blue-600 underline">View Sales Dashboard</Link>
             </span>
           </CardContent>
         </Card>
