@@ -175,6 +175,7 @@ const SalesUploadPage: React.FC = () => {
       m.set(full.replace(/\s+/g, ''), e); // e.g. "manisha1"
       if (e.employee_code === 'EMP5556') { m.set('manisha 1', e); m.set('manisha1', e); } // Manisha Josrotia
       if (e.employee_code === 'EMP5510') { m.set('manisha 2', e); m.set('manisha2', e); } // Manisha2
+      if (full === 'naveen vashisht') { m.set('naveen', e); } // Naveen = Naveen Vashisht, field boy
       const first = e.name.trim().split(/\s+/)[0]?.toLowerCase();
       if (first && firstNameCount.get(first) === 1 && !m.has(first)) m.set(first, e);
     });
