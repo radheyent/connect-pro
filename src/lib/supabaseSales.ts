@@ -51,6 +51,10 @@ export interface SalesRecord {
   activation_type?: string | null;
   remarks?: string | null;
   final_remarks?: string | null;
+  /** Follow-up date (DATE, optional). A Pending sale with a date
+      here shows in the "Pending Follow-ups" list (admin dashboard
+      + the employee's own My Sales), sorted by date, overdue first. */
+  follow_up_date?: string | null;
   /** Visit charge — always >= 0. Expense and Credit are separate
       (Dr/Cr), so there are NO negative amounts anywhere in Sales. */
   expense?: number | null;
@@ -82,6 +86,31 @@ export interface SalesUpload {
   rows_skipped: number;
   uploaded_by?: string | null;
   uploaded_at?: string;
+}
+
+export interface SalesTarget {
+  id: string;
+  employee_id: string;
+  target_date: string; // DATE 'YYYY-MM-DD'
+  target_count: number;
+  created_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SalesIncentiveRate {
+  activation_type: string; // 'MNP' | 'New' | 'P2P'
+  rate: number; // ₹ per Confirm sale of this type
+  updated_at?: string;
+}
+
+/** Local (browser-timezone, IST for Ricky) date as YYYY-MM-DD. */
+export function todayLocal(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 export const ACTIVATION_TYPES = ['MNP', 'New', 'P2P'] as const; // P2P = prepaid to postpaid

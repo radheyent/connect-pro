@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS public.sales_records (
   final_remarks  TEXT,
   expense        NUMERIC(12, 2) DEFAULT 0 CHECK (expense >= 0),  -- visit charge from the sheet's Revenue column; ALWAYS >= 0 (an old sheet's -100 becomes 100 on upload)
   credit         NUMERIC(12, 2) DEFAULT 0 CHECK (credit >= 0),  -- amount collected from the customer, ALWAYS >= 0; 0 on upload (sheet has no such column), entered later in Add Sale / Edit
+  follow_up_date DATE,                        -- optional follow-up date, set in Add Sale / Edit; Pending rows with a date show in "Pending Follow-ups" (overdue first)
   revenue        NUMERIC(12, 2) DEFAULT 0,  -- LEGACY / HIDDEN: kept only for rows uploaded before the Expense+Credit change; never shown in the UI; every write sets revenue = expense
   revenue_remarks TEXT,                      -- sheet header is "Revenue Remakrs" [sic]; shown in the UI as "Expense Remarks"
   source_sheet   TEXT,                       -- month-wise sheet/tab name, e.g. 'Nov 2026'
@@ -98,6 +99,7 @@ CREATE INDEX IF NOT EXISTS idx_sales_employee       ON public.sales_records(empl
 CREATE INDEX IF NOT EXISTS idx_sales_activation_type ON public.sales_records(activation_type);
 CREATE INDEX IF NOT EXISTS idx_sales_closed_by      ON public.sales_records(closed_by);
 CREATE INDEX IF NOT EXISTS idx_sales_customer_phone ON public.sales_records(customer_phone);
+CREATE INDEX IF NOT EXISTS idx_sales_follow_up_date ON public.sales_records(follow_up_date);
 
 -- Duplicate guard: same employee + date + customer phone + expense = same sale.
 -- (expense is the sheet's Revenue / visit charge — see the legacy note on `revenue` above.)
@@ -125,7 +127,54 @@ CREATE INDEX IF NOT EXISTS idx_sales_uploads_month ON public.sales_uploads(month
 
 
 -- ────────────────────────────────────────────────────────────────────────────
--- 3. Row Level Security
+-- 3. sales_targets — daily per-employee sales target (count)
+-- ────────────────────────────────────────────────────────────────────────────
+-- Admin sets today's target per employee from the Sales dashboard
+-- ("Daily Targets"). Achieved = ALL sales of that employee with
+-- sale_date = today (every status counts — Cancelled too; the rule
+-- is shown in the UI and in SALES_SETUP.md §8.2). One row per
+-- employee per day (UNIQUE). No FK to auth.users: same reason as
+-- sales_records (this project has no auth users).
+-- ────────────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS public.sales_targets (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  employee_id   UUID NOT NULL,              -- = auth.users(id) / user_profiles.id in the CALLING project
+  target_date   DATE NOT NULL,              -- the day the target is for, 'YYYY-MM-DD'
+  target_count  INTEGER NOT NULL DEFAULT 0 CHECK (target_count >= 0),
+  created_by    UUID,                       -- admin UUID from the CALLING project (audit only)
+  created_at    TIMESTAMPTZ DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (employee_id, target_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sales_targets_date ON public.sales_targets(target_date);
+
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 4. sales_incentive_rates — ₹ per Confirm sale, by activation type
+-- ────────────────────────────────────────────────────────────────────────────
+-- Admin sets the rate for MNP / New / P2P from the Sales dashboard
+-- ("Incentive Rates"). Incentive = Confirm sales of a type × that
+-- type's rate, summed. RULE: only Confirm-status sales earn
+-- incentive (status derived via deriveSaleStatus) — Cancel /
+-- Rejected / Pending earn nothing. Seeded with 0 so the app can
+-- read rates before the admin sets them.
+-- ────────────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS public.sales_incentive_rates (
+  activation_type TEXT PRIMARY KEY CHECK (activation_type IN ('MNP', 'New', 'P2P')),
+  rate            NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
+  updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO public.sales_incentive_rates (activation_type, rate) VALUES
+  ('MNP', 0), ('New', 0), ('P2P', 0)
+ON CONFLICT (activation_type) DO NOTHING;
+
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 5. Row Level Security
 -- ────────────────────────────────────────────────────────────────────────────
 -- See the HONEST RLS NOTE at the top: RLS is on, but per-employee
 -- enforcement is application-level (supabaseSales.ts), because this
@@ -133,6 +182,8 @@ CREATE INDEX IF NOT EXISTS idx_sales_uploads_month ON public.sales_uploads(month
 
 ALTER TABLE public.sales_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sales_uploads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sales_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sales_incentive_rates ENABLE ROW LEVEL SECURITY;
 
 -- The app talks to this project with the anon key only. Any logged-in
 -- app user may read/write through the app; the app itself restricts
@@ -147,19 +198,29 @@ DROP POLICY IF EXISTS "sales_uploads_app_access" ON public.sales_uploads;
 CREATE POLICY "sales_uploads_app_access" ON public.sales_uploads
   FOR ALL USING (true) WITH CHECK (true);
 
+DROP POLICY IF EXISTS "sales_targets_app_access" ON public.sales_targets;
+CREATE POLICY "sales_targets_app_access" ON public.sales_targets
+  FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "sales_incentive_rates_app_access" ON public.sales_incentive_rates;
+CREATE POLICY "sales_incentive_rates_app_access" ON public.sales_incentive_rates
+  FOR ALL USING (true) WITH CHECK (true);
+
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- VERIFY — run this after the script to confirm the setup
 -- ────────────────────────────────────────────────────────────────────────────
 
 SELECT 'Tables' AS check_type, tablename AS name FROM pg_tables
-  WHERE schemaname = 'public' AND tablename IN ('sales_records', 'sales_uploads')
+  WHERE schemaname = 'public' AND tablename IN ('sales_records', 'sales_uploads', 'sales_targets', 'sales_incentive_rates')
 UNION ALL
 SELECT 'RLS', tablename || ' -> ' || rowsecurity::text FROM pg_tables
-  WHERE schemaname = 'public' AND tablename IN ('sales_records', 'sales_uploads')
+  WHERE schemaname = 'public' AND tablename IN ('sales_records', 'sales_uploads', 'sales_targets', 'sales_incentive_rates')
 UNION ALL
 SELECT 'Columns', 'sales_records.' || column_name FROM information_schema.columns
   WHERE table_schema = 'public' AND table_name = 'sales_records'
+UNION ALL
+SELECT 'Incentive rates', activation_type || ' -> ₹' || rate::text FROM public.sales_incentive_rates
 ORDER BY check_type, name;
 
 
@@ -219,3 +280,47 @@ END $$;
 DROP INDEX IF EXISTS public.uq_sales_natural_key;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_natural_key
   ON public.sales_records(employee_id, sale_date, customer_phone, expense);
+
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- MIGRATION 2 — follow-ups, daily targets, incentive rates
+-- ────────────────────────────────────────────────────────────────────────────
+-- Run this block (only) in a 2nd project where sales-setup.sql was
+-- already run BEFORE these features: it adds follow_up_date to
+-- sales_records and creates sales_targets + sales_incentive_rates
+-- (with the 0-rate seed) if missing. Safe to run more than once.
+-- Do NOT run this in the Calling (1st) project.
+
+ALTER TABLE public.sales_records
+  ADD COLUMN IF NOT EXISTS follow_up_date DATE;
+CREATE INDEX IF NOT EXISTS idx_sales_follow_up_date ON public.sales_records(follow_up_date);
+
+CREATE TABLE IF NOT EXISTS public.sales_targets (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  employee_id   UUID NOT NULL,
+  target_date   DATE NOT NULL,
+  target_count  INTEGER NOT NULL DEFAULT 0 CHECK (target_count >= 0),
+  created_by    UUID,
+  created_at    TIMESTAMPTZ DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (employee_id, target_date)
+);
+CREATE INDEX IF NOT EXISTS idx_sales_targets_date ON public.sales_targets(target_date);
+
+CREATE TABLE IF NOT EXISTS public.sales_incentive_rates (
+  activation_type TEXT PRIMARY KEY CHECK (activation_type IN ('MNP', 'New', 'P2P')),
+  rate            NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
+  updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+INSERT INTO public.sales_incentive_rates (activation_type, rate) VALUES
+  ('MNP', 0), ('New', 0), ('P2P', 0)
+ON CONFLICT (activation_type) DO NOTHING;
+
+ALTER TABLE public.sales_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sales_incentive_rates ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "sales_targets_app_access" ON public.sales_targets;
+CREATE POLICY "sales_targets_app_access" ON public.sales_targets
+  FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "sales_incentive_rates_app_access" ON public.sales_incentive_rates;
+CREATE POLICY "sales_incentive_rates_app_access" ON public.sales_incentive_rates
+  FOR ALL USING (true) WITH CHECK (true);

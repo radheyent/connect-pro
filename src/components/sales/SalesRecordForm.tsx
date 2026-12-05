@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { ACTIVATION_TYPES } from '@/lib/supabaseSales';
+import { ACTIVATION_TYPES, supabaseSales } from '@/lib/supabaseSales';
 
 /* ─────────────────────────────────────────────────────────────
    Shared sales-record form — used by Add Sale (SalesEntryPage)
@@ -48,6 +48,9 @@ export interface SalesFormValues {
   expense: number; // visit charge, always >= 0 (no negative amounts in Sales)
   credit: number; // amount collected from the customer, always >= 0, 0 if nothing collected
   revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
+  /** Optional follow-up date (DATE, '' = none). Pending rows with a
+      date show in "Pending Follow-ups" (overdue first). */
+  follow_up_date: string;
 }
 
 export const empDisplay = (e: SalesFormEmp): string =>
@@ -62,10 +65,13 @@ interface Props {
   onSubmit: (values: SalesFormValues) => Promise<void> | void;
   onCancel?: () => void;
   cardTitle?: string;
+  /** Edit mode: the row being edited — its own phone must NOT
+      trigger the duplicate warning. */
+  excludeId?: string;
 }
 
 const SalesRecordForm: React.FC<Props> = ({
-  employees, loadingEmps, initial, submitLabel, saving, onSubmit, onCancel, cardTitle,
+  employees, loadingEmps, initial, submitLabel, saving, onSubmit, onCancel, cardTitle, excludeId,
 }) => {
   const [saleDate, setSaleDate] = useState(initial?.sale_date || '');
   const [employeeId, setEmployeeId] = useState(initial?.employee_id || '');
@@ -87,6 +93,39 @@ const SalesRecordForm: React.FC<Props> = ({
     initial?.credit === undefined || initial?.credit === null ? '0' : String(Math.abs(initial.credit)),
   );
   const [expenseRemarks, setExpenseRemarks] = useState(initial?.revenue_remarks || '');
+  const [followUpDate, setFollowUpDate] = useState(initial?.follow_up_date || '');
+  // ── Duplicate customer warning (Feature 4) ─────────────────
+  // If this phone already exists in sales_records (any month), show
+  // an amber warning with the existing row's date / employee /
+  // activation type. Saving is still allowed — admin's choice —
+  // but only after ticking "Phir bhi save karo". The row being
+  // edited (excludeId) never counts as its own duplicate.
+  const [duplicate, setDuplicate] = useState<{ sale_date: string; employee_name: string | null; activation_type: string | null } | null>(null);
+  const [dupConfirmed, setDupConfirmed] = useState(false);
+
+  // Look the phone up (debounced) once it is a full 10 digits.
+  useEffect(() => {
+    const phone = customerPhone.replace(/\D/g, '');
+    setDuplicate(null);
+    setDupConfirmed(false);
+    if (phone.length !== 10) return;
+    const t = setTimeout(async () => {
+      try {
+        const { data } = await supabaseSales
+          .from('sales_records')
+          .select('id,sale_date,employee_name,activation_type')
+          .eq('customer_phone', phone)
+          .order('sale_date', { ascending: false })
+          .limit(5);
+        // The row being edited (excludeId) is not its own duplicate.
+        const hit = (data || []).find((d: any) => d.id !== excludeId);
+        if (hit) setDuplicate({ sale_date: hit.sale_date, employee_name: hit.employee_name, activation_type: hit.activation_type });
+      } catch {
+        // Warning is best-effort — a failed lookup must never block saving.
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [customerPhone, excludeId]);
 
   // When the dialog is opened for a different row, reset the form.
   useEffect(() => {
@@ -103,8 +142,11 @@ const SalesRecordForm: React.FC<Props> = ({
     setExpense(initial?.expense === undefined || initial?.expense === null ? '0' : String(Math.abs(initial.expense)));
     setCredit(initial?.credit === undefined || initial?.credit === null ? '0' : String(Math.abs(initial.credit)));
     setExpenseRemarks(initial?.revenue_remarks || '');
+    setFollowUpDate(initial?.follow_up_date || '');
+    setDuplicate(null);
+    setDupConfirmed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone]);
+  }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone, initial?.follow_up_date]);
 
   // Employees matching the dropdown search (name / EMP code / role).
   const filteredEmployees = useMemo(() => {
@@ -147,6 +189,9 @@ const SalesRecordForm: React.FC<Props> = ({
     const creditNum = credit.trim() === '' ? 0 : parseFloat(credit.replace(/[₹,\s]/g, ''));
     if (!Number.isFinite(creditNum)) { toast.error('Credit mein sahi number daalo'); return; }
     if (creditNum < 0) { toast.error('Minus nahi chalega — Credit hamesha 0 ya usse zyada daaliye'); return; }
+    // Duplicate phone: admin may still save, but only after ticking
+    // the "Phir bhi save karo" checkbox under the warning.
+    if (duplicate && !dupConfirmed) { toast.error('Ye customer pehle se hai — save karne ke liye "Phir bhi save karo" tick karo'); return; }
     const closedByName = effectiveClosedBy;
     await onSubmit({
       sale_date: saleDate,
@@ -160,6 +205,7 @@ const SalesRecordForm: React.FC<Props> = ({
       expense: expenseNum,
       credit: creditNum,
       revenue_remarks: expenseRemarks.trim(),
+      follow_up_date: followUpDate || '',
     });
   };
 
@@ -245,6 +291,20 @@ const SalesRecordForm: React.FC<Props> = ({
                 onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               />
               <p className="text-[11px] text-slate-400 mt-1">10 digit, bina space ke.</p>
+              {duplicate && (
+                <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
+                  <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                    ⚠ Ye customer pehle se hai — {duplicate.sale_date}, {duplicate.employee_name || 'Unknown'}, {duplicate.activation_type || '—'}
+                  </p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">
+                    Isi phone number pe pehle se ek sale hai. Agar ye alag sale hai to tick karke phir bhi save kar sakte ho.
+                  </p>
+                  <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                    <input type="checkbox" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
+                    Phir bhi save karo
+                  </label>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -304,6 +364,11 @@ const SalesRecordForm: React.FC<Props> = ({
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense Remarks</label>
             <Input placeholder="e.g. Visit charge, No Charge" value={expenseRemarks} onChange={(e) => setExpenseRemarks(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Follow-up Date (optional)</label>
+            <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} />
+            <p className="text-[11px] text-slate-400 mt-1">Pending sale ka follow-up kab karna hai — ye date "Pending Follow-ups" mein dikhegi (overdue pehle).</p>
           </div>
         </div>
 

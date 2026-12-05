@@ -218,15 +218,14 @@ negative values with `ABS()` before adding the checks.
 | `revenue_remarks` | Note about the visit charge | Sheet's "Revenue Remakrs" column; shown in the UI as **"Expense Remarks"** (DB column name unchanged, so old rows keep working) |
 | `revenue` (legacy) | Old visit-charge values, kept only for backward compatibility | Never shown in the UI; every Add / Edit / Upload write sets `revenue = expense` |
 
-**Field boy linkage (prepared, not built yet):** these same
-expense / credit values, grouped per field boy by the
-"Closed By" name on each sale, are what will later feed the
-Field Boy expenses view — one field boy's expense is the sum of
-`expense` on the sales he closed, and his credit is the sum of
-`credit` on those sales. No expenses page was built in this
-change and `field_expenses` was not touched; My Sales already
-shows each field boy his own Expense and Credit totals
-("Aapka Expense (Visit charge)" / "Aapka Credit (Collected)").
+**Field boy linkage — BUILT (see §8.3):** the Admin Sales dashboard
+now has a "Field Boy Collection" section grouping these same expense
+/ credit values per field boy by the "Closed By" name on each sale
+(total Expense, total Credit, and Credit pending = credit 0 and
+status Confirm or Pending). My Sales still shows each field boy his
+own Expense and Credit totals ("Aapka Expense (Visit charge)" /
+"Aapka Credit (Collected)"). No expenses page was built in this
+change and `field_expenses` was not touched.
 
 ## 6. The honest RLS limitation
 
@@ -253,3 +252,100 @@ it cannot be fixed with RLS alone in this project.
   migrated separately, from the live 1st project's real schema.
 - **No changes to existing pages.** Calling, HR, attendance and
   conveyance behaviour are untouched.
+
+## 8. New features (Dec 2026) — follow-ups, daily targets, field-boy collection, duplicate warning, incentives
+
+All five are admin-only except where noted. They need the new
+columns / tables in `sales-setup.sql`: if the 2nd project was
+already created, run the **"MIGRATION 2"** block at the bottom of
+`sales-setup.sql` (it adds `follow_up_date` and creates
+`sales_targets` + `sales_incentive_rates` if missing — safe to run
+more than once). New projects get everything from the main script.
+
+### 8.1 Pending Follow-ups (`follow_up_date` on `sales_records`)
+
+- New column `sales_records.follow_up_date DATE` (nullable, optional).
+  Set in the Add Sale / Edit form ("Follow-up Date (optional)").
+- Admin Sales dashboard has a **"Pending Follow-ups"** section:
+  Pending-status rows that have a follow-up date, earliest date
+  first — so **overdue first**, highlighted red ("Overdue" = date
+  before today). Rows without a date are not follow-ups and do not
+  appear here.
+- **Mark done** sets `final_remarks = 'Confirmed'` (status is
+  derived from remarks text — see §5.1 — so the row becomes
+  Confirm) and clears the follow-up date. **Clear date** only
+  removes the date; the sale stays Pending.
+- Employee **My Sales** shows the same list, but only the
+  employee's own rows (scoped with `salesEmployeeFilter`), read-only
+  — only Admin can mark a follow-up done.
+
+### 8.2 Daily Targets (`sales_targets`)
+
+- New table `sales_targets`: `employee_id UUID`, `target_date DATE`,
+  `target_count INT >= 0`, `created_by UUID` (admin, audit only),
+  `UNIQUE (employee_id, target_date)` — one target per employee
+  per day. No FK to `auth.users` (same reason as `sales_records` —
+  this project has no auth users).
+- Admin sets **today's target per employee** from the Sales dashboard
+  ("Daily Targets" — number input + Save). Each row shows
+  target vs achieved with a progress bar and %.
+- **RULE — achieved = ALL of the employee's sales with
+  `sale_date = today`, every status counts (Cancelled too).**
+  The rule is written in the UI next to the table.
+- The employee sees it on My Sales as **"Aaj ka target: X me se Y"**
+  with the same progress bar (own sales only).
+
+### 8.3 Field Boy Collection (grouped by Closed By)
+
+- Admin section **"Field Boy Collection"** on the Sales dashboard,
+  grouped by the `closed_by` name (Ram, Kunal, Ritik, Vikrant,
+  Naveen Vashisht — text only, never resolved to a user). Per field
+  boy: total sales closed, total Expense, total Credit collected,
+  and Credit pending. It follows the same period filter as the
+  sales table (month / all months / date range).
+- **RULE — Credit pending = rows where `credit = 0` AND status is
+  Confirm or Pending.** The pending amount per customer is that
+  row's `expense` (visit charge). Cancelled / Rejected rows are
+  never pending, and a row with any credit collected is not pending.
+  The definition is written in the UI above the table.
+- Clicking / expanding a field boy row shows the per-customer
+  pending list: customer name, phone, pending amount (= expense),
+  status.
+
+### 8.4 Duplicate Customer Warning (by phone)
+
+- When a phone number is typed in Add Sale / Edit, the form checks
+  `sales_records` by `customer_phone` (any month). If it already
+  exists, an amber warning appears: **"Ye customer pehle se hai —
+  \<date\>, \<employee\>, \<activation_type\>"** with the most
+  recent existing row's details.
+- Saving is still allowed — admin's choice — but only after
+  ticking **"Phir bhi save karo"** under the warning. In Edit mode
+  the row being edited is not its own duplicate.
+- In the **Upload preview**, rows whose phone already exists get
+  an amber **"Duplicate phone"** pill with the same existing-row
+  details. They are **not auto-skipped** — the existing
+  duplicate-guard (identical rows: same employee + date + phone +
+  expense) still applies in `handleUpload` and still skips only
+  truly identical sales.
+- The duplicate check is best-effort: if the lookup fails, the
+  warning is hidden but saving / uploading is never blocked.
+
+### 8.5 Incentive Auto-Calculation (`sales_incentive_rates`)
+
+- New table `sales_incentive_rates`: `activation_type TEXT PRIMARY
+  KEY CHECK (MNP / New / P2P)`, `rate NUMERIC >= 0` — ₹ per sale.
+  Seeded with 0 for all three types, so the app works before the
+  admin sets any rate.
+- Admin sets the per-sale rate for MNP / New / P2P from the Sales
+  dashboard ("Incentive Rates" — one input per type + Save).
+- **RULE — Incentive sirf Confirm sales par milta hai:**
+  incentive = (Confirm MNP × MNP rate) + (Confirm New × New rate)
+  + (Confirm P2P × P2P rate). Cancel / Rejected / Pending earn
+  nothing. The note is shown in the UI ("Incentive sirf Confirm
+  sales par milta hai").
+- The **per-employee totals table** gains an **Incentive** column
+  (same formula, per employee, for the selected period), and the
+  **month-wise summary** shows total incentive per month.
+  Changing a rate re-computes both (the month-wise summary reads
+  the current rates when it loads).
