@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import { supabaseSales, isSalesConfigured, type SalesRecord } from '@/lib/supabaseSales';
+import { supabaseSales, isSalesConfigured, deriveSaleStatus, type SalesRecord } from '@/lib/supabaseSales';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,14 +10,15 @@ import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, Users, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
-  Pencil, Trash2, Download,
+  Pencil, Trash2, Download, TrendingUp, TrendingDown, CalendarDays,
+  CheckCircle2, XCircle, Ban, Clock,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
 import {
   ActivationBadge, RevenueCell, SalesPageHeader, SalesStats, SalesTabs,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
-  downloadSalesCsv,
+  downloadSalesCsv, StatusBadge,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -30,16 +31,47 @@ import {
    Date | Employee | Closed By | CustomerName | CustomerNo |
    ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks | Final Remarks |
    Revenue (may be negative) | Revenue Remakrs [sic].
+   There is NO status column in the sheet or the DB — status
+   (Confirm / Cancel / Rejected / Pending) is DERIVED from the
+   Final Remarks / Remarks text (deriveSaleStatus in
+   src/lib/supabaseSales.ts): "confirm" -> Confirm, "cancel" ->
+   Cancel, "reject" -> Rejected, "pending" / blank / no keyword
+   -> Pending, case-insensitive, final_remarks checked first.
    Employee names / EMP codes come from user_profiles in the
    CALLING project — matched by UUID (employee_id), never by name.
    "Closed By" is a name string only, never resolved to a user.
    All list + summary queries are server-side, month-wise,
    with pagination (20/page), following MyConveyancePage.
+   Month-wise summary (below): Supabase JS has no GROUP BY, so
+   the per-month totals are aggregated IN CODE from paginated
+   batches of 5 light columns (month, revenue, activation_type,
+   employee_id, employee_name) — the same pattern fetchSummaryRows
+   already uses. No view / RPC / extra SQL is needed: the month
+   column is already indexed (idx_sales_month_employee) and the
+   data set is ~10k rows, so the fetch is cheap. If the data ever
+   grows large, the same aggregation could move to a Postgres
+   view — the UI does not depend on one.
    ───────────────────────────────────────────────────────────── */
 
 const PAGE_SIZE = 20;
 
 const currentMonth = () => new Date().toISOString().slice(0, 7);
+
+/** Previous calendar month, 'YYYY-MM' (e.g. current Dec 2026 -> '2026-11'). */
+const prevMonth = () => {
+  const d = new Date();
+  d.setMonth(d.getMonth() - 1);
+  return d.toISOString().slice(0, 7);
+};
+
+/** 'YYYY-MM' -> 'Nov 2026' (falls back to the raw value). */
+const monthLabel = (m: string) => {
+  try {
+    return format(new Date(`${m}-01T00:00:00`), 'MMMM yyyy');
+  } catch {
+    return m;
+  }
+};
 
 const monthRange = (month: string): [string, string] => {
   const [y, m] = month.split('-').map(Number);
@@ -50,15 +82,177 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 interface Emp { id: string; name: string; employee_code: string | null; role: string; is_active?: boolean | null; }
 
+/** One row of the month-wise summary (aggregated in code, see fetchMonthStats). */
+interface MonthStat {
+  month: string; // 'YYYY-MM'
+  count: number;
+  revenue: number;
+  mnp: number;
+  newCount: number;
+  p2p: number;
+  // Status counts — DERIVED from remarks text (deriveSaleStatus), not stored.
+  confirm: number;
+  cancel: number;
+  rejected: number;
+  pending: number;
+  topEmployeeId: string;
+  topEmployeeName: string; // stored name; render prefers empMap (Calling project) when available
+  topEmployeeRevenue: number;
+}
+
+/** Empty status counts, for months with no rows yet. */
+const emptyStatus = { confirm: 0, cancel: 0, rejected: 0, pending: 0 };
+
 type SortKey = 'date_desc' | 'date_asc' | 'revenue_desc' | 'revenue_asc';
+
+/* ── Month-wise section (admin Sales dashboard) ─────────────────
+   Comparison strip: current month vs previous month (revenue and
+   sales count, with ₹ and % difference — green up, red down).
+   Then one row per month present in sales_records, newest first:
+   sales, revenue, MNP / New / P2P, Confirm / Cancel / Rejected /
+   Pending (status derived from remarks text), top employee.
+   Clicking a month row filters the sales table below to that month
+   (wired to the dashboard's month state via onSelectMonth). */
+const MonthWiseSection: React.FC<{
+  stats: MonthStat[];
+  loading: boolean;
+  curStat: MonthStat;
+  prevStat: MonthStat;
+  activeMonth: string | null;
+  empName: (id: string, fallback: string) => string;
+  onSelectMonth: (month: string) => void;
+}> = ({ stats, loading, curStat, prevStat, activeMonth, empName, onSelectMonth }) => {
+  const revDiff = curStat.revenue - prevStat.revenue;
+  const revPct = prevStat.revenue !== 0 ? (revDiff / Math.abs(prevStat.revenue)) * 100 : null;
+  const countDiff = curStat.count - prevStat.count;
+  const countPct = prevStat.count !== 0 ? (countDiff / prevStat.count) * 100 : null;
+  const up = (d: number) => d >= 0;
+
+  const DiffChip: React.FC<{ diff: number; pct: number | null; unit: string }> = ({ diff, pct, unit }) => {
+    const isUp = up(diff);
+    const Icon = isUp ? TrendingUp : TrendingDown;
+    return (
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-full ${isUp ? 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
+        <Icon className="h-3.5 w-3.5" />
+        {diff >= 0 ? '+' : ''}{unit === '₹' ? `₹${diff.toFixed(0)}` : diff}
+        {pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : ' (no sales last month)'}
+      </span>
+    );
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
+          <CalendarDays className="h-4 w-4" /> Month-wise Sales
+          <span className="font-normal text-slate-400">— current month &amp; previous months · click a month to filter the table below</span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-4 pt-0 space-y-4">
+        {/* Current vs Previous month */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Current month · {monthLabel(curStat.month)}
+            </p>
+            <p className="mt-1 text-xl font-bold tabular-nums dark:text-white">₹{curStat.revenue.toFixed(0)}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Previous month · {monthLabel(prevStat.month)}
+            </p>
+            <p className="mt-1 text-xl font-bold tabular-nums dark:text-white">₹{prevStat.revenue.toFixed(0)}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-semibold text-slate-600 dark:text-slate-300">vs last month:</span>
+          <span>Revenue</span>
+          <DiffChip diff={revDiff} pct={revPct} unit="₹" />
+          <span>Sales</span>
+          <DiffChip diff={countDiff} pct={countPct} unit="" />
+        </div>
+
+        {/* Per-month table */}
+        {loading ? (
+          <SalesTableSkeleton rows={3} />
+        ) : stats.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">No sales data yet — upload a month from the Upload Sales tab.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-slate-400 border-b">
+                  <th className="py-2 pr-2">Month</th>
+                  <th className="py-2 pr-2 text-right">Sales</th>
+                  <th className="py-2 pr-2 text-right">Revenue</th>
+                  <th className="py-2 pr-2 text-right">MNP</th>
+                  <th className="py-2 pr-2 text-right">New</th>
+                  <th className="py-2 pr-2 text-right">P2P</th>
+                  <th className="py-2 pr-2 text-right">Confirm</th>
+                  <th className="py-2 pr-2 text-right">Cancel</th>
+                  <th className="py-2 pr-2 text-right">Rejected</th>
+                  <th className="py-2 pr-2 text-right">Pending</th>
+                  <th className="py-2 text-right">Top Employee</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.map((s) => {
+                  const active = activeMonth === s.month;
+                  return (
+                    <tr
+                      key={s.month}
+                      onClick={() => onSelectMonth(s.month)}
+                      title={`Show ${monthLabel(s.month)} sales in the table below`}
+                      className={`border-b border-slate-100 dark:border-slate-800 last:border-0 cursor-pointer ${active ? 'bg-blue-50 dark:bg-blue-950/30' : 'odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40'}`}
+                    >
+                      <td className="py-2 pr-2 font-medium whitespace-nowrap">
+                        {monthLabel(s.month)}
+                        {s.month === currentMonth() && <span className="ml-2 text-[10px] font-bold uppercase text-green-700 dark:text-green-400">Current</span>}
+                        {active && <span className="ml-2 text-[10px] font-bold uppercase text-blue-700 dark:text-blue-400">Showing</span>}
+                      </td>
+                      <td className="py-2 pr-2 text-right tabular-nums">{s.count}</td>
+                      <td className="py-2 pr-2 text-right"><RevenueCell value={s.revenue} /></td>
+                      <td className="py-2 pr-2 text-right tabular-nums">{s.mnp}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums">{s.newCount}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums">{s.p2p}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{s.confirm}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{s.cancel}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{s.rejected}</td>
+                      <td className="py-2 pr-2 text-right tabular-nums font-semibold">{s.pending}</td>
+                      <td className="py-2 text-right">
+                        {s.topEmployeeId ? (
+                          <span className="font-medium">{empName(s.topEmployeeId, s.topEmployeeName)}</span>
+                        ) : '—'}
+                        {s.topEmployeeId ? (
+                          <span className="block text-xs text-slate-400"><RevenueCell value={s.topEmployeeRevenue} /></span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
 
 const SalesDashboardPage: React.FC = () => {
   const [rows, setRows] = useState<SalesRecord[]>([]);
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0 });
-  const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; revenue: number }>>([]);
+  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus });
+  const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; revenue: number } & typeof emptyStatus>>([]);
+  // Month-wise summary — all months in sales_records, newest first.
+  // Unfiltered (all employees, all months): it does NOT follow the
+  // table filters, so it is fetched separately from fetchData.
+  const [monthStats, setMonthStats] = useState<MonthStat[]>([]);
+  const [monthStatsLoading, setMonthStatsLoading] = useState(true);
 
   const [month, setMonth] = useState(currentMonth());
   const [allMonths, setAllMonths] = useState(false);
@@ -182,10 +376,12 @@ const SalesDashboardPage: React.FC = () => {
 
       // ── Summary for selected period (all matching rows, batched) ──
       const fetchSummaryRows = async () => {
-        const all: Array<{ revenue: number | null; activation_type: string | null; employee_id: string }> = [];
+        // final_remarks + remarks are fetched too: status is DERIVED
+        // from them (deriveSaleStatus) — there is no status column.
+        const all: Array<{ revenue: number | null; activation_type: string | null; employee_id: string; final_remarks: string | null; remarks: string | null }> = [];
         let from = 0;
         for (;;) {
-          let s = supabaseSales.from('sales_records').select('revenue,activation_type,employee_id');
+          let s = supabaseSales.from('sales_records').select('revenue,activation_type,employee_id,final_remarks,remarks');
           if (range) s = s.gte('sale_date', range[0]).lte('sale_date', range[1]);
           if (empFilter !== 'all') s = s.eq('employee_id', empFilter);
           if (activationFilter !== 'all') s = s.eq('activation_type', activationFilter);
@@ -207,18 +403,32 @@ const SalesDashboardPage: React.FC = () => {
       const [listRes, summaryRows] = await Promise.all([query, fetchSummaryRows()]);
       setRows((listRes.data as SalesRecord[]) || []);
       setTotal(listRes.count ?? 0);
+      // Status totals for the selected period (derived, see deriveSaleStatus).
+      const statusOf = (r: { final_remarks: string | null; remarks: string | null }) =>
+        deriveSaleStatus(r.final_remarks, r.remarks);
+      const countStatus = (rows: typeof summaryRows, status: string) =>
+        rows.filter((r) => statusOf(r) === status).length;
       setSummary({
         count: summaryRows.length,
         revenue: summaryRows.reduce((a, r) => a + (Number(r.revenue) || 0), 0),
         mnp: summaryRows.filter((r) => r.activation_type === 'MNP').length,
         newCount: summaryRows.filter((r) => r.activation_type === 'New').length,
         p2p: summaryRows.filter((r) => r.activation_type === 'P2P').length,
+        confirm: countStatus(summaryRows, 'Confirm'),
+        cancel: countStatus(summaryRows, 'Cancel'),
+        rejected: countStatus(summaryRows, 'Rejected'),
+        pending: countStatus(summaryRows, 'Pending'),
       });
-      const byEmp = new Map<string, { id: string; count: number; revenue: number }>();
+      const byEmp = new Map<string, { id: string; count: number; revenue: number } & typeof emptyStatus>();
       summaryRows.forEach((r) => {
-        const cur = byEmp.get(r.employee_id) || { id: r.employee_id, count: 0, revenue: 0 };
+        const cur = byEmp.get(r.employee_id) || { id: r.employee_id, count: 0, revenue: 0, ...emptyStatus };
         cur.count += 1;
         cur.revenue += Number(r.revenue) || 0;
+        const st = statusOf(r);
+        if (st === 'Confirm') cur.confirm += 1;
+        else if (st === 'Cancel') cur.cancel += 1;
+        else if (st === 'Rejected') cur.rejected += 1;
+        else cur.pending += 1;
         byEmp.set(r.employee_id, cur);
       });
       setPerEmp([...byEmp.values()].sort((a, b) => b.revenue - a.revenue));
@@ -230,6 +440,93 @@ const SalesDashboardPage: React.FC = () => {
   }, [range, empFilter, activationFilter, closedByFilter, search, sort, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  // ── Month-wise summary (all months, all employees) ─────────
+  // Supabase JS has no GROUP BY, so this fetches only the 5 light
+  // columns needed and aggregates in code, in 1000-row batches —
+  // same pattern as fetchSummaryRows inside fetchData. No view /
+  // RPC / extra SQL required; the UI works on any existing setup.
+  const fetchMonthStats = useCallback(async () => {
+    if (!isSalesConfigured) { setMonthStatsLoading(false); return; }
+    setMonthStatsLoading(true);
+    try {
+      interface Agg extends MonthStat { byEmp: Map<string, { name: string; revenue: number }> }
+      const byMonth = new Map<string, Agg>();
+      let from = 0;
+      for (;;) {
+        // final_remarks + remarks are fetched too: per-month status
+        // counts are DERIVED from them (deriveSaleStatus).
+        const { data, error } = await supabaseSales
+          .from('sales_records')
+          .select('month,revenue,activation_type,employee_id,employee_name,final_remarks,remarks')
+          .order('month', { ascending: false })
+          .range(from, from + 999);
+        if (error) throw error;
+        const batch = (data || []) as Array<{
+          month: string | null; revenue: number | null; activation_type: string | null;
+          employee_id: string; employee_name: string | null;
+          final_remarks: string | null; remarks: string | null;
+        }>;
+        for (const r of batch) {
+          const m = r.month || '';
+          if (!m) continue;
+          let s = byMonth.get(m);
+          if (!s) {
+            s = { month: m, count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeRevenue: 0, byEmp: new Map() };
+            byMonth.set(m, s);
+          }
+          s.count += 1;
+          s.revenue += Number(r.revenue) || 0;
+          if (r.activation_type === 'MNP') s.mnp += 1;
+          else if (r.activation_type === 'New') s.newCount += 1;
+          else if (r.activation_type === 'P2P') s.p2p += 1;
+          const st = deriveSaleStatus(r.final_remarks, r.remarks);
+          if (st === 'Confirm') s.confirm += 1;
+          else if (st === 'Cancel') s.cancel += 1;
+          else if (st === 'Rejected') s.rejected += 1;
+          else s.pending += 1;
+          const cur = s.byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', revenue: 0 };
+          cur.revenue += Number(r.revenue) || 0;
+          if (r.employee_name) cur.name = r.employee_name;
+          s.byEmp.set(r.employee_id, cur);
+        }
+        if (batch.length < 1000) break;
+        from += 1000;
+      }
+      const stats: MonthStat[] = [...byMonth.values()].map((s) => {
+        let top = { id: '', name: '', revenue: -Infinity };
+        s.byEmp.forEach((v, id) => { if (v.revenue > top.revenue) top = { id, name: v.name, revenue: v.revenue }; });
+        return {
+          month: s.month, count: s.count, revenue: s.revenue, mnp: s.mnp,
+          newCount: s.newCount, p2p: s.p2p,
+          confirm: s.confirm, cancel: s.cancel, rejected: s.rejected, pending: s.pending,
+          topEmployeeId: top.id,
+          topEmployeeName: top.name, topEmployeeRevenue: top.revenue === -Infinity ? 0 : top.revenue,
+        };
+      }).sort((a, b) => b.month.localeCompare(a.month)); // newest month first
+      setMonthStats(stats);
+    } catch (e: any) {
+      toast.error('Month-wise summary nahi load hua: ' + e.message);
+    } finally {
+      setMonthStatsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchMonthStats(); }, [fetchMonthStats]);
+
+  // ── Current vs Previous month (for the comparison strip) ───
+  const curMonthStat = useMemo(
+    () => monthStats.find((s) => s.month === currentMonth()) || { month: currentMonth(), count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeRevenue: 0 } as MonthStat,
+    [monthStats]);
+  const prevMonthStat = useMemo(
+    () => monthStats.find((s) => s.month === prevMonth()) || { month: prevMonth(), count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeRevenue: 0 } as MonthStat,
+    [monthStats]);
+
+  /** Click a month row -> filter the table below to that month. */
+  const selectMonth = (m: string) => {
+    setMonth(m); setAllMonths(false); setFromDate(''); setToDate(''); setPage(1);
+    document.getElementById('sales-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
 
   // ── Edit / Delete (admin only — My Sales has no edit/delete) ──
@@ -262,6 +559,7 @@ const SalesDashboardPage: React.FC = () => {
       toast.success('Sale update ho gaya');
       setEditingRow(null);
       fetchData();
+      fetchMonthStats();
     } catch (e: any) {
       toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
     } finally {
@@ -277,6 +575,7 @@ const SalesDashboardPage: React.FC = () => {
       if (error) throw error;
       toast.success('Sale delete ho gaya');
       fetchData();
+      fetchMonthStats();
     } catch (e: any) {
       toast.error('Delete nahi hua: ' + (e?.message || 'unknown error'));
     }
@@ -343,7 +642,8 @@ const SalesDashboardPage: React.FC = () => {
           has only one Sales entry. */}
       <SalesTabs />
 
-      {/* Summary cards */}
+      {/* Summary cards — status counts are DERIVED from remarks text
+          (deriveSaleStatus), not stored; blank / no-keyword = Pending */}
       <SalesStats
         items={[
           { label: 'Total Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
@@ -351,7 +651,25 @@ const SalesDashboardPage: React.FC = () => {
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
+          { label: 'Confirm', value: String(summary.confirm), subtext: pct(summary.confirm), icon: CheckCircle2, tone: 'green' },
+          { label: 'Cancel', value: String(summary.cancel), subtext: pct(summary.cancel), icon: XCircle, tone: 'orange' },
+          { label: 'Rejected', value: String(summary.rejected), subtext: pct(summary.rejected), icon: Ban, tone: 'purple' },
+          { label: 'Pending', value: String(summary.pending), subtext: pct(summary.pending), icon: Clock, tone: 'blue' },
         ]}
+      />
+
+      {/* ── Month-wise summary (current month first, then previous
+          months, newest first). Click a month row to filter the
+          table below to that month. Status counts are derived
+          from remarks text (see deriveSaleStatus). ── */}
+      <MonthWiseSection
+        stats={monthStats}
+        loading={monthStatsLoading}
+        curStat={curMonthStat}
+        prevStat={prevMonthStat}
+        activeMonth={!allMonths && !fromDate && !toDate ? month : null}
+        empName={(id, fallback) => empMap.get(id)?.name || fallback}
+        onSelectMonth={selectMonth}
       />
 
       {/* Per-employee totals — searchable by name / EMP code */}
@@ -383,7 +701,11 @@ const SalesDashboardPage: React.FC = () => {
                       <th className="py-2 pr-2 w-10">#</th>
                       <th className="py-2 pr-2">Employee</th>
                       <th className="py-2 pr-2 text-right">Sales</th>
-                      <th className="py-2 text-right">Revenue</th>
+                      <th className="py-2 pr-2 text-right">Revenue</th>
+                      <th className="py-2 pr-2 text-right">Confirm</th>
+                      <th className="py-2 pr-2 text-right">Cancel</th>
+                      <th className="py-2 pr-2 text-right">Rejected</th>
+                      <th className="py-2 text-right">Pending</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -392,7 +714,11 @@ const SalesDashboardPage: React.FC = () => {
                         <td className="py-2 pr-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
                         <td className="py-2 pr-2 font-medium">{empLabel({ employee_id: e.id } as SalesRecord)}</td>
                         <td className="py-2 pr-2 text-right tabular-nums">{e.count}</td>
-                        <td className="py-2 text-right"><RevenueCell value={e.revenue} /></td>
+                        <td className="py-2 pr-2 text-right"><RevenueCell value={e.revenue} /></td>
+                        <td className="py-2 pr-2 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
+                        <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
+                        <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
+                        <td className="py-2 text-right tabular-nums font-semibold">{e.pending}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -424,7 +750,7 @@ const SalesDashboardPage: React.FC = () => {
             <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
           )}
         </Button>
-        <Button variant="outline" size="sm" onClick={fetchData} className="h-9 gap-1.5" title="Refresh">
+        <Button variant="outline" size="sm" onClick={() => { fetchData(); fetchMonthStats(); }} className="h-9 gap-1.5" title="Refresh">
           <RefreshCw className="h-4 w-4" /> Refresh
         </Button>
         <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="h-9 gap-1.5" title="Download filtered sales as CSV">
@@ -524,7 +850,7 @@ const SalesDashboardPage: React.FC = () => {
       )}
 
       {/* Table */}
-      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
+      <div id="sales-table" className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
           <SalesTableSkeleton />
         ) : rows.length === 0 ? (
@@ -542,6 +868,7 @@ const SalesDashboardPage: React.FC = () => {
                   <th className="py-2.5 px-3">Closed By</th>
                   <th className="py-2.5 px-3">Customer</th>
                   <th className="py-2.5 px-3">Activation</th>
+                  <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3 text-right">Revenue</th>
                   <th className="py-2.5 px-3">Remarks</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
@@ -555,6 +882,7 @@ const SalesDashboardPage: React.FC = () => {
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
                     <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                     <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
+                    <td className="py-2.5 px-3"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
                     <td className="py-2.5 px-3 text-right"><RevenueCell value={r.revenue} /></td>
                     <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
                       {r.remarks || '—'}
@@ -576,6 +904,10 @@ const SalesDashboardPage: React.FC = () => {
           </div>
         )}
       </div>
+      <p className="text-[11px] text-slate-400">
+        Status is derived from Final Remarks / Remarks text (Confirm / Cancel / Rejected / Pending — blank or no keyword = Pending),
+        not stored in the database. See SALES_SETUP.md §5.1.
+      </p>
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between flex-wrap gap-2">

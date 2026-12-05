@@ -74,6 +74,31 @@ export interface SalesUpload {
 
 export const ACTIVATION_TYPES = ['MNP', 'New', 'P2P'] as const; // P2P = prepaid to postpaid
 
+/* ── DERIVED SALE STATUS (no status column in the DB) ──────────
+   The sheet has NO status column — status is DERIVED from the
+   remarks text only, never stored. Rule (documented in
+   SALES_SETUP.md): check final_remarks first, then remarks,
+   case-insensitive, first match wins in this order:
+     contains "confirm" -> Confirm
+     contains "cancel"  -> Cancel
+     contains "reject"  -> Rejected
+     contains "pending" or blank / no keyword -> Pending
+   Anything else (e.g. a free-text remark with no keyword) also
+   falls through to Pending — it means "not confirmed yet".
+   Do NOT invent a status column in sales_records; derivation only. */
+export type SaleStatus = 'Confirm' | 'Cancel' | 'Rejected' | 'Pending';
+
+export function deriveSaleStatus(
+  finalRemarks?: string | null,
+  remarks?: string | null,
+): SaleStatus {
+  const text = `${finalRemarks || ''} ${remarks || ''}`.toLowerCase();
+  if (text.includes('confirm')) return 'Confirm';
+  if (text.includes('cancel')) return 'Cancel';
+  if (text.includes('reject')) return 'Rejected';
+  return 'Pending'; // "pending" in text, blank remarks, or no keyword
+}
+
 /**
  * Application-level per-employee scoping for the Sales project.
  * Admins get the query unchanged (all employees). Everyone else

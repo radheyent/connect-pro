@@ -118,6 +118,22 @@ The sheet has **no employee code or email column — name only**.
   month from the new date; Delete asks for confirmation first.
   Employees/field boys have no edit/delete. **Export CSV** downloads
   the currently filtered rows with the exact sheet headers.
+  **Month-wise view:** below the summary cards, a "Month-wise Sales"
+  section shows a **Current vs Previous month** comparison strip
+  (revenue and sales count, with ₹ and % difference — green up, red
+  down) and one row per month present in the data, newest first:
+  sales, revenue, MNP / New / P2P, Confirm / Cancel / Rejected /
+  Pending, and the month's top employee (name + revenue). **Click a
+  month row to filter the table below to that month** (the month
+  filter changes and the table scrolls into view). The month-wise
+  totals are aggregated in code from paginated batches of 5 light
+  columns — no view / RPC / extra SQL is needed, and the dashboard
+  works on any existing setup (see the comment at the top of
+  `src/pages/Admin/SalesDashboardPage.tsx`).
+  **Status counts:** the summary cards, the per-employee totals
+  table and the month-wise table all show Confirm / Cancel /
+  Rejected / Pending totals, and every row in the sales table has a
+  Status pill. Status is **derived, not stored** — see §5.1 below.
 - **Add Sale** tab — per-day manual single entry:
   pick the date (defaults to today), employee (searchable dropdown —
   type a name or EMP code to filter the list), Closed By (field boy),
@@ -133,6 +149,30 @@ The sheet has **no employee code or email column — name only**.
   — only their own sales, always. Same as the admin view: month /
   date-range / Closed By / ActivationType filters, search, revenue
   remarks shown, and Export CSV (own rows only). No edit/delete.
+
+## 5.1 How sale status is derived (no status column)
+
+The sheet has **no status column**, and none was invented in the
+database — status is derived from the remarks text only, in code
+(`deriveSaleStatus()` in `src/lib/supabaseSales.ts`). Final Remarks
+is checked first, then Remarks; matching is case-insensitive and the
+first match in this order wins:
+
+| Text contains | Status |
+|---|---|
+| "confirm" | Confirm |
+| "cancel" | Cancel |
+| "reject" | Rejected |
+| "pending", blank, or no keyword at all | Pending |
+
+So a row whose Final Remarks says "Pending" is Pending, a blank
+Final Remarks / Remarks is Pending ("not confirmed yet"), and any
+other free-text remark with no keyword is also Pending. The derived
+status appears as a pill in the sales table, in the summary cards,
+in the per-employee totals, and in the month-wise table — all from
+the same helper, so they can never disagree. If the sheet ever gains
+a real status column, replace this helper with a column read instead
+of changing every view.
 
 ## 6. The honest RLS limitation
 

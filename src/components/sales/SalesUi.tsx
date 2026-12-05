@@ -43,6 +43,28 @@ export const ActivationBadge: React.FC<{ type?: string | null }> = ({ type }) =>
   );
 };
 
+/** Derived status pill — Confirm green, Cancel red, Rejected amber,
+    Pending slate. Status is DERIVED from Final Remarks / Remarks
+    text (see deriveSaleStatus in supabaseSales.ts), never stored. */
+export const StatusBadge: React.FC<{ status: 'Confirm' | 'Cancel' | 'Rejected' | 'Pending' }> = ({ status }) => {
+  const cls =
+    status === 'Confirm'
+      ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800'
+      : status === 'Cancel'
+        ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+        : status === 'Rejected'
+          ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+          : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${cls}`}
+      title="Derived from Final Remarks / Remarks — not stored in the database"
+    >
+      {status}
+    </span>
+  );
+};
+
 /** Revenue cell — right aligned, tabular numbers, negatives in red. */
 export const RevenueCell: React.FC<{ value: number | null | undefined; className?: string }> = ({
   value,
