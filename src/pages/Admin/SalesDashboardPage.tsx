@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import { supabaseSales, isSalesConfigured, deriveSaleStatus, type SalesRecord } from '@/lib/supabaseSales';
+import { supabaseSales, isSalesConfigured, deriveSaleStatus, todayLocal, ACTIVATION_TYPES, type SalesRecord, type SaleStatus } from '@/lib/supabaseSales';
+import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,7 +12,8 @@ import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, Users, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
   Pencil, Trash2, Download, TrendingUp, TrendingDown, CalendarDays,
-  CheckCircle2, XCircle, Ban, Clock,
+  CheckCircle2, XCircle, Ban, Clock, BellRing, Target, Wallet,
+  ChevronDown, ChevronUp, Check,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
@@ -102,6 +104,9 @@ interface MonthStat {
   cancel: number;
   rejected: number;
   pending: number;
+  // Total incentive for the month: Confirm sales × their type's rate
+  // (sales_incentive_rates). Only Confirm counts — see SALES_SETUP.md §8.5.
+  incentive: number;
   topEmployeeId: string;
   topEmployeeName: string; // stored name; render prefers empMap (Calling project) when available
   topEmployeeExpense: number;
@@ -208,6 +213,7 @@ const MonthWiseSection: React.FC<{
                   <th className="py-2 pr-2 text-right">Cancel</th>
                   <th className="py-2 pr-2 text-right">Rejected</th>
                   <th className="py-2 pr-2 text-right">Pending</th>
+                  <th className="py-2 pr-2 text-right">Incentive</th>
                   <th className="py-2 text-right">Top Employee</th>
                 </tr>
               </thead>
@@ -236,6 +242,7 @@ const MonthWiseSection: React.FC<{
                       <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{s.cancel}</td>
                       <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{s.rejected}</td>
                       <td className="py-2 pr-2 text-right tabular-nums font-semibold">{s.pending}</td>
+                      <td className="py-2 pr-2 text-right" title="Incentive sirf Confirm sales par milta hai"><MoneyCell value={s.incentive} /></td>
                       <td className="py-2 text-right">
                         {s.topEmployeeId ? (
                           <span className="font-medium">{empName(s.topEmployeeId, s.topEmployeeName)}</span>
@@ -257,17 +264,39 @@ const MonthWiseSection: React.FC<{
 };
 
 const SalesDashboardPage: React.FC = () => {
+  const { user } = useAuth(); // admin UUID — stored as created_by on targets
   const [rows, setRows] = useState<SalesRecord[]>([]);
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState({ count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus });
-  const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; expense: number; credit: number } & typeof emptyStatus>>([]);
+  // Confirm counts per activation type — needed for the Incentive
+  // column (Confirm MNP × MNP rate + Confirm New × New rate + …).
+  const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; expense: number; credit: number; confirmMnp: number; confirmNew: number; confirmP2p: number } & typeof emptyStatus>>([]);
   // Month-wise summary — all months in sales_records, newest first.
   // Unfiltered (all employees, all months): it does NOT follow the
   // table filters, so it is fetched separately from fetchData.
   const [monthStats, setMonthStats] = useState<MonthStat[]>([]);
   const [monthStatsLoading, setMonthStatsLoading] = useState(true);
+  // ── Feature 1 — Pending Follow-ups ─────────────────────────
+  const [followUps, setFollowUps] = useState<SalesRecord[]>([]);
+  const [followUpsLoading, setFollowUpsLoading] = useState(true);
+  // ── Feature 2 — Daily Targets (today) ──────────────────────
+  const [targetsToday, setTargetsToday] = useState<Record<string, number>>({});
+  const [achievedToday, setAchievedToday] = useState<Record<string, number>>({});
+  const [targetInputs, setTargetInputs] = useState<Record<string, string>>({});
+  const [savingTarget, setSavingTarget] = useState<string | null>(null);
+  const [targetsLoading, setTargetsLoading] = useState(true);
+  // ── Feature 3 — Field Boy Collection (same period as table) ─
+  interface CollectionRow { closed_by: string | null; expense: number | null; credit: number | null; final_remarks: string | null; remarks: string | null; customer_name: string | null; customer_phone: string | null }
+  const [collectionRows, setCollectionRows] = useState<CollectionRow[]>([]);
+  const [collectionLoading, setCollectionLoading] = useState(true);
+  const [expandedFb, setExpandedFb] = useState<string | null>(null);
+  // ── Feature 5 — Incentive Rates ────────────────────────────
+  const [rates, setRates] = useState<Record<string, number>>({ MNP: 0, New: 0, P2P: 0 });
+  const [rateInputs, setRateInputs] = useState<Record<string, string>>({ MNP: '0', New: '0', P2P: '0' });
+  const [ratesLoading, setRatesLoading] = useState(true);
+  const [savingRates, setSavingRates] = useState(false);
 
   const [month, setMonth] = useState(currentMonth());
   const [allMonths, setAllMonths] = useState(false);
@@ -436,14 +465,20 @@ const SalesDashboardPage: React.FC = () => {
         rejected: countStatus(summaryRows, 'Rejected'),
         pending: countStatus(summaryRows, 'Pending'),
       });
-      const byEmp = new Map<string, { id: string; count: number; expense: number; credit: number } & typeof emptyStatus>();
+      const byEmp = new Map<string, { id: string; count: number; expense: number; credit: number; confirmMnp: number; confirmNew: number; confirmP2p: number } & typeof emptyStatus>();
       summaryRows.forEach((r) => {
-        const cur = byEmp.get(r.employee_id) || { id: r.employee_id, count: 0, expense: 0, credit: 0, ...emptyStatus };
+        const cur = byEmp.get(r.employee_id) || { id: r.employee_id, count: 0, expense: 0, credit: 0, confirmMnp: 0, confirmNew: 0, confirmP2p: 0, ...emptyStatus };
         cur.count += 1;
         cur.expense += Number(r.expense) || 0;
         cur.credit += Number(r.credit) || 0;
         const st = statusOf(r);
-        if (st === 'Confirm') cur.confirm += 1;
+        if (st === 'Confirm') {
+          cur.confirm += 1;
+          // Confirm counts per type — for the Incentive column.
+          if (r.activation_type === 'MNP') cur.confirmMnp += 1;
+          else if (r.activation_type === 'New') cur.confirmNew += 1;
+          else if (r.activation_type === 'P2P') cur.confirmP2p += 1;
+        }
         else if (st === 'Cancel') cur.cancel += 1;
         else if (st === 'Rejected') cur.rejected += 1;
         else cur.pending += 1;
@@ -468,6 +503,11 @@ const SalesDashboardPage: React.FC = () => {
     if (!isSalesConfigured) { setMonthStatsLoading(false); return; }
     setMonthStatsLoading(true);
     try {
+      // Incentive rates first — the month-wise Incentive column is
+      // Confirm sales × their type's rate (only Confirm counts).
+      const { data: rateRows } = await supabaseSales.from('sales_incentive_rates').select('activation_type,rate');
+      const rateMap: Record<string, number> = {};
+      (rateRows || []).forEach((r: any) => { rateMap[r.activation_type] = Number(r.rate) || 0; });
       interface Agg extends MonthStat { byEmp: Map<string, { name: string; expense: number }> }
       const byMonth = new Map<string, Agg>();
       let from = 0;
@@ -490,7 +530,7 @@ const SalesDashboardPage: React.FC = () => {
           if (!m) continue;
           let s = byMonth.get(m);
           if (!s) {
-            s = { month: m, count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0, byEmp: new Map() };
+            s = { month: m, count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0, byEmp: new Map() };
             byMonth.set(m, s);
           }
           s.count += 1;
@@ -500,7 +540,11 @@ const SalesDashboardPage: React.FC = () => {
           else if (r.activation_type === 'New') s.newCount += 1;
           else if (r.activation_type === 'P2P') s.p2p += 1;
           const st = deriveSaleStatus(r.final_remarks, r.remarks);
-          if (st === 'Confirm') s.confirm += 1;
+          if (st === 'Confirm') {
+            s.confirm += 1;
+            // Incentive sirf Confirm sales par milta hai.
+            s.incentive += rateMap[r.activation_type || ''] || 0;
+          }
           else if (st === 'Cancel') s.cancel += 1;
           else if (st === 'Rejected') s.rejected += 1;
           else s.pending += 1;
@@ -519,6 +563,7 @@ const SalesDashboardPage: React.FC = () => {
           month: s.month, count: s.count, expense: s.expense, credit: s.credit, mnp: s.mnp,
           newCount: s.newCount, p2p: s.p2p,
           confirm: s.confirm, cancel: s.cancel, rejected: s.rejected, pending: s.pending,
+          incentive: s.incentive,
           topEmployeeId: top.id,
           topEmployeeName: top.name, topEmployeeExpense: top.expense === -Infinity ? 0 : top.expense,
         };
@@ -535,10 +580,10 @@ const SalesDashboardPage: React.FC = () => {
 
   // ── Current vs Previous month (for the comparison strip) ───
   const curMonthStat = useMemo(
-    () => monthStats.find((s) => s.month === currentMonth()) || { month: currentMonth(), count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0 } as MonthStat,
+    () => monthStats.find((s) => s.month === currentMonth()) || { month: currentMonth(), count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0 } as MonthStat,
     [monthStats]);
   const prevMonthStat = useMemo(
-    () => monthStats.find((s) => s.month === prevMonth()) || { month: prevMonth(), count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0 } as MonthStat,
+    () => monthStats.find((s) => s.month === prevMonth()) || { month: prevMonth(), count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0 } as MonthStat,
     [monthStats]);
 
   /** Click a month row -> filter the table below to that month. */
@@ -546,6 +591,223 @@ const SalesDashboardPage: React.FC = () => {
     setMonth(m); setAllMonths(false); setFromDate(''); setToDate(''); setPage(1);
     document.getElementById('sales-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  // ── Feature 1 — Pending Follow-ups ─────────────────────────
+  // Pending-status rows that have a follow_up_date set, earliest
+  // date first (overdue first). Status is DERIVED, not stored.
+  const fetchFollowUps = useCallback(async () => {
+    if (!isSalesConfigured) { setFollowUpsLoading(false); return; }
+    setFollowUpsLoading(true);
+    try {
+      const all: SalesRecord[] = [];
+      let from = 0;
+      for (;;) {
+        const { data, error } = await supabaseSales
+          .from('sales_records').select('*')
+          .not('follow_up_date', 'is', null)
+          .order('follow_up_date', { ascending: true })
+          .range(from, from + 999);
+        if (error) throw error;
+        all.push(...((data || []) as SalesRecord[]));
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+      setFollowUps(all.filter((r) => deriveSaleStatus(r.final_remarks, r.remarks) === 'Pending'));
+    } catch (e: any) {
+      toast.error('Pending follow-ups nahi load hue: ' + e.message);
+    } finally {
+      setFollowUpsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchFollowUps(); }, [fetchFollowUps]);
+
+  /** Mark done: status becomes Confirm (via final_remarks — status
+      is derived from remarks text) and the follow-up date clears. */
+  const handleFollowUpDone = async (r: SalesRecord) => {
+    try {
+      const { error } = await supabaseSales.from('sales_records')
+        .update({ final_remarks: 'Confirmed', follow_up_date: null }).eq('id', r.id);
+      if (error) throw error;
+      toast.success('Follow-up done — status Confirmed');
+      fetchFollowUps(); fetchData(); fetchMonthStats();
+    } catch (e: any) {
+      toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
+    }
+  };
+
+  /** Clear only the follow-up date — the sale stays Pending. */
+  const handleFollowUpClear = async (r: SalesRecord) => {
+    try {
+      const { error } = await supabaseSales.from('sales_records')
+        .update({ follow_up_date: null }).eq('id', r.id);
+      if (error) throw error;
+      toast.success('Follow-up date hata di — sale abhi bhi Pending hai');
+      fetchFollowUps();
+    } catch (e: any) {
+      toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
+    }
+  };
+
+  // ── Feature 2 — Daily Targets (today) ──────────────────────
+  // RULE (shown in the UI): achieved = ALL of the employee's sales
+  // with sale_date = today — every status counts, Cancelled too.
+  const fetchTargets = useCallback(async () => {
+    if (!isSalesConfigured) { setTargetsLoading(false); return; }
+    setTargetsLoading(true);
+    try {
+      const today = todayLocal();
+      const [tRes, aRes] = await Promise.all([
+        supabaseSales.from('sales_targets').select('employee_id,target_count').eq('target_date', today),
+        supabaseSales.from('sales_records').select('employee_id').eq('sale_date', today).limit(5000),
+      ]);
+      if (tRes.error) throw tRes.error;
+      if (aRes.error) throw aRes.error;
+      const tMap: Record<string, number> = {};
+      (tRes.data || []).forEach((t: any) => { tMap[t.employee_id] = Number(t.target_count) || 0; });
+      const aMap: Record<string, number> = {};
+      (aRes.data || []).forEach((r: any) => { aMap[r.employee_id] = (aMap[r.employee_id] || 0) + 1; });
+      setTargetsToday(tMap);
+      setAchievedToday(aMap);
+      setTargetInputs((prev) => {
+        const next = { ...prev };
+        Object.entries(tMap).forEach(([id, n]) => { if (next[id] === undefined) next[id] = String(n); });
+        return next;
+      });
+    } catch (e: any) {
+      toast.error('Daily targets nahi load hue: ' + e.message);
+    } finally {
+      setTargetsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchTargets(); }, [fetchTargets]);
+
+  const saveTarget = async (empId: string) => {
+    const n = parseInt((targetInputs[empId] || '0').trim(), 10);
+    if (!Number.isFinite(n) || n < 0) { toast.error('Target 0 ya usse zyada hona chahiye'); return; }
+    setSavingTarget(empId);
+    try {
+      const { error } = await supabaseSales.from('sales_targets').upsert(
+        { employee_id: empId, target_date: todayLocal(), target_count: n, created_by: user?.id || null, updated_at: new Date().toISOString() },
+        { onConflict: 'employee_id,target_date' });
+      if (error) throw error;
+      toast.success('Aaj ka target save ho gaya');
+      setTargetsToday((p) => ({ ...p, [empId]: n }));
+    } catch (e: any) {
+      toast.error('Target save nahi hua: ' + (e?.message || 'unknown error'));
+    } finally {
+      setSavingTarget(null);
+    }
+  };
+
+  // Employees shown in Daily Targets: active ones, plus anyone who
+  // already has a target today (so a target never disappears).
+  const targetEmployees = useMemo(
+    () => employees.filter((e) => e.is_active !== false || targetsToday[e.id] !== undefined),
+    [employees, targetsToday]);
+
+  // ── Feature 3 — Field Boy Collection ───────────────────────
+  // Grouped by Closed By (field-boy name, text only). Follows the
+  // same period filter as the sales table (month / all months /
+  // date range). RULE (shown in the UI): Credit pending = rows
+  // where credit = 0 AND status is Confirm or Pending; the pending
+  // amount per customer is that row's expense (visit charge).
+  const fetchCollection = useCallback(async () => {
+    if (!isSalesConfigured) { setCollectionLoading(false); return; }
+    setCollectionLoading(true);
+    try {
+      const all: CollectionRow[] = [];
+      let from = 0;
+      for (;;) {
+        let q = supabaseSales.from('sales_records')
+          .select('closed_by,expense,credit,final_remarks,remarks,customer_name,customer_phone');
+        if (range) q = q.gte('sale_date', range[0]).lte('sale_date', range[1]);
+        const { data, error } = await q.range(from, from + 999);
+        if (error) throw error;
+        all.push(...((data || []) as CollectionRow[]));
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+      setCollectionRows(all);
+    } catch (e: any) {
+      toast.error('Field Boy Collection nahi load hua: ' + e.message);
+    } finally {
+      setCollectionLoading(false);
+    }
+  }, [range]);
+
+  useEffect(() => { fetchCollection(); }, [fetchCollection]);
+
+  const collectionByFb = useMemo(() => {
+    interface FbGroup {
+      name: string; total: number; expense: number; credit: number;
+      pendingCount: number; pendingAmount: number;
+      pending: Array<{ customer_name: string | null; customer_phone: string | null; expense: number; status: SaleStatus }>;
+    }
+    const map = new Map<string, FbGroup>();
+    for (const r of collectionRows) {
+      const name = (r.closed_by || '').trim();
+      if (!name) continue; // no Closed By = nobody closed it in the field
+      let g = map.get(name);
+      if (!g) { g = { name, total: 0, expense: 0, credit: 0, pendingCount: 0, pendingAmount: 0, pending: [] }; map.set(name, g); }
+      const st = deriveSaleStatus(r.final_remarks, r.remarks);
+      g.total += 1;
+      g.expense += Number(r.expense) || 0;
+      g.credit += Number(r.credit) || 0;
+      if ((Number(r.credit) || 0) === 0 && (st === 'Confirm' || st === 'Pending')) {
+        g.pendingCount += 1;
+        g.pendingAmount += Number(r.expense) || 0;
+        g.pending.push({ customer_name: r.customer_name, customer_phone: r.customer_phone, expense: Number(r.expense) || 0, status: st });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.pendingAmount - a.pendingAmount);
+  }, [collectionRows]);
+
+  // ── Feature 5 — Incentive Rates ────────────────────────────
+  const fetchRates = useCallback(async () => {
+    if (!isSalesConfigured) { setRatesLoading(false); return; }
+    try {
+      const { data, error } = await supabaseSales.from('sales_incentive_rates').select('activation_type,rate');
+      if (error) throw error;
+      const m: Record<string, number> = { MNP: 0, New: 0, P2P: 0 };
+      (data || []).forEach((r: any) => { m[r.activation_type] = Number(r.rate) || 0; });
+      setRates(m);
+      setRateInputs({ MNP: String(m.MNP), New: String(m.New), P2P: String(m.P2P) });
+    } catch (e: any) {
+      toast.error('Incentive rates nahi load hue: ' + e.message);
+    } finally {
+      setRatesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchRates(); }, [fetchRates]);
+
+  const saveRates = async () => {
+    const vals = ACTIVATION_TYPES.map((t) => ({ activation_type: t, rate: parseFloat((rateInputs[t] || '0').replace(/[₹,\s]/g, '')) }));
+    if (vals.some((v) => !Number.isFinite(v.rate) || v.rate < 0)) { toast.error('Rate 0 ya usse zyada hona chahiye'); return; }
+    setSavingRates(true);
+    try {
+      const { error } = await supabaseSales.from('sales_incentive_rates')
+        .upsert(vals.map((v) => ({ ...v, updated_at: new Date().toISOString() })), { onConflict: 'activation_type' });
+      if (error) throw error;
+      toast.success('Incentive rates save ho gaye');
+      const m: Record<string, number> = { ...rates };
+      vals.forEach((v) => { m[v.activation_type] = v.rate; });
+      setRates(m);
+      fetchMonthStats(); // month-wise Incentive column uses the new rates
+    } catch (e: any) {
+      toast.error('Rates save nahi hue: ' + (e?.message || 'unknown error'));
+    } finally {
+      setSavingRates(false);
+    }
+  };
+
+  /** Per-employee incentive for the selected period: Confirm MNP ×
+      MNP rate + Confirm New × New rate + Confirm P2P × P2P rate.
+      Only Confirm counts. */
+  const empIncentive = (e: { confirmMnp: number; confirmNew: number; confirmP2p: number }) =>
+    e.confirmMnp * (rates.MNP || 0) + e.confirmNew * (rates.New || 0) + e.confirmP2p * (rates.P2P || 0);
 
 
   // ── Edit / Delete (admin only — My Sales has no edit/delete) ──
@@ -574,6 +836,7 @@ const SalesDashboardPage: React.FC = () => {
           credit: v.credit,
           revenue: v.expense, // legacy column kept for old rows — never shown in the UI
           revenue_remarks: v.revenue_remarks || null,
+          follow_up_date: v.follow_up_date || null,
         })
         .eq('id', editingRow.id);
       if (error) throw error;
@@ -581,6 +844,8 @@ const SalesDashboardPage: React.FC = () => {
       setEditingRow(null);
       fetchData();
       fetchMonthStats();
+      fetchFollowUps(); // edit could change status / follow-up date
+      fetchCollection(); // Closed By / expense / credit could change
     } catch (e: any) {
       toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
     } finally {
@@ -597,6 +862,8 @@ const SalesDashboardPage: React.FC = () => {
       toast.success('Sale delete ho gaya');
       fetchData();
       fetchMonthStats();
+      fetchFollowUps();
+      fetchCollection();
     } catch (e: any) {
       toast.error('Delete nahi hua: ' + (e?.message || 'unknown error'));
     }
@@ -694,6 +961,283 @@ const SalesDashboardPage: React.FC = () => {
         onSelectMonth={selectMonth}
       />
 
+      {/* ── Feature 1 — Pending Follow-ups ────────────────────
+          Pending-status rows with a follow-up date, earliest date
+          first (overdue first, red). "Mark done" sets status to
+          Confirm (via final_remarks) and clears the date; "Clear
+          date" only removes the date — the sale stays Pending. ── */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
+            <BellRing className="h-4 w-4" /> Pending Follow-ups
+            <span className="font-normal text-slate-400">({followUps.length} pending — follow-up date wali sales, overdue pehle)</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-0">
+          <p className="text-[11px] text-slate-400 mb-3">
+            Sirf Pending status wali sales jinki follow-up date set hai (Add Sale / Edit form se).
+            Overdue = follow-up date aaj se pehle ki hai — red mein dikhegi.
+          </p>
+          {followUpsLoading ? (
+            <SalesTableSkeleton rows={3} />
+          ) : followUps.length === 0 ? (
+            <p className="text-xs text-slate-400 py-2">Koi pending follow-up nahi hai — follow-up date Add Sale / Edit form mein set karo.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-400 border-b">
+                    <th className="py-2 pr-2">Follow-up Date</th>
+                    <th className="py-2 pr-2">Sale Date</th>
+                    <th className="py-2 pr-2">Customer</th>
+                    <th className="py-2 pr-2">Employee</th>
+                    <th className="py-2 pr-2">Closed By</th>
+                    <th className="py-2 pr-2">Activation</th>
+                    <th className="py-2 pr-2 text-right">Expense</th>
+                    <th className="py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {followUps.map((r) => {
+                    const overdue = !!r.follow_up_date && r.follow_up_date < todayLocal();
+                    return (
+                      <tr key={r.id} className={`border-b border-slate-100 dark:border-slate-800 last:border-0 ${overdue ? 'bg-red-50/70 dark:bg-red-950/20' : 'odd:bg-slate-50/60 dark:odd:bg-slate-800/30'}`}>
+                        <td className={`py-2 pr-2 whitespace-nowrap font-semibold tabular-nums ${overdue ? 'text-red-700 dark:text-red-400' : ''}`}>
+                          {formatSaleDate(r.follow_up_date || '')}
+                          {overdue && <span className="ml-2 text-[10px] font-bold uppercase">Overdue</span>}
+                        </td>
+                        <td className="py-2 pr-2 whitespace-nowrap tabular-nums">{formatSaleDate(r.sale_date)}</td>
+                        <td className="py-2 pr-2 font-medium">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                        <td className="py-2 pr-2">{empLabel(r)}</td>
+                        <td className="py-2 pr-2">{r.closed_by || '—'}</td>
+                        <td className="py-2 pr-2"><ActivationBadge type={r.activation_type} /></td>
+                        <td className="py-2 pr-2 text-right"><MoneyCell value={r.expense} /></td>
+                        <td className="py-2 text-right whitespace-nowrap">
+                          <Button variant="outline" size="sm" className="h-7 text-xs gap-1 mr-1" title="Status Confirmed karo aur follow-up date hatao" onClick={() => handleFollowUpDone(r)}>
+                            <Check className="h-3.5 w-3.5" /> Mark done
+                          </Button>
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" title="Sirf follow-up date hatao — sale Pending hi rahegi" onClick={() => handleFollowUpClear(r)}>
+                            Clear date
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ── Feature 2 — Daily Targets ─────────────────────────
+          Aaj ka target per employee (number + save). Achieved =
+          aaj ki saari sales (har status — Cancelled bhi count
+          hoti hai; ye rule yahan likha hai). ── */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
+            <Target className="h-4 w-4" /> Daily Targets — Aaj ({formatSaleDate(todayLocal())})
+            <span className="font-normal text-slate-400">— target vs aaj ki sales</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-0">
+          <p className="text-[11px] text-slate-400 mb-3">
+            Achieved = aaj ki saari sales (har status — Cancelled bhi count hoti hai).
+            Target yahan set karo; employee ko apna target My Sales page par dikhega.
+          </p>
+          {targetsLoading ? (
+            <SalesTableSkeleton rows={3} />
+          ) : targetEmployees.length === 0 ? (
+            <p className="text-xs text-slate-400 py-2">Koi employee nahi mila.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-400 border-b">
+                    <th className="py-2 pr-2">Employee</th>
+                    <th className="py-2 pr-2">Target (aaj)</th>
+                    <th className="py-2 pr-2 text-right">Achieved</th>
+                    <th className="py-2 pr-2">Progress</th>
+                    <th className="py-2 text-right">%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {targetEmployees.map((e) => {
+                    const target = targetsToday[e.id] || 0;
+                    const achieved = achievedToday[e.id] || 0;
+                    const pctDone = target > 0 ? Math.min(100, Math.round((achieved / target) * 100)) : achieved > 0 ? 100 : 0;
+                    return (
+                      <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
+                        <td className="py-2 pr-2 font-medium">{e.name}{e.employee_code ? ` (${e.employee_code})` : ''}</td>
+                        <td className="py-2 pr-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Input
+                              type="number" min={0} inputMode="numeric"
+                              value={targetInputs[e.id] ?? String(target)}
+                              onChange={(ev) => setTargetInputs((p) => ({ ...p, [e.id]: ev.target.value }))}
+                              className="h-7 w-20 text-xs tabular-nums"
+                            />
+                            <Button size="sm" variant="outline" className="h-7 text-xs" disabled={savingTarget === e.id} onClick={() => saveTarget(e.id)}>
+                              {savingTarget === e.id ? 'Saving…' : 'Save'}
+                            </Button>
+                          </span>
+                        </td>
+                        <td className="py-2 pr-2 text-right tabular-nums font-semibold">{achieved} / {target}</td>
+                        <td className="py-2 pr-2 min-w-[140px]">
+                          <span className="block h-2 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achieved} of ${target} sales today`}>
+                            <span className={`block h-full rounded-full ${pctDone >= 100 ? 'bg-green-500' : 'bg-blue-500'}`} style={{ width: `${pctDone}%` }} />
+                          </span>
+                        </td>
+                        <td className="py-2 text-right tabular-nums font-semibold">{pctDone}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ── Feature 3 — Field Boy Collection ──────────────────
+          Closed By (field-boy name) ke hisaab se: total sales,
+          total Expense, total Credit, aur Credit pending.
+          RULE: Credit pending = credit 0 aur status Confirm ya
+          Pending wali sales; pending amount = us row ka expense.
+          Row expand karne par pending customers ki list. Month
+          filter (upar wala period) yahan bhi lagta hai. ── */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
+            <Wallet className="h-4 w-4" /> Field Boy Collection
+            <span className="font-normal text-slate-400">({periodLabel} — upar wala month filter yahan bhi lagta hai)</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-0">
+          <p className="text-[11px] text-slate-400 mb-3">
+            Credit pending = Credit 0 aur status Confirm ya Pending wali sales — pending amount us sale ka Expense (visit charge) hai.
+            Field boy ki row par click karo to pending customers ki list dikhegi.
+          </p>
+          {collectionLoading ? (
+            <SalesTableSkeleton rows={3} />
+          ) : collectionByFb.length === 0 ? (
+            <p className="text-xs text-slate-400 py-2">Is period mein kisi field boy (Closed By) ki sale nahi hai.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-400 border-b">
+                    <th className="py-2 pr-2">Field Boy (Closed By)</th>
+                    <th className="py-2 pr-2 text-right">Sales Closed</th>
+                    <th className="py-2 pr-2 text-right">Total Expense</th>
+                    <th className="py-2 pr-2 text-right">Total Credit</th>
+                    <th className="py-2 pr-2 text-right">Credit Pending</th>
+                    <th className="py-2 text-right"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {collectionByFb.map((g) => {
+                    const open = expandedFb === g.name;
+                    return (
+                      <React.Fragment key={g.name}>
+                        <tr
+                          onClick={() => setExpandedFb(open ? null : g.name)}
+                          title="Click karo — pending customers dekho"
+                          className="border-b border-slate-100 dark:border-slate-800 cursor-pointer odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40"
+                        >
+                          <td className="py-2 pr-2 font-medium">{g.name}</td>
+                          <td className="py-2 pr-2 text-right tabular-nums">{g.total}</td>
+                          <td className="py-2 pr-2 text-right"><MoneyCell value={g.expense} /></td>
+                          <td className="py-2 pr-2 text-right"><MoneyCell value={g.credit} /></td>
+                          <td className="py-2 pr-2 text-right">
+                            <span className="font-semibold tabular-nums">₹{g.pendingAmount.toFixed(0)}</span>
+                            <span className="block text-xs text-slate-400">{g.pendingCount} sales pending</span>
+                          </td>
+                          <td className="py-2 text-right text-slate-400">
+                            {open ? <ChevronUp className="h-4 w-4 inline" /> : <ChevronDown className="h-4 w-4 inline" />}
+                          </td>
+                        </tr>
+                        {open && (
+                          <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+                            <td colSpan={6} className="py-2 px-3">
+                              {g.pending.length === 0 ? (
+                                <p className="text-xs text-slate-400 py-1">Koi pending collection nahi — sab collect ho gaya.</p>
+                              ) : (
+                                <table className="w-full text-xs">
+                                  <thead>
+                                    <tr className="text-left text-slate-400 border-b">
+                                      <th className="py-1.5 pr-2">Customer</th>
+                                      <th className="py-1.5 pr-2">Phone</th>
+                                      <th className="py-1.5 pr-2 text-right">Pending Amount (Expense)</th>
+                                      <th className="py-1.5 text-right">Status</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {g.pending.map((p, i) => (
+                                      <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                                        <td className="py-1.5 pr-2 font-medium">{p.customer_name || '—'}</td>
+                                        <td className="py-1.5 pr-2 tabular-nums">{p.customer_phone || '—'}</td>
+                                        <td className="py-1.5 pr-2 text-right"><MoneyCell value={p.expense} /></td>
+                                        <td className="py-1.5 text-right"><StatusBadge status={p.status} /></td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ── Feature 5 — Incentive Rates ───────────────────────
+          Per-sale rate for MNP / New / P2P. Incentive sirf
+          Confirm sales par milta hai (Confirm × us type ka
+          rate) — per-employee table aur month-wise summary
+          mein dikhta hai. ── */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
+            <IndianRupee className="h-4 w-4" /> Incentive Rates
+            <span className="font-normal text-slate-400">— ₹ per Confirm sale</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-0">
+          <p className="text-[11px] text-slate-400 mb-3">
+            Incentive sirf Confirm sales par milta hai — Confirm sale × us type ka rate.
+            Cancel / Rejected / Pending par koi incentive nahi.
+          </p>
+          {ratesLoading ? (
+            <SalesTableSkeleton rows={1} />
+          ) : (
+            <div className="flex items-end gap-4 flex-wrap">
+              {ACTIVATION_TYPES.map((t) => (
+                <div key={t}>
+                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">{t} — ₹ per sale</label>
+                  <Input
+                    type="number" min={0} inputMode="decimal"
+                    value={rateInputs[t] ?? '0'}
+                    onChange={(e) => setRateInputs((p) => ({ ...p, [t]: e.target.value }))}
+                    className="h-9 w-28 text-sm tabular-nums"
+                  />
+                </div>
+              ))}
+              <Button size="sm" onClick={saveRates} disabled={savingRates} className="h-9">
+                {savingRates ? 'Saving…' : 'Save Rates'}
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Per-employee totals — searchable by name / EMP code */}
       {perEmp.length > 0 && (
         <Card>
@@ -728,7 +1272,8 @@ const SalesDashboardPage: React.FC = () => {
                       <th className="py-2 pr-2 text-right">Confirm</th>
                       <th className="py-2 pr-2 text-right">Cancel</th>
                       <th className="py-2 pr-2 text-right">Rejected</th>
-                      <th className="py-2 text-right">Pending</th>
+                      <th className="py-2 pr-2 text-right">Pending</th>
+                      <th className="py-2 text-right">Incentive</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -742,13 +1287,15 @@ const SalesDashboardPage: React.FC = () => {
                         <td className="py-2 pr-2 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
                         <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
                         <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
-                        <td className="py-2 text-right tabular-nums font-semibold">{e.pending}</td>
+                        <td className="py-2 pr-2 text-right tabular-nums font-semibold">{e.pending}</td>
+                        <td className="py-2 text-right" title="Incentive sirf Confirm sales par milta hai"><MoneyCell value={empIncentive(e)} /></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            <p className="text-[11px] text-slate-400 mt-2">Incentive sirf Confirm sales par milta hai — Confirm MNP × MNP rate + Confirm New × New rate + Confirm P2P × P2P rate (rates upar "Incentive Rates" mein set hote hain).</p>
           </CardContent>
         </Card>
       )}
@@ -774,7 +1321,7 @@ const SalesDashboardPage: React.FC = () => {
             <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
           )}
         </Button>
-        <Button variant="outline" size="sm" onClick={() => { fetchData(); fetchMonthStats(); }} className="h-9 gap-1.5" title="Refresh">
+        <Button variant="outline" size="sm" onClick={() => { fetchData(); fetchMonthStats(); fetchFollowUps(); fetchTargets(); fetchCollection(); fetchRates(); }} className="h-9 gap-1.5" title="Refresh">
           <RefreshCw className="h-4 w-4" /> Refresh
         </Button>
         <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="h-9 gap-1.5" title="Download filtered sales as CSV">
@@ -972,9 +1519,11 @@ const SalesDashboardPage: React.FC = () => {
                 expense: editingRow.expense ?? 0,
                 credit: editingRow.credit ?? 0,
                 revenue_remarks: editingRow.revenue_remarks || '',
+                follow_up_date: editingRow.follow_up_date || '',
               }}
               submitLabel="Save Changes"
               saving={savingEdit}
+              excludeId={editingRow.id}
               onSubmit={handleSaveEdit}
               onCancel={() => setEditingRow(null)}
             />
