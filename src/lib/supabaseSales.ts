@@ -140,28 +140,32 @@ export function sheetRowToExpenseCredit(
 }
 
 /* ── DERIVED SALE STATUS (no status column in the DB) ──────────
-   The sheet has NO status column — status is DERIVED from the
-   remarks text only, never stored. Rule (documented in
-   SALES_SETUP.md): check final_remarks first, then remarks,
-   case-insensitive, first match wins in this order:
-     contains "confirm" -> Confirm
-     contains "cancel"  -> Cancel
-     contains "reject"  -> Rejected
-     contains "pending" or blank / no keyword -> Pending
-   Anything else (e.g. a free-text remark with no keyword) also
-   falls through to Pending — it means "not confirmed yet".
+   The sheet has NO status column — status is DERIVED from
+   Final Remarks ONLY, never stored, never from Remarks.
+   Rule (set by Ricky 2026-12-05, documented in SALES_SETUP.md),
+   case-insensitive, checked in this order:
+     Final Remarks blank / empty        -> Confirm
+     Final Remarks contains "cancel"    -> Cancel  (covers Cancelled)
+     Final Remarks contains "pending"   -> Pending
+     anything else (any other text)     -> Confirm
+   Blank means Confirm — the default is Confirm, NOT Pending.
+   There is NO Rejected status any more (removed 2026-12-05):
+   a Final Remarks of "Rejected" contains no cancel/pending
+   keyword, so it now derives as Confirm.
+   The second argument (remarks) is kept only so existing callers
+   don't change — it is ignored for status.
    Do NOT invent a status column in sales_records; derivation only. */
-export type SaleStatus = 'Confirm' | 'Cancel' | 'Rejected' | 'Pending';
+export type SaleStatus = 'Confirm' | 'Cancel' | 'Pending';
 
 export function deriveSaleStatus(
   finalRemarks?: string | null,
-  remarks?: string | null,
+  _remarks?: string | null,
 ): SaleStatus {
-  const text = `${finalRemarks || ''} ${remarks || ''}`.toLowerCase();
-  if (text.includes('confirm')) return 'Confirm';
+  const text = (finalRemarks || '').trim().toLowerCase();
+  if (!text) return 'Confirm'; // blank Final Remarks = Confirm
   if (text.includes('cancel')) return 'Cancel';
-  if (text.includes('reject')) return 'Rejected';
-  return 'Pending'; // "pending" in text, blank remarks, or no keyword
+  if (text.includes('pending')) return 'Pending';
+  return 'Confirm'; // any other text = Confirm
 }
 
 /**

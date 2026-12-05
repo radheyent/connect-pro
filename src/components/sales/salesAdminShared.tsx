@@ -59,10 +59,9 @@ export interface MonthStat {
   mnp: number;
   newCount: number;
   p2p: number;
-  // Status counts — DERIVED from remarks text (deriveSaleStatus), not stored.
+  // Status counts — DERIVED from Final Remarks (deriveSaleStatus), not stored.
   confirm: number;
   cancel: number;
-  rejected: number;
   pending: number;
   // Total incentive for the month: Confirm sales × their type's rate
   // (sales_incentive_rates). Only Confirm counts — see SALES_SETUP.md §8.5.
@@ -73,7 +72,7 @@ export interface MonthStat {
 }
 
 /** Empty status counts, for months with no rows yet. */
-export const emptyStatus = { confirm: 0, cancel: 0, rejected: 0, pending: 0 };
+export const emptyStatus = { confirm: 0, cancel: 0, pending: 0 };
 
 export type SortKey = 'date_desc' | 'date_asc' | 'expense_desc' | 'expense_asc' | 'credit_desc';
 
@@ -97,7 +96,6 @@ export interface PerEmpRow {
   confirmP2p: number;
   confirm: number;
   cancel: number;
-  rejected: number;
   pending: number;
 }
 
@@ -181,7 +179,6 @@ export function aggregateSummary(rows: SummaryRow[]): {
     p2p: rows.filter((r) => r.activation_type === 'P2P').length,
     confirm: countStatus('Confirm'),
     cancel: countStatus('Cancel'),
-    rejected: countStatus('Rejected'),
     pending: countStatus('Pending'),
   };
   const byEmp = new Map<string, PerEmpRow>();
@@ -199,7 +196,6 @@ export function aggregateSummary(rows: SummaryRow[]): {
       else if (r.activation_type === 'P2P') cur.confirmP2p += 1;
     }
     else if (st === 'Cancel') cur.cancel += 1;
-    else if (st === 'Rejected') cur.rejected += 1;
     else cur.pending += 1;
     byEmp.set(r.employee_id, cur);
   });
@@ -332,7 +328,7 @@ export function useIncentiveRates(onSaved?: () => void) {
    red down).
    Then one row per month present in sales_records, newest first:
    sales, expense, credit, MNP / New / P2P, Confirm / Cancel /
-   Rejected / Pending (status derived from remarks text), top
+   Pending (status derived from Final Remarks), top
    employee (by expense), incentive (Confirm × rate).
    Clicking a month row opens the Sales tab filtered to that
    month (wired via onSelectMonth — the Reports page navigates
@@ -423,7 +419,6 @@ export const MonthWiseSection: React.FC<{
                   <th className="py-2 pr-2 text-right">P2P</th>
                   <th className="py-2 pr-2 text-right">Confirm</th>
                   <th className="py-2 pr-2 text-right">Cancel</th>
-                  <th className="py-2 pr-2 text-right">Rejected</th>
                   <th className="py-2 pr-2 text-right">Pending</th>
                   <th className="py-2 pr-2 text-right">Incentive</th>
                   <th className="py-2 text-right">Top Employee</th>
@@ -452,7 +447,6 @@ export const MonthWiseSection: React.FC<{
                       <td className="py-2 pr-2 text-right tabular-nums">{s.p2p}</td>
                       <td className="py-2 pr-2 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{s.confirm}</td>
                       <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{s.cancel}</td>
-                      <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{s.rejected}</td>
                       <td className="py-2 pr-2 text-right tabular-nums font-semibold">{s.pending}</td>
                       <td className="py-2 pr-2 text-right" title="Incentive is paid only on Confirm sales"><MoneyCell value={s.incentive} /></td>
                       <td className="py-2 text-right">
@@ -533,7 +527,6 @@ export function useMonthStats() {
             s.incentive += rateMap[r.activation_type || ''] || 0;
           }
           else if (st === 'Cancel') s.cancel += 1;
-          else if (st === 'Rejected') s.rejected += 1;
           else s.pending += 1;
           const cur = s.byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', expense: 0 };
           cur.expense += Number(r.expense) || 0;
@@ -549,7 +542,7 @@ export function useMonthStats() {
         return {
           month: s.month, count: s.count, expense: s.expense, credit: s.credit, mnp: s.mnp,
           newCount: s.newCount, p2p: s.p2p,
-          confirm: s.confirm, cancel: s.cancel, rejected: s.rejected, pending: s.pending,
+          confirm: s.confirm, cancel: s.cancel, pending: s.pending,
           incentive: s.incentive,
           topEmployeeId: top.id,
           topEmployeeName: top.name, topEmployeeExpense: top.expense === -Infinity ? 0 : top.expense,
