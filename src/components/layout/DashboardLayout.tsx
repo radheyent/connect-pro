@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Users, Share2, PhoneMissed,
   BarChart3, Database, LogOut, Menu, Sun, Moon,
   Bell, Wallet, Car, Receipt, ExternalLink, Truck, BookOpenText, IndianRupee, ChevronDown, CalendarClock,
-  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Upload, PlusCircle
+  CalendarCheck, FileText, FolderOpen, IdCard, Archive
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -122,9 +122,9 @@ const DashboardLayout: React.FC = () => {
       { name: 'Follow-ups',     path: '/admin/followups',    icon: CalendarClock,   roles: ['admin'] },
       { name: 'Fake Calls',     path: '/admin/fake-calls',   icon: PhoneMissed,     roles: ['admin'] },
       { name: 'Reports',        path: '/admin/reports',      icon: BarChart3,       roles: ['admin'] },
+      // One Sales entry only — Add Sale and Upload Sales live
+      // inside the Sales page as tabs (SalesTabs in SalesUi).
       { name: 'Sales',          path: '/admin/sales',        icon: BarChart3,       roles: ['admin'] },
-      { name: 'Add Sale',       path: '/admin/sales/entry',  icon: PlusCircle,      roles: ['admin'] },
-      { name: 'Upload Sales',   path: '/admin/sales/upload', icon: Upload,           roles: ['admin'] },
       { name: 'Expenses', path: '/admin/expenses', icon: Wallet, roles: ['admin'], children: [
           { name: 'Store Expenses', path: '/admin/expenses/store', icon: Wallet },
           { name: 'Field Expenses', path: '/admin/expenses/field', icon: Truck },

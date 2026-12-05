@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check } from 'lucide-react';
 import {
-  SalesPageHeader, SalesNotConfigured, StepIndicator,
+  SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
   ActivationBadge, RevenueCell, formatSaleDate,
 } from '@/components/sales/SalesUi';
 
@@ -375,8 +375,11 @@ const SalesUploadPage: React.FC = () => {
     <div className="space-y-4">
       <SalesPageHeader
         title="Upload Sales"
-        subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use Add Sale instead."
+        subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use the Add Sale tab instead."
       />
+      {/* Add Sale and Upload Sales live inside the Sales page as tabs —
+          the side menu has only one Sales entry. */}
+      <SalesTabs />
       <StepIndicator current={currentStep} />
 
       {/* Step 1 — month + sheet + file */}

@@ -1,12 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { supabaseSales, isSalesConfigured } from '@/lib/supabaseSales';
 import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { CheckCircle2 } from 'lucide-react';
-import { SalesPageHeader, SalesNotConfigured } from '@/components/sales/SalesUi';
+import { SalesPageHeader, SalesNotConfigured, SalesTabs } from '@/components/sales/SalesUi';
 import SalesRecordForm, { type SalesFormEmp, type SalesFormValues } from '@/components/sales/SalesRecordForm';
 
 /* ─────────────────────────────────────────────────────────────
@@ -141,8 +139,11 @@ const SalesEntryPage: React.FC = () => {
     <div className="space-y-4 max-w-2xl">
       <SalesPageHeader
         title="Add Sale"
-        subtitle="Per-day single entry — one sale at a time. For old month-wise sheet data, use Upload Sales instead."
+        subtitle="Per-day single entry — one sale at a time. For old month-wise sheet data, use the Upload Sales tab instead."
       />
+      {/* Add Sale and Upload Sales live inside the Sales page as tabs —
+          the side menu has only one Sales entry. */}
+      <SalesTabs />
 
       {lastSaved && (
         <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
@@ -164,11 +165,6 @@ const SalesEntryPage: React.FC = () => {
         cardTitle="Sale details"
       />
 
-      <div className="flex items-center gap-2 flex-wrap">
-        <Link to="/admin/sales">
-          <Button variant="outline">View Sales Dashboard</Button>
-        </Link>
-      </div>
       <p className="text-[11px] text-slate-400">
         Save karne ke baad date, employee aur Closed By wahi rehte hain — agla sale turant daal sakte ho.
       </p>

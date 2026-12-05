@@ -44,7 +44,7 @@ tab at a time** — month = the tab name:
 
 1. In Google Sheets, open that month's tab → File → Download → **.xlsx**
    (or .csv).
-2. In Connect Pro, log in as Admin → **Upload Sales**.
+2. In Connect Pro, log in as Admin → **Sales** → **Upload Sales** tab.
 3. Pick the month (YYYY-MM) and type the sheet/tab name (e.g. `Nov 2026`).
 4. Choose the file. It is parsed in the browser — nothing is uploaded
    anywhere except into the Sales project.
@@ -101,7 +101,10 @@ The sheet has **no employee code or email column — name only**.
 
 ## 5. Where to see it
 
-- Admin: **Sales** (`/admin/sales`) — all employees, month / date-range /
+- Admin: **Sales** (`/admin/sales`) — one side-menu entry, with three
+  tabs inside the Sales page: **Sales** (the dashboard), **Add Sale**
+  (`/admin/sales/entry`) and **Upload Sales** (`/admin/sales/upload`).
+  The dashboard shows all employees, month / date-range /
   employee / ActivationType (MNP/New/P2P) / Closed By filters, search
   (customer / phone / employee / remarks / revenue remarks / activation),
   per-employee totals, total revenue (may include negative values).
@@ -110,14 +113,14 @@ The sheet has **no employee code or email column — name only**.
   month from the new date; Delete asks for confirmation first.
   Employees/field boys have no edit/delete. **Export CSV** downloads
   the currently filtered rows with the exact sheet headers.
-- Admin: **Upload Sales** (`/admin/sales/upload`).
-- Admin: **Add Sale** (`/admin/sales/entry`) — per-day manual single entry:
+- **Add Sale** tab — per-day manual single entry:
   pick the date (defaults to today), employee, Closed By (field boy),
   customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
   revenue (may be negative). Month is derived from the date, so a
   sale added today lands in this month. After saving, date + employee
   + Closed By stay filled, so the next sale is fast to add. Saving the
   same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
+- **Upload Sales** tab — see step 4 above (month-wise .xlsx/.csv upload).
 - Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
   — only their own sales, always. Same as the admin view: month /
   date-range / Closed By / ActivationType filters, search, revenue

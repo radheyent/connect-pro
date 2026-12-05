@@ -9,14 +9,13 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
-  Receipt, Users, Upload, PlusCircle, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
+  Receipt, Users, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
   Pencil, Trash2, Download,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
-import { Link } from 'react-router-dom';
 import {
-  ActivationBadge, RevenueCell, SalesPageHeader, SalesStats,
+  ActivationBadge, RevenueCell, SalesPageHeader, SalesStats, SalesTabs,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
   downloadSalesCsv,
 } from '@/components/sales/SalesUi';
@@ -316,17 +315,10 @@ const SalesDashboardPage: React.FC = () => {
       <SalesPageHeader
         title="Sales Dashboard"
         subtitle={`${periodLabel} · All employees · Revenue can be negative (visit charge)`}
-        actions={
-          <>
-            <Link to="/admin/sales/entry">
-              <Button variant="outline"><PlusCircle className="h-4 w-4 mr-1.5" /> Add single sale</Button>
-            </Link>
-            <Link to="/admin/sales/upload">
-              <Button><Upload className="h-4 w-4 mr-1.5" /> Upload Sales</Button>
-            </Link>
-          </>
-        }
       />
+      {/* Add Sale and Upload Sales live here as tabs — the side menu
+          has only one Sales entry. */}
+      <SalesTabs />
 
       {/* Summary cards */}
       <SalesStats

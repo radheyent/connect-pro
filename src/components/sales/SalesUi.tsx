@@ -1,7 +1,9 @@
 import React from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
-import { Settings2, Inbox } from 'lucide-react';
+import { Settings2, Inbox, BarChart3, PlusCircle, Upload } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
+import { cn } from '@/lib/utils';
 
 /* ─────────────────────────────────────────────────────────────
    Shared presentational pieces for the Sales pages only.
@@ -254,4 +256,49 @@ export const downloadSalesCsv = (fileName: string, rows: _SalesRecord[], empLabe
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+};
+
+/* ── Admin Sales tabs ──────────────────────────────────────────
+   The side menu has only ONE Sales entry (/admin/sales). The
+   Add Sale form and the Upload page live INSIDE the Sales page
+   as tabs — Sales / Add Sale / Upload Sales. Each tab is its own
+   route, so deep links and bookmarks keep working, and the
+   active tab follows the current route. Used by
+   SalesDashboardPage, SalesEntryPage and SalesUploadPage. */
+const SALES_TABS = [
+  { label: 'Sales', path: '/admin/sales', icon: BarChart3 },
+  { label: 'Add Sale', path: '/admin/sales/entry', icon: PlusCircle },
+  { label: 'Upload Sales', path: '/admin/sales/upload', icon: Upload },
+] as const;
+
+export const SalesTabs: React.FC = () => {
+  const { pathname } = useLocation();
+  return (
+    <div
+      role="tablist"
+      aria-label="Sales"
+      className="flex gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 w-full sm:w-fit overflow-x-auto"
+    >
+      {SALES_TABS.map(({ label, path, icon: Icon }) => {
+        const active = pathname === path;
+        return (
+          <Link
+            key={path}
+            to={path}
+            role="tab"
+            aria-selected={active}
+            className={cn(
+              'flex items-center gap-2 px-3 sm:px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap flex-1 sm:flex-none justify-center',
+              active
+                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            )}
+          >
+            <Icon className="h-4 w-4 shrink-0" />
+            <span>{label}</span>
+          </Link>
+        );
+      })}
+    </div>
+  );
 };
