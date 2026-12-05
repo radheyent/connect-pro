@@ -33,6 +33,8 @@ const PAGE_TITLES: Record<string, string> = {
   '/admin/sales':             'Sales Dashboard',
   '/admin/sales/upload':      'Upload Sales',
   '/admin/sales/entry':       'Add Sale',
+  '/admin/sales/reports':     'Sales Reports',
+  '/admin/sales/follow-ups':  'Follow-ups',
   '/employee':                'My Dashboard',
   '/employee/leads':          'My Leads',
   '/employee/expenses':       'My Expenses',
@@ -122,8 +124,9 @@ const DashboardLayout: React.FC = () => {
       { name: 'Follow-ups',     path: '/admin/followups',    icon: CalendarClock,   roles: ['admin'] },
       { name: 'Fake Calls',     path: '/admin/fake-calls',   icon: PhoneMissed,     roles: ['admin'] },
       { name: 'Reports',        path: '/admin/reports',      icon: BarChart3,       roles: ['admin'] },
-      // One Sales entry only — Add Sale and Upload Sales live
-      // inside the Sales page as tabs (SalesTabs in SalesUi).
+      // One Sales entry only — Add Sale, Upload Sales, Reports
+      // and Follow-ups live inside the Sales page as tabs
+      // (SalesTabs in SalesUi).
       { name: 'Sales',          path: '/admin/sales',        icon: BarChart3,       roles: ['admin'] },
       { name: 'Expenses', path: '/admin/expenses', icon: Wallet, roles: ['admin'], children: [
           { name: 'Store Expenses', path: '/admin/expenses/store', icon: Wallet },

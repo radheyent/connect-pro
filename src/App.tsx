@@ -29,6 +29,8 @@ import MyConveyancePage from './pages/FieldBoy/MyConveyancePage';
 import SalesDashboardPage from './pages/Admin/SalesDashboardPage';
 import SalesUploadPage from './pages/Admin/SalesUploadPage';
 import SalesEntryPage from './pages/Admin/SalesEntryPage';
+import SalesReportsPage from './pages/Admin/SalesReportsPage';
+import SalesFollowUpsPage from './pages/Admin/SalesFollowUpsPage';
 import EmployeeMySalesPage from './pages/Employee/MySalesPage';
 import FieldBoyMySalesPage from './pages/FieldBoy/MySalesPage';
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -141,6 +143,8 @@ function App() {
               <Route path="sales" element={<SalesDashboardPage />} />
               <Route path="sales/upload" element={<SalesUploadPage />} />
               <Route path="sales/entry" element={<SalesEntryPage />} />
+              <Route path="sales/reports" element={<SalesReportsPage />} />
+              <Route path="sales/follow-ups" element={<SalesFollowUpsPage />} />
             </Route>
 
             {/* ── Employee routes ── */}

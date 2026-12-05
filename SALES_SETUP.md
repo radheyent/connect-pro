@@ -115,53 +115,70 @@ The sheet has **no employee code or email column — name only**.
 
 ## 5. Where to see it
 
-- Admin: **Sales** (`/admin/sales`) — one side-menu entry, with three
-  tabs inside the Sales page: **Sales** (the dashboard), **Add Sale**
-  (`/admin/sales/entry`) and **Upload Sales** (`/admin/sales/upload`).
-  The dashboard shows all employees, month / date-range /
-  employee / ActivationType (MNP/New/P2P) / Closed By filters, sort
-  (date / expense / credit), pagination, search
-  (customer / phone / employee / Closed By / remarks / final remarks /
-  expense remarks / activation), per-employee totals (expense +
-  credit per employee) **with its own search box (name / EMP
-  code)**, and Total Expense + Total Credit cards (Expense and
-  Credit are always >= 0 — Dr/Cr are separate, no minus amounts).
-  The Employee filter
-  dropdown itself is searchable (name / EMP code). All admin-only —
-  employees/field boys never see this view.
-  **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
-  Edit opens the same form as Add Sale, prefilled, and re-derives the
-  month from the new date; Delete asks for confirmation first.
-  Employees/field boys have no edit/delete. **Export CSV** downloads
-  the currently filtered rows with the exact sheet headers.
-  **Month-wise view:** below the summary cards, a "Month-wise Sales"
-  section shows a **Current vs Previous month** comparison strip
-  (expense, credit and sales count, with ₹ and % difference — green
-  up, red down) and one row per month present in the data, newest
-  first: sales, expense, credit, MNP / New / P2P, Confirm / Cancel /
-  Rejected / Pending, and the month's top employee (name + expense,
-  by expense). **Click a month row to filter the table below to that
-  month** (the month filter changes and the table scrolls into view).
-  The month-wise totals are aggregated in code from paginated
-  batches of 6 light columns — no view / RPC / extra SQL is needed,
-  and the dashboard works on any existing setup (see the comment at
-  the top of `src/pages/Admin/SalesDashboardPage.tsx`).
-  **Status counts:** the summary cards, the per-employee totals
-  table and the month-wise table all show Confirm / Cancel /
-  Rejected / Pending totals, and every row in the sales table has a
-  Status pill. Status is **derived, not stored** — see §5.1 below.
-- **Add Sale** tab — per-day manual single entry:
-  pick the date (defaults to today), employee (searchable dropdown —
-  type a name or EMP code to filter the list), Closed By (field boy),
-  customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
-  Expense — Visit charge (hamesha 0 ya zyada — minus nahi chalega) and Credit — agar collect hua ho
-  (amount collected from the customer, 0 if nothing collected). Month is derived from the
-  date, so a sale added today lands in this month. After saving, date + employee
-  + Closed By stay filled, so the next sale is fast to add. Saving the
-  same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
-- **Upload Sales** tab — see step 4 above (month-wise .xlsx/.csv upload).
-  The preview table has its own search box (customer / employee /
-  phone / Closed By / activation / remarks) to find rows before uploading.
+- Admin: **Sales** (`/admin/sales`) — one side-menu entry, with five
+  tabs inside the Sales area: **Sales** (the dashboard),
+  **Add Sale** (`/admin/sales/entry`), **Upload Sales**
+  (`/admin/sales/upload`), **Reports** (`/admin/sales/reports`)
+  and **Follow-ups** (`/admin/sales/follow-ups`). Each tab is its
+  own clean page — reports and daily work are NOT stacked on the
+  Sales tab any more, so nothing looks messy.
+  - **Sales** tab — summary cards (Total Sales, Total Expense,
+    Total Credit, MNP/New/P2P, Confirm/Cancel/Rejected/Pending —
+    compact ~20% smaller cards), month / date-range / employee /
+    ActivationType (MNP/New/P2P) / Closed By filters, sort
+    (date / expense / credit), pagination, search
+    (customer / phone / employee / Closed By / remarks / final remarks /
+    expense remarks / activation), and Total Expense + Total Credit
+    cards (Expense and Credit are always >= 0 — Dr/Cr are separate,
+    no minus amounts). The Employee filter dropdown itself is
+    searchable (name / EMP code). All admin-only — employees/field
+    boys never see this view.
+    **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
+    Edit opens the same form as Add Sale, prefilled, and re-derives the
+    month from the new date; Delete asks for confirmation first.
+    Employees/field boys have no edit/delete. **Export CSV** downloads
+    the currently filtered rows with the exact sheet headers.
+    **Status counts:** the summary cards show Confirm / Cancel /
+    Rejected / Pending totals, and every row in the sales table has a
+    Status pill. Status is **derived, not stored** — see §5.1 below.
+  - **Add Sale** tab — per-day manual single entry:
+    pick the date (defaults to today), employee (searchable dropdown —
+    type a name or EMP code to filter the list), Closed By (field boy),
+    customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
+    Expense — Visit charge (hamesha 0 ya zyada — minus nahi chalega) and Credit — agar collect hua ho
+    (amount collected from the customer, 0 if nothing collected). Month is derived from the
+    date, so a sale added today lands in this month. After saving, date + employee
+    + Closed By stay filled, so the next sale is fast to add. Saving the
+    same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
+  - **Upload Sales** tab — see step 4 above (month-wise .xlsx/.csv upload).
+    The preview table has its own search box (customer / employee /
+    phone / Closed By / activation / remarks) to find rows before uploading.
+  - **Reports** tab (`/admin/sales/reports`) — all report sections,
+    each in its own card, with its own period filter (month / all
+    months / date range) for the per-employee totals and the field
+    boy collection:
+    - **Month-wise Sales:** a **Current vs Previous month**
+      comparison strip (expense, credit and sales count, with ₹ and %
+      difference — green up, red down) and one row per month present
+      in the data, newest first: sales, expense, credit, MNP / New /
+      P2P, Confirm / Cancel / Rejected / Pending, Incentive, and the
+      month's top employee (name + expense, by expense). **Click a
+      month row to open the Sales tab filtered to that month.**
+      The month-wise totals are aggregated in code from paginated
+      batches of light columns — no view / RPC / extra SQL is needed
+      (see the comment at the top of
+      `src/components/sales/salesAdminShared.tsx`).
+    - **Per-Employee Totals:** expense + credit per employee, with
+      Confirm / Cancel / Rejected / Pending counts and an Incentive
+      column, **with its own search box (name / EMP code)**.
+    - **Field Boy Collection:** per Closed By — total sales, total
+      Expense, total Credit, Credit pending (see §8.3); expand a row
+      for the pending customers list.
+    - **Incentive Rates:** set the ₹ per Confirm sale for MNP / New /
+      P2P (see §8.5).
+  - **Follow-ups** tab (`/admin/sales/follow-ups`) — daily work:
+    **Pending Follow-ups** (see §8.1) and **Daily Targets**
+    (see §8.2).
 - Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
   — only their own sales, always. Same as the admin view: month /
   date-range / Closed By / ActivationType filters, search, expense
@@ -218,8 +235,8 @@ negative values with `ABS()` before adding the checks.
 | `revenue_remarks` | Note about the visit charge | Sheet's "Revenue Remakrs" column; shown in the UI as **"Expense Remarks"** (DB column name unchanged, so old rows keep working) |
 | `revenue` (legacy) | Old visit-charge values, kept only for backward compatibility | Never shown in the UI; every Add / Edit / Upload write sets `revenue = expense` |
 
-**Field boy linkage — BUILT (see §8.3):** the Admin Sales dashboard
-now has a "Field Boy Collection" section grouping these same expense
+**Field boy linkage — BUILT (see §8.3):** the Reports tab
+(`/admin/sales/reports`) now has a "Field Boy Collection" section grouping these same expense
 / credit values per field boy by the "Closed By" name on each sale
 (total Expense, total Credit, and Credit pending = credit 0 and
 status Confirm or Pending). My Sales still shows each field boy his
@@ -266,7 +283,7 @@ more than once). New projects get everything from the main script.
 
 - New column `sales_records.follow_up_date DATE` (nullable, optional).
   Set in the Add Sale / Edit form ("Follow-up Date (optional)").
-- Admin Sales dashboard has a **"Pending Follow-ups"** section:
+- The **Follow-ups tab** (`/admin/sales/follow-ups`) has a **"Pending Follow-ups"** section:
   Pending-status rows that have a follow-up date, earliest date
   first — so **overdue first**, highlighted red ("Overdue" = date
   before today). Rows without a date are not follow-ups and do not
@@ -286,8 +303,8 @@ more than once). New projects get everything from the main script.
   `UNIQUE (employee_id, target_date)` — one target per employee
   per day. No FK to `auth.users` (same reason as `sales_records` —
   this project has no auth users).
-- Admin sets **today's target per employee** from the Sales dashboard
-  ("Daily Targets" — number input + Save). Each row shows
+- Admin sets **today's target per employee** from the Follow-ups tab
+  (`/admin/sales/follow-ups`, "Daily Targets" — number input + Save). Each row shows
   target vs achieved with a progress bar and %.
 - **RULE — achieved = ALL of the employee's sales with
   `sale_date = today`, every status counts (Cancelled too).**
@@ -297,12 +314,13 @@ more than once). New projects get everything from the main script.
 
 ### 8.3 Field Boy Collection (grouped by Closed By)
 
-- Admin section **"Field Boy Collection"** on the Sales dashboard,
-  grouped by the `closed_by` name (Ram, Kunal, Ritik, Vikrant,
-  Naveen Vashisht — text only, never resolved to a user). Per field
-  boy: total sales closed, total Expense, total Credit collected,
-  and Credit pending. It follows the same period filter as the
-  sales table (month / all months / date range).
+- Admin section **"Field Boy Collection"** on the Reports tab
+  (`/admin/sales/reports`), grouped by the `closed_by` name (Ram,
+  Kunal, Ritik, Vikrant, Naveen Vashisht — text only, never
+  resolved to a user). Per field boy: total sales closed, total
+  Expense, total Credit collected, and Credit pending. It follows
+  the Reports tab's own period filter (month / all months /
+  date range).
 - **RULE — Credit pending = rows where `credit = 0` AND status is
   Confirm or Pending.** The pending amount per customer is that
   row's `expense` (visit charge). Cancelled / Rejected rows are
@@ -337,8 +355,8 @@ more than once). New projects get everything from the main script.
   KEY CHECK (MNP / New / P2P)`, `rate NUMERIC >= 0` — ₹ per sale.
   Seeded with 0 for all three types, so the app works before the
   admin sets any rate.
-- Admin sets the per-sale rate for MNP / New / P2P from the Sales
-  dashboard ("Incentive Rates" — one input per type + Save).
+- Admin sets the per-sale rate for MNP / New / P2P from the Reports
+  tab (`/admin/sales/reports`, "Incentive Rates" — one input per type + Save).
 - **RULE — Incentive sirf Confirm sales par milta hai:**
   incentive = (Confirm MNP × MNP rate) + (Confirm New × New rate)
   + (Confirm P2P × P2P rate). Cancel / Rejected / Pending earn
