@@ -78,7 +78,7 @@ const SalesReportsPage: React.FC = () => {
     setPerEmpLoading(true);
     fetchSummaryRows(range)
       .then((rows) => setPerEmp(aggregateSummary(rows).perEmp))
-      .catch((e: any) => toast.error('Per-employee totals nahi load hue: ' + e.message))
+      .catch((e: any) => toast.error('Failed to load per-employee totals: ' + e.message))
       .finally(() => setPerEmpLoading(false));
   }, [range]);
 
@@ -107,7 +107,7 @@ const SalesReportsPage: React.FC = () => {
     setCollectionLoading(true);
     fetchCollectionRows(range)
       .then((rows) => setCollectionRows(groupCollectionByFb(rows)))
-      .catch((e: any) => toast.error('Field Boy Collection nahi load hua: ' + e.message))
+      .catch((e: any) => toast.error('Failed to load Field Boy Collection: ' + e.message))
       .finally(() => setCollectionLoading(false));
   }, [range]);
 
@@ -195,7 +195,7 @@ const SalesReportsPage: React.FC = () => {
           {perEmpLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : perEmp.length === 0 ? (
-            <p className="text-xs text-slate-400 py-2">Is period mein koi sale nahi hai.</p>
+            <p className="text-xs text-slate-400 py-2">No sales in this period.</p>
           ) : filteredPerEmp.length === 0 ? (
             <p className="text-xs text-slate-400 py-2">No employee matches "{perEmpSearch}" in this period.</p>
           ) : (
@@ -227,14 +227,14 @@ const SalesReportsPage: React.FC = () => {
                       <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
                       <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
                       <td className="py-2 pr-2 text-right tabular-nums font-semibold">{e.pending}</td>
-                      <td className="py-2 text-right" title="Incentive sirf Confirm sales par milta hai"><MoneyCell value={empIncentive(e)} /></td>
+                      <td className="py-2 text-right" title="Incentive is paid only on Confirm sales"><MoneyCell value={empIncentive(e)} /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-          <p className="text-[11px] text-slate-400 mt-2">Incentive sirf Confirm sales par milta hai — Confirm MNP × MNP rate + Confirm New × New rate + Confirm P2P × P2P rate (rates neeche "Incentive Rates" mein set hote hain).</p>
+          <p className="text-[11px] text-slate-400 mt-2">Incentive is paid only on Confirm sales — Confirm MNP × MNP rate + Confirm New × New rate + Confirm P2P × P2P rate (rates are set below in "Incentive Rates").</p>
         </CardContent>
       </Card>
 
@@ -242,25 +242,25 @@ const SalesReportsPage: React.FC = () => {
           Closed By (field-boy name) ke hisaab se: total sales,
           total Expense, total Credit, aur Credit pending.
           RULE: Credit pending = credit 0 aur status Confirm ya
-          Pending wali sales; pending amount = us row ka expense.
+          Pending sales; pending amount = that row's expense.
           Row expand karne par pending customers ki list. Upar
-          wala period filter yahan bhi lagta hai. ── */}
+          the period filter above also applies here. ── */}
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
             <Wallet className="h-4 w-4" /> Field Boy Collection
-            <span className="font-normal text-slate-400">({periodLabel} — upar wala period filter yahan bhi lagta hai)</span>
+            <span className="font-normal text-slate-400">({periodLabel} — the period filter above also applies here)</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
-            Credit pending = Credit 0 aur status Confirm ya Pending wali sales — pending amount us sale ka Expense (visit charge) hai.
-            Field boy ki row par click karo to pending customers ki list dikhegi.
+            Credit pending = sales with Credit 0 and status Confirm or Pending — the pending amount is that sale's Expense (visit charge).
+            Click a field boy's row to see the list of pending customers.
           </p>
           {collectionLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : collectionRows.length === 0 ? (
-            <p className="text-xs text-slate-400 py-2">Is period mein kisi field boy (Closed By) ki sale nahi hai.</p>
+            <p className="text-xs text-slate-400 py-2">No field boy (Closed By) sales in this period.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -281,7 +281,7 @@ const SalesReportsPage: React.FC = () => {
                       <React.Fragment key={g.name}>
                         <tr
                           onClick={() => setExpandedFb(open ? null : g.name)}
-                          title="Click karo — pending customers dekho"
+                          title="Click to see pending customers"
                           className="border-b border-slate-100 dark:border-slate-800 cursor-pointer odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40"
                         >
                           <td className="py-2 pr-2 font-medium">{g.name}</td>
@@ -300,7 +300,7 @@ const SalesReportsPage: React.FC = () => {
                           <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
                             <td colSpan={6} className="py-2 px-3">
                               {g.pending.length === 0 ? (
-                                <p className="text-xs text-slate-400 py-1">Koi pending collection nahi — sab collect ho gaya.</p>
+                                <p className="text-xs text-slate-400 py-1">No pending collections — everything has been collected.</p>
                               ) : (
                                 <table className="w-full text-xs">
                                   <thead>
@@ -350,8 +350,8 @@ const SalesReportsPage: React.FC = () => {
         </CardHeader>
         <CardContent className="p-4 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
-            Incentive sirf Confirm sales par milta hai — Confirm sale × us type ka rate.
-            Cancel / Rejected / Pending par koi incentive nahi.
+            Incentive is paid only on Confirm sales — a Confirm sale × that type's rate.
+            No incentive on Cancel / Rejected / Pending.
           </p>
           {ratesLoading ? (
             <SalesTableSkeleton rows={1} />

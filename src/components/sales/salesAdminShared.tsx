@@ -288,7 +288,7 @@ export function useIncentiveRates(onSaved?: () => void) {
       setRates(m);
       setRateInputs({ MNP: String(m.MNP), New: String(m.New), P2P: String(m.P2P) });
     } catch (e: any) {
-      toast.error('Incentive rates nahi load hue: ' + e.message);
+      toast.error('Failed to load incentive rates: ' + e.message);
     } finally {
       setRatesLoading(false);
     }
@@ -298,7 +298,7 @@ export function useIncentiveRates(onSaved?: () => void) {
 
   const saveRates = async () => {
     const vals = ACTIVATION_TYPES.map((t) => ({ activation_type: t, rate: parseFloat((rateInputs[t] || '0').replace(/[₹,\s]/g, '')) }));
-    if (vals.some((v) => !Number.isFinite(v.rate) || v.rate < 0)) { toast.error('Rate 0 ya usse zyada hona chahiye'); return; }
+    if (vals.some((v) => !Number.isFinite(v.rate) || v.rate < 0)) { toast.error('Rate must be 0 or more'); return; }
     setSavingRates(true);
     try {
       const { error } = await supabaseSales.from('sales_incentive_rates')
@@ -310,7 +310,7 @@ export function useIncentiveRates(onSaved?: () => void) {
       setRates(m);
       onSaved?.();
     } catch (e: any) {
-      toast.error('Rates save nahi hue: ' + (e?.message || 'unknown error'));
+      toast.error('Failed to save rates: ' + (e?.message || 'unknown error'));
     } finally {
       setSavingRates(false);
     }
@@ -358,8 +358,8 @@ export const MonthWiseSection: React.FC<{
     const isUp = up(diff);
     const Icon = isUp ? TrendingUp : TrendingDown;
     return (
-      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-bold rounded-full ${isUp ? 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
-        <Icon className="h-3 w-3" />
+      <span className={`inline-flex items-center gap-1 px-1 py-px text-[9px] font-bold rounded-full ${isUp ? 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
+        <Icon className="h-2.5 w-2.5" />
         {diff >= 0 ? '+' : ''}{unit === '₹' ? `₹${diff.toFixed(0)}` : diff}
         {pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : ' (no sales last month)'}
       </span>
@@ -375,21 +375,21 @@ export const MonthWiseSection: React.FC<{
         </CardTitle>
       </CardHeader>
       <CardContent className="p-4 pt-0 space-y-4">
-        {/* Current vs Previous month — compact stat boxes (~20% smaller) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        {/* Current vs Previous month — very compact stat boxes (~70% smaller) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5">
+            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Current month · {monthLabel(curStat.month)}
             </p>
-            <p className="mt-1 text-lg font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
+            <p className="mt-0.5 text-[13px] leading-tight font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
+            <p className="text-[9px] leading-tight text-slate-500 dark:text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
           </div>
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5">
+            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Previous month · {monthLabel(prevStat.month)}
             </p>
-            <p className="mt-1 text-lg font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
+            <p className="mt-0.5 text-[13px] leading-tight font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
+            <p className="text-[9px] leading-tight text-slate-500 dark:text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
@@ -452,7 +452,7 @@ export const MonthWiseSection: React.FC<{
                       <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{s.cancel}</td>
                       <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{s.rejected}</td>
                       <td className="py-2 pr-2 text-right tabular-nums font-semibold">{s.pending}</td>
-                      <td className="py-2 pr-2 text-right" title="Incentive sirf Confirm sales par milta hai"><MoneyCell value={s.incentive} /></td>
+                      <td className="py-2 pr-2 text-right" title="Incentive is paid only on Confirm sales"><MoneyCell value={s.incentive} /></td>
                       <td className="py-2 text-right">
                         {s.topEmployeeId ? (
                           <span className="font-medium">{empName(s.topEmployeeId, s.topEmployeeName)}</span>
@@ -527,7 +527,7 @@ export function useMonthStats() {
           const st = deriveSaleStatus(r.final_remarks, r.remarks);
           if (st === 'Confirm') {
             s.confirm += 1;
-            // Incentive sirf Confirm sales par milta hai.
+            // Incentive is paid only on Confirm sales.
             s.incentive += rateMap[r.activation_type || ''] || 0;
           }
           else if (st === 'Cancel') s.cancel += 1;
@@ -555,7 +555,7 @@ export function useMonthStats() {
       }).sort((a, b) => b.month.localeCompare(a.month)); // newest month first
       setMonthStats(stats);
     } catch (e: any) {
-      toast.error('Month-wise summary nahi load hua: ' + e.message);
+      toast.error('Failed to load the month-wise summary: ' + e.message);
     } finally {
       setMonthStatsLoading(false);
     }

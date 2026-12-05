@@ -24,8 +24,8 @@ import { useSalesEmployees } from '@/components/sales/salesAdminShared';
      sets status to Confirm (via final_remarks — status is
      derived from remarks text) and clears the date; "Clear
      date" only removes the date — the sale stays Pending.
-   - Daily Targets: aaj ka target per employee (number + save)
-     vs aaj ki sales, with a progress bar. RULE (shown in the
+   - Daily Targets: today's target per employee (number + save)
+     vs today's sales, with a progress bar. RULE (shown in the
      UI): achieved = ALL of the employee's sales with
      sale_date = today — every status counts, Cancelled too.
    Shared data logic lives in salesAdminShared.tsx.
@@ -60,7 +60,7 @@ const SalesFollowUpsPage: React.FC = () => {
       }
       setFollowUps(all.filter((r) => deriveSaleStatus(r.final_remarks, r.remarks) === 'Pending'));
     } catch (e: any) {
-      toast.error('Pending follow-ups nahi load hue: ' + e.message);
+      toast.error('Failed to load pending follow-ups: ' + e.message);
     } finally {
       setFollowUpsLoading(false);
     }
@@ -78,7 +78,7 @@ const SalesFollowUpsPage: React.FC = () => {
       toast.success('Follow-up done — status Confirmed');
       fetchFollowUps();
     } catch (e: any) {
-      toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Update failed: ' + (e?.message || 'unknown error'));
     }
   };
 
@@ -88,10 +88,10 @@ const SalesFollowUpsPage: React.FC = () => {
       const { error } = await supabaseSales.from('sales_records')
         .update({ follow_up_date: null }).eq('id', r.id);
       if (error) throw error;
-      toast.success('Follow-up date hata di — sale abhi bhi Pending hai');
+      toast.success('Follow-up date removed — the sale is still Pending');
       fetchFollowUps();
     } catch (e: any) {
-      toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Update failed: ' + (e?.message || 'unknown error'));
     }
   };
 
@@ -127,7 +127,7 @@ const SalesFollowUpsPage: React.FC = () => {
         return next;
       });
     } catch (e: any) {
-      toast.error('Daily targets nahi load hue: ' + e.message);
+      toast.error('Failed to load daily targets: ' + e.message);
     } finally {
       setTargetsLoading(false);
     }
@@ -137,17 +137,17 @@ const SalesFollowUpsPage: React.FC = () => {
 
   const saveTarget = async (empId: string) => {
     const n = parseInt((targetInputs[empId] || '0').trim(), 10);
-    if (!Number.isFinite(n) || n < 0) { toast.error('Target 0 ya usse zyada hona chahiye'); return; }
+    if (!Number.isFinite(n) || n < 0) { toast.error('Target must be 0 or more'); return; }
     setSavingTarget(empId);
     try {
       const { error } = await supabaseSales.from('sales_targets').upsert(
         { employee_id: empId, target_date: todayLocal(), target_count: n, created_by: user?.id || null, updated_at: new Date().toISOString() },
         { onConflict: 'employee_id,target_date' });
       if (error) throw error;
-      toast.success('Aaj ka target save ho gaya');
+      toast.success("Today's target saved");
       setTargetsToday((p) => ({ ...p, [empId]: n }));
     } catch (e: any) {
-      toast.error('Target save nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Failed to save target: ' + (e?.message || 'unknown error'));
     } finally {
       setSavingTarget(null);
     }
@@ -192,18 +192,18 @@ const SalesFollowUpsPage: React.FC = () => {
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
             <BellRing className="h-4 w-4" /> Pending Follow-ups
-            <span className="font-normal text-slate-400">({followUps.length} pending — follow-up date wali sales, overdue pehle)</span>
+            <span className="font-normal text-slate-400">({followUps.length} pending — sales with a follow-up date, overdue first)</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
-            Sirf Pending status wali sales jinki follow-up date set hai (Add Sale / Edit form se).
-            Overdue = follow-up date aaj se pehle ki hai — red mein dikhegi.
+            Only Pending sales with a follow-up date set (from the Add Sale / Edit form).
+            Overdue = follow-up date is before today — shown in red.
           </p>
           {followUpsLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : followUps.length === 0 ? (
-            <p className="text-xs text-slate-400 py-2">Koi pending follow-up nahi hai — follow-up date Add Sale / Edit form mein set karo.</p>
+            <p className="text-xs text-slate-400 py-2">No pending follow-ups — set the follow-up date in the Add Sale / Edit form.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -235,10 +235,10 @@ const SalesFollowUpsPage: React.FC = () => {
                         <td className="py-2 pr-2"><ActivationBadge type={r.activation_type} /></td>
                         <td className="py-2 pr-2 text-right"><MoneyCell value={r.expense} /></td>
                         <td className="py-2 text-right whitespace-nowrap">
-                          <Button variant="outline" size="sm" className="h-7 text-xs gap-1 mr-1" title="Status Confirmed karo aur follow-up date hatao" onClick={() => handleFollowUpDone(r)}>
+                          <Button variant="outline" size="sm" className="h-7 text-xs gap-1 mr-1" title="Mark status Confirmed and remove the follow-up date" onClick={() => handleFollowUpDone(r)}>
                             <Check className="h-3.5 w-3.5" /> Mark done
                           </Button>
-                          <Button variant="ghost" size="sm" className="h-7 text-xs" title="Sirf follow-up date hatao — sale Pending hi rahegi" onClick={() => handleFollowUpClear(r)}>
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" title="Remove only the follow-up date — the sale stays Pending" onClick={() => handleFollowUpClear(r)}>
                             Clear date
                           </Button>
                         </td>
@@ -253,32 +253,32 @@ const SalesFollowUpsPage: React.FC = () => {
       </Card>
 
       {/* ── Daily Targets ─────────────────────────────────────
-          Aaj ka target per employee (number + save). Achieved =
-          aaj ki saari sales (har status — Cancelled bhi count
-          hoti hai; ye rule yahan likha hai). ── */}
+          Today's target per employee (number + save). Achieved =
+          all of today's sales (every status — Cancelled counts
+          too; the rule is written here). ── */}
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
-            <Target className="h-4 w-4" /> Daily Targets — Aaj ({formatSaleDate(todayLocal())})
-            <span className="font-normal text-slate-400">— target vs aaj ki sales</span>
+            <Target className="h-4 w-4" /> Daily Targets — Today ({formatSaleDate(todayLocal())})
+            <span className="font-normal text-slate-400">— target vs today's sales</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
-            Achieved = aaj ki saari sales (har status — Cancelled bhi count hoti hai).
-            Target yahan set karo; employee ko apna target My Sales page par dikhega.
+            Achieved = all of today's sales (every status — Cancelled counts too).
+            Set the target here; employees see their target on the My Sales page.
           </p>
           {targetsLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : targetEmployees.length === 0 ? (
-            <p className="text-xs text-slate-400 py-2">Koi employee nahi mila.</p>
+            <p className="text-xs text-slate-400 py-2">No employees found.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-slate-400 border-b">
                     <th className="py-2 pr-2">Employee</th>
-                    <th className="py-2 pr-2">Target (aaj)</th>
+                    <th className="py-2 pr-2">Target (today)</th>
                     <th className="py-2 pr-2 text-right">Achieved</th>
                     <th className="py-2 pr-2">Progress</th>
                     <th className="py-2 text-right">%</th>
