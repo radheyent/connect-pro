@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { supabase } from '@/lib/supabase';
 import { supabaseSales, isSalesConfigured } from '@/lib/supabaseSales';
@@ -54,7 +55,7 @@ const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'closed_by', label: 'Closed By' },
   { value: 'customer_name', label: 'CustomerName' },
   { value: 'customer_phone', label: 'CustomerNo (phone)' },
-  { value: 'activation_type', label: 'ActivationType (MNP / New)' },
+  { value: 'activation_type', label: 'ActivationType (MNP / New / P2P)' },
   { value: 'remarks', label: 'Remarks' },
   { value: 'final_remarks', label: 'Final Remarks' },
   { value: 'revenue', label: 'Revenue (₹, may be negative)' },
@@ -231,8 +232,9 @@ const SalesUploadPage: React.FC = () => {
 
       const activation = String(get('activation_type') ?? '').trim();
       const activationNorm = activation.toUpperCase() === 'MNP' ? 'MNP'
-        : activation.toLowerCase() === 'new' ? 'New' : activation;
-      if (!skipNote && activation && activationNorm !== 'MNP' && activationNorm !== 'New') {
+        : activation.toLowerCase() === 'new' ? 'New'
+        : activation.toUpperCase() === 'P2P' ? 'P2P' : activation;
+      if (!skipNote && activation && activationNorm !== 'MNP' && activationNorm !== 'New' && activationNorm !== 'P2P') {
         skipNote = `ActivationType not recognised: ${activation}`;
       }
 
@@ -357,6 +359,9 @@ const SalesUploadPage: React.FC = () => {
         <h1 className="text-2xl font-bold dark:text-white">Upload Sales</h1>
         <p className="text-xs text-slate-500 mt-0.5">
           One month at a time: export that month's tab to .xlsx / .csv, then upload it here.
+          For a single sale today, use{' '}
+          <Link to="/admin/sales/entry" className="text-blue-600 underline">Add Sale</Link>{' '}
+          instead.
           Columns: Date | Employee | Closed By | CustomerName | CustomerNo |
           ActivationType | Remarks | Final Remarks | Revenue | Revenue Remakrs.
           Employees are matched by name ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) —

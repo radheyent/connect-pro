@@ -58,7 +58,7 @@ tab at a time** — month = the tab name:
    | Closed By | closed_by (name only, not linked to a user) |
    | CustomerName | customer_name |
    | CustomerNo | customer_phone (text, 10-digit phone) |
-   | ActivationType | activation_type (MNP / New) |
+   | ActivationType | activation_type (MNP / New / P2P — P2P = prepaid to postpaid) |
    | Remarks | remarks |
    | Final Remarks | final_remarks |
    | Revenue | revenue (number, may be negative: -100, 0, 100) |
@@ -92,10 +92,17 @@ The sheet has **no employee code or email column — name only**.
 ## 5. Where to see it
 
 - Admin: **Sales** (`/admin/sales`) — all employees, month / date-range /
-  employee / ActivationType (MNP/New) / Closed By filters, search
+  employee / ActivationType (MNP/New/P2P) / Closed By filters, search
   (customer / phone / remarks / closed by), per-employee totals,
   total revenue (may include negative values).
 - Admin: **Upload Sales** (`/admin/sales/upload`).
+- Admin: **Add Sale** (`/admin/sales/entry`) — per-day manual single entry:
+  pick the date (defaults to today), employee, Closed By (field boy),
+  customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
+  revenue (may be negative). Month is derived from the date, so a
+  sale added today lands in this month. After saving, date + employee
+  + Closed By stay filled, so the next sale is fast to add. Saving the
+  same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
 - Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
   — only their own sales, always.
 

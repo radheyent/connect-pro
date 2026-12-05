@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS public.sales_records (
   closed_by      TEXT,                       -- sheet "Closed By": field-boy-side name, stored as text only
   customer_name  TEXT,
   customer_phone TEXT,                       -- TEXT: 10-digit phone, never a number
-  activation_type TEXT CHECK (activation_type IS NULL OR activation_type IN ('MNP', 'New')),
+  activation_type TEXT CHECK (activation_type IS NULL OR activation_type IN ('MNP', 'New', 'P2P')),
   remarks        TEXT,
   final_remarks  TEXT,
   revenue        NUMERIC(12, 2) DEFAULT 0,  -- may be NEGATIVE (-100, 0, 100)

@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
-  BarChart3, Users, Upload,
+  BarChart3, Users, Upload, PlusCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -21,7 +21,7 @@ import { Link } from 'react-router-dom';
    Data comes from supabaseSales.sales_records (2nd project).
    Columns match the All_Sales_Data sheet exactly (Table1_12):
    Date | Employee | Closed By | CustomerName | CustomerNo |
-   ActivationType (MNP/New) | Remarks | Final Remarks |
+   ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks | Final Remarks |
    Revenue (may be negative) | Revenue Remakrs [sic].
    Employee names / EMP codes come from user_profiles in the
    CALLING project — matched by UUID (employee_id), never by name.
@@ -50,7 +50,7 @@ const SalesDashboardPage: React.FC = () => {
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0 });
+  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0 });
   const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; revenue: number }>>([]);
 
   const [month, setMonth] = useState(currentMonth());
@@ -164,6 +164,7 @@ const SalesDashboardPage: React.FC = () => {
         revenue: summaryRows.reduce((a, r) => a + (Number(r.revenue) || 0), 0),
         mnp: summaryRows.filter((r) => r.activation_type === 'MNP').length,
         newCount: summaryRows.filter((r) => r.activation_type === 'New').length,
+        p2p: summaryRows.filter((r) => r.activation_type === 'P2P').length,
       });
       const byEmp = new Map<string, { id: string; count: number; revenue: number }>();
       summaryRows.forEach((r) => {
@@ -210,18 +211,24 @@ const SalesDashboardPage: React.FC = () => {
           <h1 className="text-2xl font-bold dark:text-white">Sales Dashboard</h1>
           <p className="text-xs text-slate-500 mt-0.5">{periodLabel}</p>
         </div>
-        <Link to="/admin/sales/upload">
-          <Button><Upload className="h-4 w-4 mr-1.5" /> Upload Sales</Button>
-        </Link>
+        <div className="flex gap-2">
+          <Link to="/admin/sales/entry">
+            <Button variant="outline"><PlusCircle className="h-4 w-4 mr-1.5" /> Add single sale</Button>
+          </Link>
+          <Link to="/admin/sales/upload">
+            <Button><Upload className="h-4 w-4 mr-1.5" /> Upload Sales</Button>
+          </Link>
+        </div>
       </div>
 
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {[
           { label: `Total Sales (${periodLabel})`, value: String(summary.count), icon: BarChart3, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-950/30' },
           { label: 'Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, icon: IndianRupee, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-950/30' },
           { label: 'MNP', value: String(summary.mnp), icon: BarChart3, color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-950/30' },
           { label: 'New', value: String(summary.newCount), icon: BarChart3, color: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-950/30' },
+          { label: 'P2P', value: String(summary.p2p), icon: BarChart3, color: 'text-teal-600', bg: 'bg-teal-50 dark:bg-teal-950/30' },
         ].map(({ label, value, icon: Icon, color, bg }) => (
           <Card key={label} className={`border-0 ${bg}`}>
             <CardContent className="p-3 sm:p-4">
@@ -317,9 +324,10 @@ const SalesDashboardPage: React.FC = () => {
                 <Select value={activationFilter} onValueChange={(v) => { setActivationFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All (MNP + New)</SelectItem>
+                    <SelectItem value="all">All (MNP + New + P2P)</SelectItem>
                     <SelectItem value="MNP">MNP</SelectItem>
                     <SelectItem value="New">New</SelectItem>
+                    <SelectItem value="P2P">P2P (prepaid to postpaid)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

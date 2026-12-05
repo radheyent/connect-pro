@@ -28,6 +28,7 @@ import AnnouncementsPage from './pages/AnnouncementsPage';
 import MyConveyancePage from './pages/FieldBoy/MyConveyancePage';
 import SalesDashboardPage from './pages/Admin/SalesDashboardPage';
 import SalesUploadPage from './pages/Admin/SalesUploadPage';
+import SalesEntryPage from './pages/Admin/SalesEntryPage';
 import EmployeeMySalesPage from './pages/Employee/MySalesPage';
 import FieldBoyMySalesPage from './pages/FieldBoy/MySalesPage';
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -139,6 +140,7 @@ function App() {
               <Route path="expenses" element={<StoreExpensesPage />} />
               <Route path="sales" element={<SalesDashboardPage />} />
               <Route path="sales/upload" element={<SalesUploadPage />} />
+              <Route path="sales/entry" element={<SalesEntryPage />} />
             </Route>
 
             {/* ── Employee routes ── */}

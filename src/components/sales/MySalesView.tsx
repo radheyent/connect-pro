@@ -22,7 +22,7 @@ import { IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search, BarCh
    who is NOT the row's Employee does NOT see that row — only
    Employee = own id counts. Columns match the All_Sales_Data
    sheet: Date | Employee | Closed By | CustomerName |
-   CustomerNo | ActivationType (MNP/New) | Remarks |
+   CustomerNo | ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks |
    Final Remarks | Revenue (may be negative) |
    Revenue Remakrs [sic].
    ───────────────────────────────────────────────────────────── */
@@ -42,7 +42,7 @@ const MySalesView: React.FC = () => {
   const [rows, setRows] = useState<SalesRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0 });
+  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0 });
 
   const [month, setMonth] = useState(currentMonth());
   const [allMonths, setAllMonths] = useState(false);
@@ -117,6 +117,7 @@ const MySalesView: React.FC = () => {
         revenue: summaryRows.reduce((a, r) => a + (Number(r.revenue) || 0), 0),
         mnp: summaryRows.filter((r) => r.activation_type === 'MNP').length,
         newCount: summaryRows.filter((r) => r.activation_type === 'New').length,
+        p2p: summaryRows.filter((r) => r.activation_type === 'P2P').length,
       });
     } catch (e: any) {
       toast.error('Failed to load your sales: ' + e.message);
@@ -147,12 +148,13 @@ const MySalesView: React.FC = () => {
         <p className="text-xs text-slate-500 mt-0.5">{periodLabel} — only your own sales are shown here</p>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {[
           { label: `My Sales (${periodLabel})`, value: String(summary.count), icon: BarChart3, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-950/30' },
           { label: 'My Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, icon: IndianRupee, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-950/30' },
           { label: 'MNP', value: String(summary.mnp), icon: BarChart3, color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-950/30' },
           { label: 'New', value: String(summary.newCount), icon: BarChart3, color: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-950/30' },
+          { label: 'P2P', value: String(summary.p2p), icon: BarChart3, color: 'text-teal-600', bg: 'bg-teal-50 dark:bg-teal-950/30' },
         ].map(({ label, value, icon: Icon, color, bg }) => (
           <Card key={label} className={`border-0 ${bg}`}>
             <CardContent className="p-3 sm:p-4">
@@ -201,9 +203,10 @@ const MySalesView: React.FC = () => {
                 <Select value={activationFilter} onValueChange={(v) => { setActivationFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All (MNP + New)</SelectItem>
+                    <SelectItem value="all">All (MNP + New + P2P)</SelectItem>
                     <SelectItem value="MNP">MNP</SelectItem>
                     <SelectItem value="New">New</SelectItem>
+                    <SelectItem value="P2P">P2P (prepaid to postpaid)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

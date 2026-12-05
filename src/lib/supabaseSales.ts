@@ -72,7 +72,7 @@ export interface SalesUpload {
   uploaded_at?: string;
 }
 
-export const ACTIVATION_TYPES = ['MNP', 'New'] as const;
+export const ACTIVATION_TYPES = ['MNP', 'New', 'P2P'] as const; // P2P = prepaid to postpaid
 
 /**
  * Application-level per-employee scoping for the Sales project.

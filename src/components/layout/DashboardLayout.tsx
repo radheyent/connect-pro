@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Users, Share2, PhoneMissed,
   BarChart3, Database, LogOut, Menu, Sun, Moon,
   Bell, Wallet, Car, Receipt, ExternalLink, Truck, BookOpenText, IndianRupee, ChevronDown, CalendarClock,
-  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Upload
+  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Upload, PlusCircle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -32,6 +32,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/admin/expenses/budget':    'Employee Spend Limit',
   '/admin/sales':             'Sales Dashboard',
   '/admin/sales/upload':      'Upload Sales',
+  '/admin/sales/entry':       'Add Sale',
   '/employee':                'My Dashboard',
   '/employee/leads':          'My Leads',
   '/employee/expenses':       'My Expenses',
@@ -122,6 +123,7 @@ const DashboardLayout: React.FC = () => {
       { name: 'Fake Calls',     path: '/admin/fake-calls',   icon: PhoneMissed,     roles: ['admin'] },
       { name: 'Reports',        path: '/admin/reports',      icon: BarChart3,       roles: ['admin'] },
       { name: 'Sales',          path: '/admin/sales',        icon: BarChart3,       roles: ['admin'] },
+      { name: 'Add Sale',       path: '/admin/sales/entry',  icon: PlusCircle,      roles: ['admin'] },
       { name: 'Upload Sales',   path: '/admin/sales/upload', icon: Upload,           roles: ['admin'] },
       { name: 'Expenses', path: '/admin/expenses', icon: Wallet, roles: ['admin'], children: [
           { name: 'Store Expenses', path: '/admin/expenses/store', icon: Wallet },
