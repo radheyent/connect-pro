@@ -12,7 +12,7 @@ import {
   Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, Download, X,
 } from 'lucide-react';
 import {
-  ActivationBadge, RevenueCell, SalesPageHeader, SalesStats,
+  ActivationBadge, MoneyCell, SalesPageHeader, SalesStats,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
   downloadSalesCsv,
 } from '@/components/sales/SalesUi';
@@ -31,8 +31,15 @@ import {
    Employee = own id counts. Columns match the All_Sales_Data
    sheet: Date | Employee | Closed By | CustomerName |
    CustomerNo | ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks |
-   Final Remarks | Revenue (may be negative) |
-   Revenue Remakrs [sic].
+   Final Remarks | Expense (visit charge, may be negative) |
+   Credit (amount collected) | Expense Remarks (DB column
+   revenue_remarks).
+   FIELD BOY LINKAGE (prepare only — no expenses page here):
+   these same per-row expense / credit values, grouped by
+   "Closed By" (the field boy who closed the sale), are what
+   will later feed the Field Boy expenses view — see
+   SALES_SETUP.md §5.2. Nothing is changed on any expenses
+   page by this file.
    ───────────────────────────────────────────────────────────── */
 
 const PAGE_SIZE = 20;
@@ -43,14 +50,14 @@ const monthRange = (month: string): [string, string] => {
 };
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-type SortKey = 'date_desc' | 'date_asc' | 'revenue_desc';
+type SortKey = 'date_desc' | 'date_asc' | 'expense_desc' | 'credit_desc';
 
 const MySalesView: React.FC = () => {
   const { user, profile } = useAuth();
   const [rows, setRows] = useState<SalesRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0 });
+  const [summary, setSummary] = useState({ count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0 });
 
   const [month, setMonth] = useState(currentMonth());
   const [allMonths, setAllMonths] = useState(false);
@@ -111,16 +118,17 @@ const MySalesView: React.FC = () => {
         query = query.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`);
       }
       if (sort === 'date_asc') query = query.order('sale_date', { ascending: true });
-      else if (sort === 'revenue_desc') query = query.order('revenue', { ascending: false });
+      else if (sort === 'expense_desc') query = query.order('expense', { ascending: false });
+      else if (sort === 'credit_desc') query = query.order('credit', { ascending: false });
       else query = query.order('sale_date', { ascending: false });
       query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
       const fetchSummaryRows = async () => {
-        const all: Array<{ revenue: number | null; activation_type: string | null }> = [];
+        const all: Array<{ expense: number | null; credit: number | null; activation_type: string | null }> = [];
         let from = 0;
         for (;;) {
           let s = salesEmployeeFilter(
-            supabaseSales.from('sales_records').select('revenue,activation_type'),
+            supabaseSales.from('sales_records').select('expense,credit,activation_type'),
             user.id, isAdmin
           );
           if (range) s = s.gte('sale_date', range[0]).lte('sale_date', range[1]);
@@ -145,7 +153,8 @@ const MySalesView: React.FC = () => {
       setTotal(listRes.count ?? 0);
       setSummary({
         count: summaryRows.length,
-        revenue: summaryRows.reduce((a, r) => a + (Number(r.revenue) || 0), 0),
+        expense: summaryRows.reduce((a, r) => a + (Number(r.expense) || 0), 0),
+        credit: summaryRows.reduce((a, r) => a + (Number(r.credit) || 0), 0),
         mnp: summaryRows.filter((r) => r.activation_type === 'MNP').length,
         newCount: summaryRows.filter((r) => r.activation_type === 'New').length,
         p2p: summaryRows.filter((r) => r.activation_type === 'P2P').length,
@@ -208,7 +217,7 @@ const MySalesView: React.FC = () => {
     return <SalesNotConfigured title="My Sales" forEmployee />;
   }
 
-  const avgRevenue = summary.count > 0 ? summary.revenue / summary.count : 0;
+  const avgExpense = summary.count > 0 ? summary.expense / summary.count : 0;
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of your sales` : '—');
 
   return (
@@ -231,7 +240,8 @@ const MySalesView: React.FC = () => {
       <SalesStats
         items={[
           { label: 'My Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
-          { label: 'My Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, subtext: `Avg ₹${avgRevenue.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
+          { label: 'Aapka Expense (Visit charge)', value: `₹${summary.expense.toFixed(0)}`, subtext: `Avg ₹${avgExpense.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
+          { label: 'Aapka Credit (Collected)', value: `₹${summary.credit.toFixed(0)}`, subtext: 'Customer se collect hua amount', icon: IndianRupee, tone: 'teal' },
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
@@ -313,7 +323,8 @@ const MySalesView: React.FC = () => {
                   className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm">
                   <option value="date_desc">Date — newest first</option>
                   <option value="date_asc">Date — oldest first</option>
-                  <option value="revenue_desc">Revenue — high to low</option>
+                  <option value="expense_desc">Expense — high to low</option>
+                  <option value="credit_desc">Credit — high to low</option>
                 </select>
               </div>
             </div>
@@ -338,7 +349,8 @@ const MySalesView: React.FC = () => {
                   <th className="py-2.5 px-3">Customer</th>
                   <th className="py-2.5 px-3">Closed By</th>
                   <th className="py-2.5 px-3">Activation</th>
-                  <th className="py-2.5 px-3 text-right">Revenue</th>
+                  <th className="py-2.5 px-3 text-right">Expense</th>
+                  <th className="py-2.5 px-3 text-right">Credit</th>
                   <th className="py-2.5 px-3">Remarks</th>
                 </tr>
               </thead>
@@ -349,11 +361,12 @@ const MySalesView: React.FC = () => {
                     <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
                     <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
-                    <td className="py-2.5 px-3 text-right"><RevenueCell value={r.revenue} /></td>
+                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.expense} /></td>
+                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.credit} /></td>
                     <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
                       {r.remarks || '—'}
                       {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
-                      {r.revenue_remarks ? <span className="block text-slate-400">₹: {r.revenue_remarks}</span> : null}
+                      {r.revenue_remarks ? <span className="block text-slate-400">Expense: {r.revenue_remarks}</span> : null}
                     </td>
                   </tr>
                 ))}

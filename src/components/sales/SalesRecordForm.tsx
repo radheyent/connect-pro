@@ -14,8 +14,10 @@ import { ACTIVATION_TYPES } from '@/lib/supabaseSales';
    Fields match the All_Sales_Data sheet exactly:
      Date | Employee | Closed By | CustomerName | CustomerNo |
      ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) |
-     Remarks | Final Remarks | Revenue (may be negative) |
-     Revenue Remakrs [sic].
+     Remarks | Final Remarks | Expense (visit charge — the
+     sheet's old visit-charge column, may be negative) | Credit
+     (amount collected from the customer — NOT in the sheet,
+     entered here) | Expense Remarks (DB column revenue_remarks).
    Employee is picked from user_profiles (Calling project) —
    the chosen profile's UUID is the employee_id. Inactive
    (Disabled) employees are listed too, marked "(Disabled)",
@@ -41,8 +43,9 @@ export interface SalesFormValues {
   activation_type: string;
   remarks: string;
   final_remarks: string;
-  revenue: number;
-  revenue_remarks: string;
+  expense: number; // visit charge (sheet's old visit-charge column), may be negative
+  credit: number; // amount collected from the customer, 0 if nothing collected
+  revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
 }
 
 export const empDisplay = (e: SalesFormEmp): string =>
@@ -75,10 +78,13 @@ const SalesRecordForm: React.FC<Props> = ({
   const [activationType, setActivationType] = useState(initial?.activation_type || '');
   const [remarks, setRemarks] = useState(initial?.remarks || '');
   const [finalRemarks, setFinalRemarks] = useState(initial?.final_remarks || '');
-  const [revenue, setRevenue] = useState(
-    initial?.revenue === undefined || initial?.revenue === null ? '0' : String(initial.revenue),
+  const [expense, setExpense] = useState(
+    initial?.expense === undefined || initial?.expense === null ? '0' : String(initial.expense),
   );
-  const [revenueRemarks, setRevenueRemarks] = useState(initial?.revenue_remarks || '');
+  const [credit, setCredit] = useState(
+    initial?.credit === undefined || initial?.credit === null ? '0' : String(initial.credit),
+  );
+  const [expenseRemarks, setExpenseRemarks] = useState(initial?.revenue_remarks || '');
 
   // When the dialog is opened for a different row, reset the form.
   useEffect(() => {
@@ -92,8 +98,9 @@ const SalesRecordForm: React.FC<Props> = ({
     setActivationType(initial?.activation_type || '');
     setRemarks(initial?.remarks || '');
     setFinalRemarks(initial?.final_remarks || '');
-    setRevenue(initial?.revenue === undefined || initial?.revenue === null ? '0' : String(initial.revenue));
-    setRevenueRemarks(initial?.revenue_remarks || '');
+    setExpense(initial?.expense === undefined || initial?.expense === null ? '0' : String(initial.expense));
+    setCredit(initial?.credit === undefined || initial?.credit === null ? '0' : String(initial.credit));
+    setExpenseRemarks(initial?.revenue_remarks || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone]);
 
@@ -132,8 +139,10 @@ const SalesRecordForm: React.FC<Props> = ({
     if (!customerName.trim()) { toast.error('Customer Name chahiye'); return; }
     if (phone.length !== 10) { toast.error('Customer No 10 digit ka hona chahiye'); return; }
     if (!activationType) { toast.error('Activation Type chuno (MNP / New / P2P)'); return; }
-    const revenueNum = revenue.trim() === '' ? 0 : parseFloat(revenue.replace(/[₹,\s]/g, ''));
-    if (!Number.isFinite(revenueNum)) { toast.error('Revenue mein sahi number daalo'); return; }
+    const expenseNum = expense.trim() === '' ? 0 : parseFloat(expense.replace(/[₹,\s]/g, ''));
+    if (!Number.isFinite(expenseNum)) { toast.error('Expense mein sahi number daalo'); return; }
+    const creditNum = credit.trim() === '' ? 0 : parseFloat(credit.replace(/[₹,\s]/g, ''));
+    if (!Number.isFinite(creditNum)) { toast.error('Credit mein sahi number daalo'); return; }
     const closedByName = effectiveClosedBy;
     await onSubmit({
       sale_date: saleDate,
@@ -144,8 +153,9 @@ const SalesRecordForm: React.FC<Props> = ({
       activation_type: activationType,
       remarks: remarks.trim(),
       final_remarks: finalRemarks.trim(),
-      revenue: revenueNum,
-      revenue_remarks: revenueRemarks.trim(),
+      expense: expenseNum,
+      credit: creditNum,
+      revenue_remarks: expenseRemarks.trim(),
     });
   };
 
@@ -236,7 +246,7 @@ const SalesRecordForm: React.FC<Props> = ({
         </div>
 
         <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Activation &amp; revenue</p>
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Activation &amp; expense / credit</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type *</label>
@@ -251,14 +261,24 @@ const SalesRecordForm: React.FC<Props> = ({
               <p className="text-[11px] text-slate-400 mt-1">P2P = prepaid to postpaid.</p>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Revenue (₹)</label>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense — Visit charge (₹)</label>
               <Input
                 inputMode="decimal"
                 placeholder="e.g. -100, 0, 100"
-                value={revenue}
-                onChange={(e) => setRevenue(e.target.value)}
+                value={expense}
+                onChange={(e) => setExpense(e.target.value)}
               />
               <p className="text-[11px] text-slate-400 mt-1">Visit charge −100, 0 ya 100 — negative bhi chalega.</p>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — agar collect hua ho (₹)</label>
+              <Input
+                inputMode="decimal"
+                placeholder="e.g. 0, 100, 500"
+                value={credit}
+                onChange={(e) => setCredit(e.target.value)}
+              />
+              <p className="text-[11px] text-slate-400 mt-1">Customer se agar paisa collect hua ho to yahan daalo, warna 0 chhodo.</p>
             </div>
           </div>
         </div>
@@ -274,8 +294,8 @@ const SalesRecordForm: React.FC<Props> = ({
             <Input placeholder="e.g. Pending" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Revenue Remarks</label>
-            <Input placeholder="e.g. Visit charge, No Charge" value={revenueRemarks} onChange={(e) => setRevenueRemarks(e.target.value)} />
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense Remarks</label>
+            <Input placeholder="e.g. Visit charge, No Charge" value={expenseRemarks} onChange={(e) => setExpenseRemarks(e.target.value)} />
           </div>
         </div>
 

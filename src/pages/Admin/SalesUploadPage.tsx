@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { supabase } from '@/lib/supabase';
-import { supabaseSales, isSalesConfigured } from '@/lib/supabaseSales';
+import { supabaseSales, isSalesConfigured, sheetRowToExpenseCredit } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search } from 'lucide-react';
 import {
   SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
-  ActivationBadge, RevenueCell, formatSaleDate,
+  ActivationBadge, MoneyCell, formatSaleDate,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -22,8 +22,13 @@ import {
    Flow for old month-wise Google Sheet data ("All_Sales_Data",
    one tab per month, Table1_12, cols A-J):
      Date | Employee | Closed By | CustomerName | CustomerNo |
-     ActivationType | Remarks | Final Remarks | Revenue |
-     Revenue Remakrs [sic]
+     ActivationType | Remarks | Final Remarks | the sheet's
+     visit-charge column (it maps to Expense here) | the
+     visit-charge remarks column (maps to Expense Remarks).
+     Credit is NOT in the sheet: every uploaded row gets
+     credit = 0 (see sheetRowToExpenseCredit in
+     src/lib/supabaseSales.ts); it is entered later in
+     Add Sale / Edit.
      1. Export ONE month tab to .xlsx / .csv (one month at a time)
      2. Pick that month (YYYY-MM) + the sheet/tab name
      3. Choose the file — parsed in the browser with xlsx
@@ -44,18 +49,19 @@ import {
         only the default/source label, and rows whose month
         differs are flagged in the preview.
      7. Insert in batches; duplicates (same employee_id +
-        sale_date + customer_phone + revenue) are skipped.
+        sale_date + customer_phone + expense) are skipped.
      8. A row is written to sales_uploads with the counts.
 
    Employee resolution uses user_profiles from the CALLING
    project — the link is always the UUID, never the name.
-   Date is DD/MM/YYYY in the sheet; Revenue may be negative.
+   Date is DD/MM/YYYY in the sheet; Expense (the sheet's
+   visit-charge column) may be negative.
    ───────────────────────────────────────────────────────────── */
 
 type FieldKey =
   | 'sale_date' | 'employee_name' | 'closed_by' | 'customer_name'
   | 'customer_phone' | 'activation_type' | 'remarks' | 'final_remarks'
-  | 'revenue' | 'revenue_remarks' | 'ignore';
+  | 'expense' | 'revenue_remarks' | 'ignore';
 
 const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'ignore', label: '— Ignore this column —' },
@@ -67,16 +73,18 @@ const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'activation_type', label: 'ActivationType (MNP / New / P2P)' },
   { value: 'remarks', label: 'Remarks' },
   { value: 'final_remarks', label: 'Final Remarks' },
-  { value: 'revenue', label: 'Revenue (₹, may be negative)' },
-  { value: 'revenue_remarks', label: 'Revenue Remakrs [sic]' },
+  { value: 'expense', label: 'Expense — Visit charge (₹, may be negative)' },
+  { value: 'revenue_remarks', label: 'Expense Remarks' },
 ];
 
 /** Guess a mapping from a header's text, so the admin usually only fixes a few.
     Exact sheet headers (All_Sales_Data, Table1_12) are matched first:
     Date | Employee | Closed By | CustomerName | CustomerNo |
-    ActivationType | Remarks | Final Remarks | Revenue |
-    Revenue Remakrs [sic]. "Final Remarks" is checked before
-    "Remarks", and "Revenue Remakrs" before "Revenue". */
+    ActivationType | Remarks | Final Remarks | the visit-charge
+    column | the visit-charge remarks column. "Final Remarks" is
+    checked before "Remarks", and the remarks column before the
+    amount column. The sheet's visit-charge column maps to Expense;
+    Credit is not in the sheet (always 0 on upload). */
 const guessField = (header: string): FieldKey => {
   const h = header.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (h === 'date' || h === 'saledate') return 'sale_date';
@@ -88,7 +96,7 @@ const guessField = (header: string): FieldKey => {
   if (h === 'finalremarks') return 'final_remarks';
   if (h === 'remarks') return 'remarks';
   if (h === 'revenueremakrs' || h === 'revenueremarks') return 'revenue_remarks';
-  if (h === 'revenue') return 'revenue';
+  if (h === 'revenue') return 'expense'; // sheet's visit-charge column -> Expense
   // Fallbacks for differently-worded exports of the same sheet.
   if (/date/.test(h)) return 'sale_date';
   if (/closedby/.test(h)) return 'closed_by';
@@ -98,14 +106,8 @@ const guessField = (header: string): FieldKey => {
   if (/activation/.test(h)) return 'activation_type';
   if (/final/.test(h)) return 'final_remarks';
   if (/remark/.test(h)) return 'remarks';
-  if (/revenue/.test(h)) return 'revenue';
+  if (/revenue/.test(h)) return 'expense'; // sheet's visit-charge column -> Expense
   return 'ignore';
-};
-
-const parseRevenue = (v: unknown): number => {
-  if (v === null || v === undefined || v === '') return 0;
-  const n = parseFloat(String(v).replace(/[₹,\s]/g, ''));
-  return Number.isFinite(n) ? n : 0;
 };
 
 /** Parse a sheet date: Excel serial, DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD. */
@@ -140,8 +142,9 @@ interface PreviewRow {
   activation_type: string;
   remarks: string;
   final_remarks: string;
-  revenue: number;
-  revenue_remarks: string;
+  expense: number; // visit charge — from the sheet's visit-charge column
+  credit: number; // always 0 on upload — the sheet has no collected-amount column
+  revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
   raw: Record<string, unknown>;
   skipNote?: string;
 }
@@ -273,7 +276,9 @@ const SalesUploadPage: React.FC = () => {
         activation_type: activationNorm,
         remarks: String(get('remarks') ?? '').trim(),
         final_remarks: String(get('final_remarks') ?? '').trim(),
-        revenue: parseRevenue(get('revenue')),
+        // Sheet visit-charge column -> Expense, Credit = 0
+        // (sheetRowToExpenseCredit — the sheet has no Credit column).
+        ...sheetRowToExpenseCredit(get('expense')),
         revenue_remarks: String(get('revenue_remarks') ?? '').trim(),
         raw,
         skipNote,
@@ -309,11 +314,11 @@ const SalesUploadPage: React.FC = () => {
       for (;;) {
         const { data, error } = await supabaseSales
           .from('sales_records')
-          .select('employee_id,sale_date,customer_phone,revenue')
+          .select('employee_id,sale_date,customer_phone,expense')
           .range(from, from + 999);
         if (error) throw error;
         (data || []).forEach((r: any) => {
-          existing.add(`${r.employee_id}|${r.sale_date}|${r.customer_phone || ''}|${Number(r.revenue) || 0}`);
+          existing.add(`${r.employee_id}|${r.sale_date}|${r.customer_phone || ''}|${Number(r.expense) || 0}`);
         });
         if ((data || []).length < 1000) break;
         from += 1000;
@@ -323,7 +328,7 @@ const SalesUploadPage: React.FC = () => {
       let skipped = 0;
       preview.forEach((r) => {
         if (r.skipNote) { skipped += 1; return; }
-        const key = `${r.employee_id}|${r.sale_date}|${r.customer_phone}|${r.revenue}`;
+        const key = `${r.employee_id}|${r.sale_date}|${r.customer_phone}|${r.expense}`;
         if (existing.has(key)) { skipped += 1; return; }
         existing.add(key);
         toInsert.push({
@@ -339,7 +344,9 @@ const SalesUploadPage: React.FC = () => {
           activation_type: r.activation_type || null,
           remarks: r.remarks || null,
           final_remarks: r.final_remarks || null,
-          revenue: r.revenue,
+          expense: r.expense,
+          credit: r.credit, // always 0 on upload — the sheet has no Credit column
+          revenue: r.expense, // legacy column kept for old rows — never shown in the UI
           revenue_remarks: r.revenue_remarks || null,
           source_sheet: sourceSheet || null,
           source_file: fileName || null,
@@ -430,7 +437,8 @@ const SalesUploadPage: React.FC = () => {
           )}
           <p className="text-[11px] text-slate-400">
             Columns: Date | Employee | Closed By | CustomerName | CustomerNo | ActivationType | Remarks |
-            Final Remarks | Revenue | Revenue Remakrs. Employees are matched by name
+            Final Remarks | Expense (visit charge) | Expense Remarks. Credit is not in the sheet —
+            every uploaded row gets Credit 0; enter it later in Add Sale / Edit. Employees are matched by name
             ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) — unmatched rows are skipped,
             never guessed. "Closed By" is kept as a name only. For a single sale today, use{' '}
             <Link to="/admin/sales/entry" className="text-blue-600 underline">Add Sale</Link> instead.
@@ -499,6 +507,10 @@ const SalesUploadPage: React.FC = () => {
                 Upload {sheetNames.slice(1).join(', ')} separately.
               </p>
             )}
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Credit 0 — sheet mein nahi hai: the sheet has no collected-amount column, so every
+              uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit.
+            </p>
             {preview.some((r) => r.monthMismatch && !r.skipNote) && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
@@ -512,7 +524,8 @@ const SalesUploadPage: React.FC = () => {
                   <tr className="text-left text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
                     <th className="py-2 px-2">Date</th><th className="py-2 px-2">Employee</th>
                     <th className="py-2 px-2">Closed By</th><th className="py-2 px-2">Customer</th>
-                    <th className="py-2 px-2">Activation</th><th className="py-2 px-2 text-right">Revenue</th>
+                    <th className="py-2 px-2">Activation</th><th className="py-2 px-2 text-right">Expense</th>
+                    <th className="py-2 px-2 text-right">Credit</th>
                     <th className="py-2 px-2">Remarks</th>
                     <th className="py-2 px-2">Result</th>
                   </tr>
@@ -525,7 +538,8 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
                       <td className="py-1.5 pr-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                       <td className="py-1.5 pr-2"><ActivationBadge type={r.activation_type} /></td>
-                      <td className="py-1.5 pr-2 text-right"><RevenueCell value={r.revenue} /></td>
+                      <td className="py-1.5 pr-2 text-right"><MoneyCell value={r.expense} /></td>
+                      <td className="py-1.5 pr-2 text-right"><MoneyCell value={r.credit} /></td>
                       <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
                       <td className="py-1.5">{r.skipNote
                         ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>

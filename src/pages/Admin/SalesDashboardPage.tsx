@@ -16,7 +16,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
 import {
-  ActivationBadge, RevenueCell, SalesPageHeader, SalesStats, SalesTabs,
+  ActivationBadge, MoneyCell, SalesPageHeader, SalesStats, SalesTabs,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
   downloadSalesCsv, StatusBadge,
 } from '@/components/sales/SalesUi';
@@ -30,7 +30,10 @@ import {
    Columns match the All_Sales_Data sheet exactly (Table1_12):
    Date | Employee | Closed By | CustomerName | CustomerNo |
    ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks | Final Remarks |
-   Revenue (may be negative) | Revenue Remakrs [sic].
+   Expense (visit charge — the sheet's visit-charge column, may be
+   negative) | Credit (amount collected — NOT in the sheet, 0 on
+   upload, entered later) | Expense Remarks (DB column
+   revenue_remarks). The legacy visit-charge DB column is never shown.
    There is NO status column in the sheet or the DB — status
    (Confirm / Cancel / Rejected / Pending) is DERIVED from the
    Final Remarks / Remarks text (deriveSaleStatus in
@@ -44,8 +47,9 @@ import {
    with pagination (20/page), following MyConveyancePage.
    Month-wise summary (below): Supabase JS has no GROUP BY, so
    the per-month totals are aggregated IN CODE from paginated
-   batches of 5 light columns (month, revenue, activation_type,
-   employee_id, employee_name) — the same pattern fetchSummaryRows
+   batches of 6 light columns (month, expense, credit,
+   activation_type, employee_id, employee_name) — the same
+   pattern fetchSummaryRows
    already uses. No view / RPC / extra SQL is needed: the month
    column is already indexed (idx_sales_month_employee) and the
    data set is ~10k rows, so the fetch is cheap. If the data ever
@@ -86,7 +90,8 @@ interface Emp { id: string; name: string; employee_code: string | null; role: st
 interface MonthStat {
   month: string; // 'YYYY-MM'
   count: number;
-  revenue: number;
+  expense: number;
+  credit: number;
   mnp: number;
   newCount: number;
   p2p: number;
@@ -97,20 +102,22 @@ interface MonthStat {
   pending: number;
   topEmployeeId: string;
   topEmployeeName: string; // stored name; render prefers empMap (Calling project) when available
-  topEmployeeRevenue: number;
+  topEmployeeExpense: number;
 }
 
 /** Empty status counts, for months with no rows yet. */
 const emptyStatus = { confirm: 0, cancel: 0, rejected: 0, pending: 0 };
 
-type SortKey = 'date_desc' | 'date_asc' | 'revenue_desc' | 'revenue_asc';
+type SortKey = 'date_desc' | 'date_asc' | 'expense_desc' | 'expense_asc' | 'credit_desc';
 
 /* ── Month-wise section (admin Sales dashboard) ─────────────────
-   Comparison strip: current month vs previous month (revenue and
-   sales count, with ₹ and % difference — green up, red down).
+   Comparison strip: current month vs previous month (expense,
+   credit and sales count, with ₹ and % difference — green up,
+   red down).
    Then one row per month present in sales_records, newest first:
-   sales, revenue, MNP / New / P2P, Confirm / Cancel / Rejected /
-   Pending (status derived from remarks text), top employee.
+   sales, expense, credit, MNP / New / P2P, Confirm / Cancel /
+   Rejected / Pending (status derived from remarks text), top
+   employee (by expense).
    Clicking a month row filters the sales table below to that month
    (wired to the dashboard's month state via onSelectMonth). */
 const MonthWiseSection: React.FC<{
@@ -122,8 +129,10 @@ const MonthWiseSection: React.FC<{
   empName: (id: string, fallback: string) => string;
   onSelectMonth: (month: string) => void;
 }> = ({ stats, loading, curStat, prevStat, activeMonth, empName, onSelectMonth }) => {
-  const revDiff = curStat.revenue - prevStat.revenue;
-  const revPct = prevStat.revenue !== 0 ? (revDiff / Math.abs(prevStat.revenue)) * 100 : null;
+  const expDiff = curStat.expense - prevStat.expense;
+  const expPct = prevStat.expense !== 0 ? (expDiff / Math.abs(prevStat.expense)) * 100 : null;
+  const credDiff = curStat.credit - prevStat.credit;
+  const credPct = prevStat.credit !== 0 ? (credDiff / Math.abs(prevStat.credit)) * 100 : null;
   const countDiff = curStat.count - prevStat.count;
   const countPct = prevStat.count !== 0 ? (countDiff / prevStat.count) * 100 : null;
   const up = (d: number) => d >= 0;
@@ -155,21 +164,23 @@ const MonthWiseSection: React.FC<{
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Current month · {monthLabel(curStat.month)}
             </p>
-            <p className="mt-1 text-xl font-bold tabular-nums dark:text-white">₹{curStat.revenue.toFixed(0)}</p>
+            <p className="mt-1 text-xl font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
             <p className="text-xs text-slate-500 dark:text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
           </div>
           <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Previous month · {monthLabel(prevStat.month)}
             </p>
-            <p className="mt-1 text-xl font-bold tabular-nums dark:text-white">₹{prevStat.revenue.toFixed(0)}</p>
+            <p className="mt-1 text-xl font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
             <p className="text-xs text-slate-500 dark:text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
           <span className="font-semibold text-slate-600 dark:text-slate-300">vs last month:</span>
-          <span>Revenue</span>
-          <DiffChip diff={revDiff} pct={revPct} unit="₹" />
+          <span>Expense</span>
+          <DiffChip diff={expDiff} pct={expPct} unit="₹" />
+          <span>Credit</span>
+          <DiffChip diff={credDiff} pct={credPct} unit="₹" />
           <span>Sales</span>
           <DiffChip diff={countDiff} pct={countPct} unit="" />
         </div>
@@ -186,7 +197,8 @@ const MonthWiseSection: React.FC<{
                 <tr className="text-left text-xs text-slate-400 border-b">
                   <th className="py-2 pr-2">Month</th>
                   <th className="py-2 pr-2 text-right">Sales</th>
-                  <th className="py-2 pr-2 text-right">Revenue</th>
+                  <th className="py-2 pr-2 text-right">Expense</th>
+                  <th className="py-2 pr-2 text-right">Credit</th>
                   <th className="py-2 pr-2 text-right">MNP</th>
                   <th className="py-2 pr-2 text-right">New</th>
                   <th className="py-2 pr-2 text-right">P2P</th>
@@ -213,7 +225,8 @@ const MonthWiseSection: React.FC<{
                         {active && <span className="ml-2 text-[10px] font-bold uppercase text-blue-700 dark:text-blue-400">Showing</span>}
                       </td>
                       <td className="py-2 pr-2 text-right tabular-nums">{s.count}</td>
-                      <td className="py-2 pr-2 text-right"><RevenueCell value={s.revenue} /></td>
+                      <td className="py-2 pr-2 text-right"><MoneyCell value={s.expense} /></td>
+                      <td className="py-2 pr-2 text-right"><MoneyCell value={s.credit} /></td>
                       <td className="py-2 pr-2 text-right tabular-nums">{s.mnp}</td>
                       <td className="py-2 pr-2 text-right tabular-nums">{s.newCount}</td>
                       <td className="py-2 pr-2 text-right tabular-nums">{s.p2p}</td>
@@ -226,7 +239,7 @@ const MonthWiseSection: React.FC<{
                           <span className="font-medium">{empName(s.topEmployeeId, s.topEmployeeName)}</span>
                         ) : '—'}
                         {s.topEmployeeId ? (
-                          <span className="block text-xs text-slate-400"><RevenueCell value={s.topEmployeeRevenue} /></span>
+                          <span className="block text-xs text-slate-400"><MoneyCell value={s.topEmployeeExpense} /></span>
                         ) : null}
                       </td>
                     </tr>
@@ -246,8 +259,8 @@ const SalesDashboardPage: React.FC = () => {
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState({ count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus });
-  const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; revenue: number } & typeof emptyStatus>>([]);
+  const [summary, setSummary] = useState({ count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus });
+  const [perEmp, setPerEmp] = useState<Array<{ id: string; count: number; expense: number; credit: number } & typeof emptyStatus>>([]);
   // Month-wise summary — all months in sales_records, newest first.
   // Unfiltered (all employees, all months): it does NOT follow the
   // table filters, so it is fetched separately from fetchData.
@@ -369,8 +382,9 @@ const SalesDashboardPage: React.FC = () => {
         );
       }
       if (sort === 'date_asc') query = query.order('sale_date', { ascending: true });
-      else if (sort === 'revenue_desc') query = query.order('revenue', { ascending: false });
-      else if (sort === 'revenue_asc') query = query.order('revenue', { ascending: true });
+      else if (sort === 'expense_desc') query = query.order('expense', { ascending: false });
+      else if (sort === 'expense_asc') query = query.order('expense', { ascending: true });
+      else if (sort === 'credit_desc') query = query.order('credit', { ascending: false });
       else query = query.order('sale_date', { ascending: false });
       query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
@@ -378,10 +392,10 @@ const SalesDashboardPage: React.FC = () => {
       const fetchSummaryRows = async () => {
         // final_remarks + remarks are fetched too: status is DERIVED
         // from them (deriveSaleStatus) — there is no status column.
-        const all: Array<{ revenue: number | null; activation_type: string | null; employee_id: string; final_remarks: string | null; remarks: string | null }> = [];
+        const all: Array<{ expense: number | null; credit: number | null; activation_type: string | null; employee_id: string; final_remarks: string | null; remarks: string | null }> = [];
         let from = 0;
         for (;;) {
-          let s = supabaseSales.from('sales_records').select('revenue,activation_type,employee_id,final_remarks,remarks');
+          let s = supabaseSales.from('sales_records').select('expense,credit,activation_type,employee_id,final_remarks,remarks');
           if (range) s = s.gte('sale_date', range[0]).lte('sale_date', range[1]);
           if (empFilter !== 'all') s = s.eq('employee_id', empFilter);
           if (activationFilter !== 'all') s = s.eq('activation_type', activationFilter);
@@ -410,7 +424,8 @@ const SalesDashboardPage: React.FC = () => {
         rows.filter((r) => statusOf(r) === status).length;
       setSummary({
         count: summaryRows.length,
-        revenue: summaryRows.reduce((a, r) => a + (Number(r.revenue) || 0), 0),
+        expense: summaryRows.reduce((a, r) => a + (Number(r.expense) || 0), 0),
+        credit: summaryRows.reduce((a, r) => a + (Number(r.credit) || 0), 0),
         mnp: summaryRows.filter((r) => r.activation_type === 'MNP').length,
         newCount: summaryRows.filter((r) => r.activation_type === 'New').length,
         p2p: summaryRows.filter((r) => r.activation_type === 'P2P').length,
@@ -419,11 +434,12 @@ const SalesDashboardPage: React.FC = () => {
         rejected: countStatus(summaryRows, 'Rejected'),
         pending: countStatus(summaryRows, 'Pending'),
       });
-      const byEmp = new Map<string, { id: string; count: number; revenue: number } & typeof emptyStatus>();
+      const byEmp = new Map<string, { id: string; count: number; expense: number; credit: number } & typeof emptyStatus>();
       summaryRows.forEach((r) => {
-        const cur = byEmp.get(r.employee_id) || { id: r.employee_id, count: 0, revenue: 0, ...emptyStatus };
+        const cur = byEmp.get(r.employee_id) || { id: r.employee_id, count: 0, expense: 0, credit: 0, ...emptyStatus };
         cur.count += 1;
-        cur.revenue += Number(r.revenue) || 0;
+        cur.expense += Number(r.expense) || 0;
+        cur.credit += Number(r.credit) || 0;
         const st = statusOf(r);
         if (st === 'Confirm') cur.confirm += 1;
         else if (st === 'Cancel') cur.cancel += 1;
@@ -431,7 +447,7 @@ const SalesDashboardPage: React.FC = () => {
         else cur.pending += 1;
         byEmp.set(r.employee_id, cur);
       });
-      setPerEmp([...byEmp.values()].sort((a, b) => b.revenue - a.revenue));
+      setPerEmp([...byEmp.values()].sort((a, b) => b.expense - a.expense));
     } catch (e: any) {
       toast.error('Failed to load sales: ' + e.message);
     } finally {
@@ -450,7 +466,7 @@ const SalesDashboardPage: React.FC = () => {
     if (!isSalesConfigured) { setMonthStatsLoading(false); return; }
     setMonthStatsLoading(true);
     try {
-      interface Agg extends MonthStat { byEmp: Map<string, { name: string; revenue: number }> }
+      interface Agg extends MonthStat { byEmp: Map<string, { name: string; expense: number }> }
       const byMonth = new Map<string, Agg>();
       let from = 0;
       for (;;) {
@@ -458,12 +474,12 @@ const SalesDashboardPage: React.FC = () => {
         // counts are DERIVED from them (deriveSaleStatus).
         const { data, error } = await supabaseSales
           .from('sales_records')
-          .select('month,revenue,activation_type,employee_id,employee_name,final_remarks,remarks')
+          .select('month,expense,credit,activation_type,employee_id,employee_name,final_remarks,remarks')
           .order('month', { ascending: false })
           .range(from, from + 999);
         if (error) throw error;
         const batch = (data || []) as Array<{
-          month: string | null; revenue: number | null; activation_type: string | null;
+          month: string | null; expense: number | null; credit: number | null; activation_type: string | null;
           employee_id: string; employee_name: string | null;
           final_remarks: string | null; remarks: string | null;
         }>;
@@ -472,11 +488,12 @@ const SalesDashboardPage: React.FC = () => {
           if (!m) continue;
           let s = byMonth.get(m);
           if (!s) {
-            s = { month: m, count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeRevenue: 0, byEmp: new Map() };
+            s = { month: m, count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0, byEmp: new Map() };
             byMonth.set(m, s);
           }
           s.count += 1;
-          s.revenue += Number(r.revenue) || 0;
+          s.expense += Number(r.expense) || 0;
+          s.credit += Number(r.credit) || 0;
           if (r.activation_type === 'MNP') s.mnp += 1;
           else if (r.activation_type === 'New') s.newCount += 1;
           else if (r.activation_type === 'P2P') s.p2p += 1;
@@ -485,8 +502,8 @@ const SalesDashboardPage: React.FC = () => {
           else if (st === 'Cancel') s.cancel += 1;
           else if (st === 'Rejected') s.rejected += 1;
           else s.pending += 1;
-          const cur = s.byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', revenue: 0 };
-          cur.revenue += Number(r.revenue) || 0;
+          const cur = s.byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', expense: 0 };
+          cur.expense += Number(r.expense) || 0;
           if (r.employee_name) cur.name = r.employee_name;
           s.byEmp.set(r.employee_id, cur);
         }
@@ -494,14 +511,14 @@ const SalesDashboardPage: React.FC = () => {
         from += 1000;
       }
       const stats: MonthStat[] = [...byMonth.values()].map((s) => {
-        let top = { id: '', name: '', revenue: -Infinity };
-        s.byEmp.forEach((v, id) => { if (v.revenue > top.revenue) top = { id, name: v.name, revenue: v.revenue }; });
+        let top = { id: '', name: '', expense: -Infinity };
+        s.byEmp.forEach((v, id) => { if (v.expense > top.expense) top = { id, name: v.name, expense: v.expense }; });
         return {
-          month: s.month, count: s.count, revenue: s.revenue, mnp: s.mnp,
+          month: s.month, count: s.count, expense: s.expense, credit: s.credit, mnp: s.mnp,
           newCount: s.newCount, p2p: s.p2p,
           confirm: s.confirm, cancel: s.cancel, rejected: s.rejected, pending: s.pending,
           topEmployeeId: top.id,
-          topEmployeeName: top.name, topEmployeeRevenue: top.revenue === -Infinity ? 0 : top.revenue,
+          topEmployeeName: top.name, topEmployeeExpense: top.expense === -Infinity ? 0 : top.expense,
         };
       }).sort((a, b) => b.month.localeCompare(a.month)); // newest month first
       setMonthStats(stats);
@@ -516,10 +533,10 @@ const SalesDashboardPage: React.FC = () => {
 
   // ── Current vs Previous month (for the comparison strip) ───
   const curMonthStat = useMemo(
-    () => monthStats.find((s) => s.month === currentMonth()) || { month: currentMonth(), count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeRevenue: 0 } as MonthStat,
+    () => monthStats.find((s) => s.month === currentMonth()) || { month: currentMonth(), count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0 } as MonthStat,
     [monthStats]);
   const prevMonthStat = useMemo(
-    () => monthStats.find((s) => s.month === prevMonth()) || { month: prevMonth(), count: 0, revenue: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeRevenue: 0 } as MonthStat,
+    () => monthStats.find((s) => s.month === prevMonth()) || { month: prevMonth(), count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0 } as MonthStat,
     [monthStats]);
 
   /** Click a month row -> filter the table below to that month. */
@@ -551,7 +568,9 @@ const SalesDashboardPage: React.FC = () => {
           activation_type: v.activation_type,
           remarks: v.remarks || null,
           final_remarks: v.final_remarks || null,
-          revenue: v.revenue,
+          expense: v.expense,
+          credit: v.credit,
+          revenue: v.expense, // legacy column kept for old rows — never shown in the UI
           revenue_remarks: v.revenue_remarks || null,
         })
         .eq('id', editingRow.id);
@@ -569,7 +588,7 @@ const SalesDashboardPage: React.FC = () => {
 
   const handleDelete = async (r: SalesRecord) => {
     // Same confirm pattern as AdminAttendancePage delete.
-    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${r.sale_date}, ₹${Number(r.revenue || 0)}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${r.sale_date}, expense ₹${Number(r.expense || 0)} / credit ₹${Number(r.credit || 0)}? This cannot be undone.`)) return;
     try {
       const { error } = await supabaseSales.from('sales_records').delete().eq('id', r.id);
       if (error) throw error;
@@ -629,14 +648,14 @@ const SalesDashboardPage: React.FC = () => {
     return <SalesNotConfigured title="Sales Dashboard" />;
   }
 
-  const avgRevenue = summary.count > 0 ? summary.revenue / summary.count : 0;
+  const avgExpense = summary.count > 0 ? summary.expense / summary.count : 0;
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of sales` : '—');
 
   return (
     <div className="space-y-4">
       <SalesPageHeader
         title="Sales Dashboard"
-        subtitle={`${periodLabel} · All employees · Revenue can be negative (visit charge)`}
+        subtitle={`${periodLabel} · All employees · Expense (visit charge) can be negative · Credit is amount collected`}
       />
       {/* Add Sale and Upload Sales live here as tabs — the side menu
           has only one Sales entry. */}
@@ -647,7 +666,8 @@ const SalesDashboardPage: React.FC = () => {
       <SalesStats
         items={[
           { label: 'Total Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
-          { label: 'Total Revenue', value: `₹${summary.revenue.toFixed(0)}`, subtext: `Avg ₹${avgRevenue.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
+          { label: 'Total Expense', value: `₹${summary.expense.toFixed(0)}`, subtext: `Avg ₹${avgExpense.toFixed(0)} per sale (visit charge)`, icon: IndianRupee, tone: 'green' },
+          { label: 'Total Credit', value: `₹${summary.credit.toFixed(0)}`, subtext: 'Amount collected from customers', icon: IndianRupee, tone: 'teal' },
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
@@ -701,7 +721,8 @@ const SalesDashboardPage: React.FC = () => {
                       <th className="py-2 pr-2 w-10">#</th>
                       <th className="py-2 pr-2">Employee</th>
                       <th className="py-2 pr-2 text-right">Sales</th>
-                      <th className="py-2 pr-2 text-right">Revenue</th>
+                      <th className="py-2 pr-2 text-right">Expense</th>
+                      <th className="py-2 pr-2 text-right">Credit</th>
                       <th className="py-2 pr-2 text-right">Confirm</th>
                       <th className="py-2 pr-2 text-right">Cancel</th>
                       <th className="py-2 pr-2 text-right">Rejected</th>
@@ -714,7 +735,8 @@ const SalesDashboardPage: React.FC = () => {
                         <td className="py-2 pr-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
                         <td className="py-2 pr-2 font-medium">{empLabel({ employee_id: e.id } as SalesRecord)}</td>
                         <td className="py-2 pr-2 text-right tabular-nums">{e.count}</td>
-                        <td className="py-2 pr-2 text-right"><RevenueCell value={e.revenue} /></td>
+                        <td className="py-2 pr-2 text-right"><MoneyCell value={e.expense} /></td>
+                        <td className="py-2 pr-2 text-right"><MoneyCell value={e.credit} /></td>
                         <td className="py-2 pr-2 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
                         <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
                         <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
@@ -837,8 +859,9 @@ const SalesDashboardPage: React.FC = () => {
                   className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm">
                   <option value="date_desc">Date — newest first</option>
                   <option value="date_asc">Date — oldest first</option>
-                  <option value="revenue_desc">Revenue — high to low</option>
-                  <option value="revenue_asc">Revenue — low to high</option>
+                  <option value="expense_desc">Expense — high to low</option>
+                  <option value="expense_asc">Expense — low to high</option>
+                  <option value="credit_desc">Credit — high to low</option>
                 </select>
               </div>
             </div>
@@ -869,7 +892,8 @@ const SalesDashboardPage: React.FC = () => {
                   <th className="py-2.5 px-3">Customer</th>
                   <th className="py-2.5 px-3">Activation</th>
                   <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Revenue</th>
+                  <th className="py-2.5 px-3 text-right">Expense</th>
+                  <th className="py-2.5 px-3 text-right">Credit</th>
                   <th className="py-2.5 px-3">Remarks</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
@@ -883,11 +907,12 @@ const SalesDashboardPage: React.FC = () => {
                     <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                     <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
                     <td className="py-2.5 px-3"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
-                    <td className="py-2.5 px-3 text-right"><RevenueCell value={r.revenue} /></td>
+                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.expense} /></td>
+                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.credit} /></td>
                     <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
                       {r.remarks || '—'}
                       {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
-                      {r.revenue_remarks ? <span className="block text-slate-400">₹: {r.revenue_remarks}</span> : null}
+                      {r.revenue_remarks ? <span className="block text-slate-400">Expense: {r.revenue_remarks}</span> : null}
                     </td>
                     <td className="py-2.5 px-3 text-right whitespace-nowrap">
                       <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Edit sale" onClick={() => setEditingRow(r)}>
@@ -942,7 +967,8 @@ const SalesDashboardPage: React.FC = () => {
                 activation_type: editingRow.activation_type || '',
                 remarks: editingRow.remarks || '',
                 final_remarks: editingRow.final_remarks || '',
-                revenue: editingRow.revenue ?? 0,
+                expense: editingRow.expense ?? 0,
+                credit: editingRow.credit ?? 0,
                 revenue_remarks: editingRow.revenue_remarks || '',
               }}
               submitLabel="Save Changes"
