@@ -375,21 +375,23 @@ export const MonthWiseSection: React.FC<{
         </CardTitle>
       </CardHeader>
       <CardContent className="p-4 pt-0 space-y-4">
-        {/* Current vs Previous month — very compact stat boxes (~70% smaller) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5">
-            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        {/* Current vs Previous month — same compact 52px chip style as
+            SalesStats: fixed height, tight padding, 15px bold value,
+            9px uppercase label, subtle border + shadow. */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="flex h-[52px] flex-col justify-center rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 shadow-sm">
+            <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Current month · {monthLabel(curStat.month)}
             </p>
-            <p className="mt-0.5 text-[13px] leading-tight font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
-            <p className="text-[9px] leading-tight text-slate-500 dark:text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
+            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
+            <p className="truncate text-[9px] leading-tight text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
           </div>
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5">
-            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <div className="flex h-[52px] flex-col justify-center rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 shadow-sm">
+            <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Previous month · {monthLabel(prevStat.month)}
             </p>
-            <p className="mt-0.5 text-[13px] leading-tight font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
-            <p className="text-[9px] leading-tight text-slate-500 dark:text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
+            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
+            <p className="truncate text-[9px] leading-tight text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">

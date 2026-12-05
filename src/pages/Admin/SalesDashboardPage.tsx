@@ -8,9 +8,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
-  IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
+  ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
-  Pencil, Trash2, Download, CheckCircle2, XCircle, Ban, Clock,
+  Pencil, Trash2, Download, CheckCircle2, XCircle, Clock,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
@@ -298,7 +298,6 @@ const SalesDashboardPage: React.FC = () => {
     );
   }
 
-  const avgExpense = summary.count > 0 ? summary.expense / summary.count : 0;
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of sales` : '—');
 
   return (
@@ -316,14 +315,11 @@ const SalesDashboardPage: React.FC = () => {
       <SalesStats
         items={[
           { label: 'Total Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
-          { label: 'Total Expense', value: `₹${summary.expense.toFixed(0)}`, subtext: `Avg ₹${avgExpense.toFixed(0)} per sale (visit charge)`, icon: IndianRupee, tone: 'green' },
-          { label: 'Total Credit', value: `₹${summary.credit.toFixed(0)}`, subtext: 'Amount collected from customers', icon: IndianRupee, tone: 'teal' },
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
           { label: 'Confirm', value: String(summary.confirm), subtext: pct(summary.confirm), icon: CheckCircle2, tone: 'green' },
           { label: 'Cancel', value: String(summary.cancel), subtext: pct(summary.cancel), icon: XCircle, tone: 'orange' },
-          { label: 'Rejected', value: String(summary.rejected), subtext: pct(summary.rejected), icon: Ban, tone: 'purple' },
           { label: 'Pending', value: String(summary.pending), subtext: pct(summary.pending), icon: Clock, tone: 'blue' },
         ]}
       />

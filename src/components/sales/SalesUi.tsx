@@ -114,26 +114,35 @@ const TONE: Record<SalesStatItem['tone'], { icon: string; value: string }> = {
   teal: { icon: 'bg-teal-50 text-teal-600 dark:bg-teal-950/40', value: 'text-slate-900 dark:text-white' },
 };
 
-/** Summary cards — tinted icon square, uppercase label, tabular value.
-    Very compact (~70% smaller than the previous version: minimal
-    padding, tiny icon square and value font, tight gaps) so the
-    numbers read as small chips, not big cards. Same cards and
-    numbers — only the size changed. */
+/** Summary chips — compact PROFESSIONAL horizontal chips.
+    One chip is a fixed 52px-tall horizontal unit: a 28px tinted
+    icon square on the left, label + value + subtext stacked on
+    the right. Every chip shares one font treatment (15px bold
+    tabular-nums value, 9px uppercase label, 9px subtext), one
+    padding (px-2.5) and one height, with a subtle border and
+    soft shadow — so the row reads as a neat strip, not a stack
+    of big cards. The chip box itself is small, not just its font.
+    Layout: 4 across on phones (7 chips = 2 lines), 7 across on
+    desktop (one line). */
 export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
-  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+  <div className="grid grid-cols-4 lg:grid-cols-7 gap-2">
     {items.map(({ label, value, subtext, icon: Icon, tone }) => (
-      <Card key={label}>
-        <CardContent className="p-1.5">
-          <div className="flex items-center justify-between gap-1">
-            <span className={`inline-flex items-center justify-center h-4 w-4 rounded-md ${TONE[tone].icon}`}>
-              <Icon className="h-2.5 w-2.5" />
+      <Card key={label} className="shadow-sm">
+        <CardContent className="p-0">
+          <div className="flex h-[52px] items-center gap-2 px-2.5">
+            <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${TONE[tone].icon}`}>
+              <Icon className="h-4 w-4" />
             </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {label}
+              </p>
+              <p className={`truncate text-[15px] leading-tight font-bold tabular-nums ${TONE[tone].value}`}>
+                {value}
+              </p>
+              {subtext ? <p className="truncate text-[9px] leading-tight text-slate-400">{subtext}</p> : null}
+            </div>
           </div>
-          <p className={`mt-1 text-[13px] leading-tight font-bold tabular-nums ${TONE[tone].value}`}>{value}</p>
-          <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-0">
-            {label}
-          </p>
-          {subtext ? <p className="text-[9px] leading-tight text-slate-400 mt-0">{subtext}</p> : null}
         </CardContent>
       </Card>
     ))}

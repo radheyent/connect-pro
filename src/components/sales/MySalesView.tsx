@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
-  IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
+  ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, Download, X,
   BellRing, Target,
 } from 'lucide-react';
@@ -290,7 +290,6 @@ const MySalesView: React.FC = () => {
     );
   }
 
-  const avgExpense = summary.count > 0 ? summary.expense / summary.count : 0;
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of your sales` : '—');
 
   return (
@@ -313,8 +312,6 @@ const MySalesView: React.FC = () => {
       <SalesStats
         items={[
           { label: 'My Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
-          { label: 'My Expense (Visit charge)', value: `₹${summary.expense.toFixed(0)}`, subtext: `Avg ₹${avgExpense.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
-          { label: 'My Credit (Collected)', value: `₹${summary.credit.toFixed(0)}`, subtext: 'Amount collected from customers', icon: IndianRupee, tone: 'teal' },
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
