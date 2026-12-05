@@ -1,0 +1,126 @@
+# Connect Pro — Sales Dashboard Setup (2nd Supabase project: HR + Sales)
+
+All of this work is on the **Test** branch only. Nothing here touches `main`.
+
+## 1. Create the 2nd Supabase project
+
+1. Supabase Dashboard → New project. Name it e.g. `connect-pro-sales` (HR + Sales).
+2. Wait for it to finish provisioning. Copy its **Project URL** and **anon public key**
+   from Settings → API.
+
+> The free tier allows 2 active projects. The `match` project was deleted,
+> so there is now a free slot for this one.
+
+## 2. Run the SQL — in the 2nd project ONLY
+
+1. In the **new** project, open SQL Editor → New Query.
+2. Paste the whole of `sales-setup.sql` (repo root) and Run.
+3. It creates `sales_records` and `sales_uploads`, indexes, a duplicate-guard
+   unique index, and RLS policies. Run the VERIFY block at the bottom of the
+   file to confirm both tables exist.
+
+**Never run this in the Calling (1st) project.**
+
+## 3. Add the env vars
+
+Locally (`.env`, never committed):
+
+```env
+VITE_SALES_SUPABASE_URL=https://<your-2nd-project-ref>.supabase.co
+VITE_SALES_SUPABASE_ANON_KEY=<anon key of the 2nd project>
+```
+
+In Vercel (Test deployment): Project → Settings → Environment Variables →
+add the same two keys for **Production + Preview**, then redeploy the Test
+branch.
+
+Until these are set, the Sales pages show a "not configured" message instead
+of crashing — that is intentional.
+
+## 4. Upload the old month-wise data (Google Sheet "All_Sales_Data")
+
+The sheet has one tab per month (e.g. Nov 2026). Upload **one month
+tab at a time** — month = the tab name:
+
+1. In Google Sheets, open that month's tab → File → Download → **.xlsx**
+   (or .csv).
+2. In Connect Pro, log in as Admin → **Upload Sales**.
+3. Pick the month (YYYY-MM) and type the sheet/tab name (e.g. `Nov 2026`).
+4. Choose the file. It is parsed in the browser — nothing is uploaded
+   anywhere except into the Sales project.
+5. **Map columns** — the exact sheet headers (Table1_12, cols A–J)
+   are guessed automatically:
+
+   | Sheet header | Sales field |
+   |---|---|
+   | Date | sale_date (DD/MM/YYYY) |
+   | Employee | employee_name |
+   | Closed By | closed_by (name only, not linked to a user) |
+   | CustomerName | customer_name |
+   | CustomerNo | customer_phone (text, 10-digit phone) |
+   | ActivationType | activation_type (MNP / New) |
+   | Remarks | remarks |
+   | Final Remarks | final_remarks |
+   | Revenue | revenue (number, may be negative: -100, 0, 100) |
+   | Revenue Remakrs [sic] | revenue_remarks |
+
+   There is **no Plan and no Status column** in the sheet, and none
+   in the app. No Reason column either (dropped per Ricky).
+   Columns left as "Ignore" are kept verbatim in the row's `raw`
+   JSONB, not lost.
+6. **Preview** the first 10 rows. Check the Result column.
+7. Click **Upload**. Rows are inserted in batches of 100, and a row is
+   written to `sales_uploads` with inserted / skipped counts.
+
+### How employees are matched
+
+The sheet has **no employee code or email column — name only**.
+
+- By employee name — case-insensitive exact match against
+  `user_profiles` (full name, or first name when unambiguous).
+- Explicit aliases: **"Manisha 1" = Manisha Josrotia (EMP5556)** and
+  **"Manisha 2" = Manisha2 (EMP5510)**. "Manisha" alone is never
+  guessed — it is ambiguous.
+- "Closed By" is **not** resolved to a user — it is stored as a
+  plain name string. A field boy named in Closed By does **not**
+  get to see that row in My Sales; only the row's Employee does.
+- **Unmatched rows are skipped and listed, never guessed.** If a row is
+  skipped, fix the name in the sheet (or add the employee in
+  Connect Pro first) and re-upload that month — duplicates are skipped
+  automatically (same employee + date + customer phone + revenue).
+
+## 5. Where to see it
+
+- Admin: **Sales** (`/admin/sales`) — all employees, month / date-range /
+  employee / ActivationType (MNP/New) / Closed By filters, search
+  (customer / phone / remarks / closed by), per-employee totals,
+  total revenue (may include negative values).
+- Admin: **Upload Sales** (`/admin/sales/upload`).
+- Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
+  — only their own sales, always.
+
+## 6. The honest RLS limitation
+
+The 2nd project has **no auth session** — login lives in the Calling
+project, so `auth.uid()` is always NULL there and RLS cannot say
+"this employee may only see their own rows". The policies in
+`sales-setup.sql` therefore allow app access, and per-employee access
+is enforced **in the app** (`src/lib/supabaseSales.ts` —
+`salesEmployeeFilter()` adds `.eq('employee_id', <logged-in UUID>)`
+to every non-admin query).
+
+That means: an employee using the app normally can only ever see their
+own sales. But someone who took the 2nd project's anon key and called
+its API directly could read other employees' rows. That is a known,
+accepted limitation of this two-project split. If it ever becomes
+unacceptable, the fix is a small backend (Edge Function / API route)
+that checks the Calling project's session before querying Sales —
+it cannot be fixed with RLS alone in this project.
+
+## 7. What is NOT in this build
+
+- **No HR tables.** Their `CREATE TABLE` does not exist in this repo,
+  so `sales-setup.sql` does not invent them. HR (attendance etc.) is
+  migrated separately, from the live 1st project's real schema.
+- **No changes to existing pages.** Calling, HR, attendance and
+  conveyance behaviour are untouched.
