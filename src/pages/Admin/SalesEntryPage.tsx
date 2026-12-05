@@ -137,8 +137,21 @@ const SalesEntryPage: React.FC = () => {
     }
   };
 
+  // Header + tabs must ALWAYS render, even when the 2nd Supabase
+  // project is not configured yet — otherwise the admin never sees
+  // the Sales / Add Sale / Upload Sales tabs. Only the entry form
+  // below is replaced by the setup message.
   if (!isSalesConfigured) {
-    return <SalesNotConfigured title="Add Sale" />;
+    return (
+      <div className="space-y-4 max-w-2xl">
+        <SalesPageHeader
+          title="Add Sale"
+          subtitle="Per-day single entry — one sale at a time. For old month-wise sheet data, use the Upload Sales tab instead."
+        />
+        <SalesTabs />
+        <SalesNotConfigured title="Add Sale" bare />
+      </div>
+    );
   }
 
   return (

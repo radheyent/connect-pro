@@ -913,8 +913,21 @@ const SalesDashboardPage: React.FC = () => {
     setSort('date_desc'); setPage(1); setPerEmpSearch(''); setEmpFilterSearch('');
   };
 
+  // Header + tabs must ALWAYS render, even when the 2nd Supabase
+  // project is not configured yet — otherwise the admin never sees
+  // the Sales / Add Sale / Upload Sales tabs. Only the dashboard
+  // content below is replaced by the setup message.
   if (!isSalesConfigured) {
-    return <SalesNotConfigured title="Sales Dashboard" />;
+    return (
+      <div className="space-y-4">
+        <SalesPageHeader
+          title="Sales Dashboard"
+          subtitle="All employees · Expense (visit charge) and Credit are always positive — no minus amounts"
+        />
+        <SalesTabs />
+        <SalesNotConfigured title="Sales Dashboard" bare />
+      </div>
+    );
   }
 
   const avgExpense = summary.count > 0 ? summary.expense / summary.count : 0;

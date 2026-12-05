@@ -136,13 +136,17 @@ export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
   </div>
 );
 
-/** Consistent "Sales project not set up yet" state. */
-export const SalesNotConfigured: React.FC<{ title: string; forEmployee?: boolean }> = ({
+/** Consistent "Sales project not set up yet" state.
+    `bare` renders only the setup card (no page header) — callers use
+    it when they already rendered their own header + tabs above it,
+    so the header/tabs stay visible even when Sales is not configured. */
+export const SalesNotConfigured: React.FC<{ title: string; forEmployee?: boolean; bare?: boolean }> = ({
   title,
   forEmployee,
+  bare,
 }) => (
   <div className="space-y-4">
-    <SalesPageHeader title={title} subtitle="Sales Dashboard — 2nd Supabase project (HR + Sales)" />
+    {!bare && <SalesPageHeader title={title} subtitle="Sales Dashboard — 2nd Supabase project (HR + Sales)" />}
     <Card>
       <CardContent className="p-6">
         <div className="flex items-start gap-3">
