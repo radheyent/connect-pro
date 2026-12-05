@@ -14,10 +14,12 @@ import { ACTIVATION_TYPES } from '@/lib/supabaseSales';
    Fields match the All_Sales_Data sheet exactly:
      Date | Employee | Closed By | CustomerName | CustomerNo |
      ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) |
-     Remarks | Final Remarks | Expense (visit charge — the
-     sheet's old visit-charge column, may be negative) | Credit
+     Remarks | Final Remarks | Expense (visit charge) | Credit
      (amount collected from the customer — NOT in the sheet,
      entered here) | Expense Remarks (DB column revenue_remarks).
+   Expense and Credit are ALWAYS >= 0 — Dr/Cr are separate,
+   so there are NO negative amounts anywhere in Sales
+   (no -100). A negative typed here is rejected with an error.
    Employee is picked from user_profiles (Calling project) —
    the chosen profile's UUID is the employee_id. Inactive
    (Disabled) employees are listed too, marked "(Disabled)",
@@ -43,8 +45,8 @@ export interface SalesFormValues {
   activation_type: string;
   remarks: string;
   final_remarks: string;
-  expense: number; // visit charge (sheet's old visit-charge column), may be negative
-  credit: number; // amount collected from the customer, 0 if nothing collected
+  expense: number; // visit charge, always >= 0 (no negative amounts in Sales)
+  credit: number; // amount collected from the customer, always >= 0, 0 if nothing collected
   revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
 }
 
@@ -79,10 +81,10 @@ const SalesRecordForm: React.FC<Props> = ({
   const [remarks, setRemarks] = useState(initial?.remarks || '');
   const [finalRemarks, setFinalRemarks] = useState(initial?.final_remarks || '');
   const [expense, setExpense] = useState(
-    initial?.expense === undefined || initial?.expense === null ? '0' : String(initial.expense),
+    initial?.expense === undefined || initial?.expense === null ? '0' : String(Math.abs(initial.expense)),
   );
   const [credit, setCredit] = useState(
-    initial?.credit === undefined || initial?.credit === null ? '0' : String(initial.credit),
+    initial?.credit === undefined || initial?.credit === null ? '0' : String(Math.abs(initial.credit)),
   );
   const [expenseRemarks, setExpenseRemarks] = useState(initial?.revenue_remarks || '');
 
@@ -98,8 +100,8 @@ const SalesRecordForm: React.FC<Props> = ({
     setActivationType(initial?.activation_type || '');
     setRemarks(initial?.remarks || '');
     setFinalRemarks(initial?.final_remarks || '');
-    setExpense(initial?.expense === undefined || initial?.expense === null ? '0' : String(initial.expense));
-    setCredit(initial?.credit === undefined || initial?.credit === null ? '0' : String(initial.credit));
+    setExpense(initial?.expense === undefined || initial?.expense === null ? '0' : String(Math.abs(initial.expense)));
+    setCredit(initial?.credit === undefined || initial?.credit === null ? '0' : String(Math.abs(initial.credit)));
     setExpenseRemarks(initial?.revenue_remarks || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone]);
@@ -141,8 +143,10 @@ const SalesRecordForm: React.FC<Props> = ({
     if (!activationType) { toast.error('Activation Type chuno (MNP / New / P2P)'); return; }
     const expenseNum = expense.trim() === '' ? 0 : parseFloat(expense.replace(/[₹,\s]/g, ''));
     if (!Number.isFinite(expenseNum)) { toast.error('Expense mein sahi number daalo'); return; }
+    if (expenseNum < 0) { toast.error('Minus nahi chalega — Expense hamesha 0 ya usse zyada daaliye'); return; }
     const creditNum = credit.trim() === '' ? 0 : parseFloat(credit.replace(/[₹,\s]/g, ''));
     if (!Number.isFinite(creditNum)) { toast.error('Credit mein sahi number daalo'); return; }
+    if (creditNum < 0) { toast.error('Minus nahi chalega — Credit hamesha 0 ya usse zyada daaliye'); return; }
     const closedByName = effectiveClosedBy;
     await onSubmit({
       sale_date: saleDate,
@@ -264,16 +268,20 @@ const SalesRecordForm: React.FC<Props> = ({
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense — Visit charge (₹)</label>
               <Input
                 inputMode="decimal"
-                placeholder="e.g. -100, 0, 100"
+                type="number"
+                min={0}
+                placeholder="e.g. 0, 100"
                 value={expense}
                 onChange={(e) => setExpense(e.target.value)}
               />
-              <p className="text-[11px] text-slate-400 mt-1">Visit charge −100, 0 ya 100 — negative bhi chalega.</p>
+              <p className="text-[11px] text-slate-400 mt-1">Visit charge — 0 ya 100, minus nahi chalega.</p>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — agar collect hua ho (₹)</label>
               <Input
                 inputMode="decimal"
+                type="number"
+                min={0}
                 placeholder="e.g. 0, 100, 500"
                 value={credit}
                 onChange={(e) => setCredit(e.target.value)}

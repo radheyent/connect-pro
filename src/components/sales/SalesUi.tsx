@@ -65,16 +65,19 @@ export const StatusBadge: React.FC<{ status: 'Confirm' | 'Cancel' | 'Rejected' |
   );
 };
 
-/** Money cell — right aligned, tabular numbers, negatives in red.
-    Used for Expense and Credit (the old visit-charge column is gone
-    from the UI — see SALES_SETUP.md). */
+/** Money cell — right aligned, tabular numbers.
+    Expense and Credit are always >= 0 (Dr/Cr are separate, no
+    negative amounts in Sales), so there is no red-negative
+    styling — old -100 rows are converted to 100 on upload /
+    in the migration (see SALES_SETUP.md). The value is still
+    clamped with Math.abs as a safety net. */
 export const MoneyCell: React.FC<{ value: number | null | undefined; className?: string }> = ({
   value,
   className = '',
 }) => {
-  const n = Number(value || 0);
+  const n = Math.abs(Number(value || 0));
   return (
-    <span className={`tabular-nums font-bold ${n < 0 ? 'text-red-600 dark:text-red-400' : ''} ${className}`}>
+    <span className={`tabular-nums font-bold ${className}`}>
       ₹{n.toFixed(0)}
     </span>
   );

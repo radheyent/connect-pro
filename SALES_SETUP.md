@@ -70,7 +70,7 @@ tab at a time** — month = the tab name:
    | ActivationType | activation_type (MNP / New / P2P — P2P = prepaid to postpaid) |
    | Remarks | remarks |
    | Final Remarks | final_remarks |
-   | Revenue | expense — visit charge (number, may be negative: -100, 0, 100) |
+   | Revenue | expense — visit charge (always >= 0; an old sheet's -100 becomes Expense 100 on upload) |
    | Revenue Remakrs [sic] | revenue_remarks — shown in the UI as "Expense Remarks" (DB column name unchanged) |
    | — (no such column in the sheet) | credit = 0 on upload — amount collected from the customer, entered later in Add Sale / Edit |
 
@@ -124,8 +124,9 @@ The sheet has **no employee code or email column — name only**.
   (customer / phone / employee / Closed By / remarks / final remarks /
   expense remarks / activation), per-employee totals (expense +
   credit per employee) **with its own search box (name / EMP
-  code)**, and Total Expense + Total Credit cards (expense may
-  include negative values — visit charge). The Employee filter
+  code)**, and Total Expense + Total Credit cards (Expense and
+  Credit are always >= 0 — Dr/Cr are separate, no minus amounts).
+  The Employee filter
   dropdown itself is searchable (name / EMP code). All admin-only —
   employees/field boys never see this view.
   **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
@@ -153,7 +154,7 @@ The sheet has **no employee code or email column — name only**.
   pick the date (defaults to today), employee (searchable dropdown —
   type a name or EMP code to filter the list), Closed By (field boy),
   customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
-  Expense — Visit charge (may be negative: -100, 0, 100) and Credit — agar collect hua ho
+  Expense — Visit charge (hamesha 0 ya zyada — minus nahi chalega) and Credit — agar collect hua ho
   (amount collected from the customer, 0 if nothing collected). Month is derived from the
   date, so a sale added today lands in this month. After saving, date + employee
   + Closed By stay filled, so the next sale is fast to add. Saving the
@@ -194,16 +195,25 @@ of changing every view.
 
 ## 5.2 Expense and Credit — what they mean
 
-The sheet's old **Revenue** column (-100, 0, 100) **is the visit
-charge**, so it is stored as `expense` — not as revenue. The
-**Revenue column no longer exists anywhere in the UI**: tables,
-summary cards, sort options, per-employee totals, month-wise
-stats and CSV export all show **Expense** (visit charge) and
-**Credit** instead.
+The sheet's old **Revenue** column (0, 100 — and -100 in old
+sheets) **is the visit charge**, so it is stored as `expense` —
+not as revenue. The **Revenue column no longer exists anywhere
+in the UI**: tables, summary cards, sort options, per-employee
+totals, month-wise stats and CSV export all show **Expense**
+(visit charge) and **Credit** instead.
+
+**No negative amounts — Expense and Credit are always >= 0.**
+Dr/Cr are separate, so a minus amount never appears: an old
+sheet's **-100 becomes Expense 100 on upload** (the preview
+says so), the Add Sale / Edit form rejects a negative with
+"Minus nahi chalega", and the database enforces it with
+`CHECK (expense >= 0)` / `CHECK (credit >= 0)` — the migration
+block in `sales-setup.sql` first converts any already-stored
+negative values with `ABS()` before adding the checks.
 
 | Field | Meaning | Where it comes from |
 |---|---|---|
-| `expense` | Visit charge for the sale (-100, 0, 100; may be negative) | Sheet's Revenue column on upload; Expense field in Add Sale / Edit |
+| `expense` | Visit charge for the sale (always >= 0; old -100 → 100) | Sheet's Revenue column on upload; Expense field in Add Sale / Edit |
 | `credit` | Amount collected from the customer | **Not in the sheet** — 0 on upload; entered in Add Sale / Edit ("Credit — agar collect hua ho") |
 | `revenue_remarks` | Note about the visit charge | Sheet's "Revenue Remakrs" column; shown in the UI as **"Expense Remarks"** (DB column name unchanged, so old rows keep working) |
 | `revenue` (legacy) | Old visit-charge values, kept only for backward compatibility | Never shown in the UI; every Add / Edit / Upload write sets `revenue = expense` |

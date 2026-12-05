@@ -14,7 +14,10 @@
 --     Revenue Remakrs [sic — "Remakrs" in the sheet]
 --   There is NO Plan / Status column in the sheet, so there is
 --   none here either. The sheet's Revenue column IS the visit
---   charge (-100, 0, 100), so it is stored as `expense` here.
+--   charge (0, 100 — and -100 in OLD sheets, which becomes
+--   Expense 100 on upload), so it is stored as `expense` here.
+--   Expense and Credit are ALWAYS >= 0 — Dr/Cr are separate,
+--   so there are NO negative amounts anywhere in Sales.
 --   `credit` is the amount collected from the customer — the
 --   sheet has NO collected-amount column, so credit is 0 on
 --   upload and is entered / edited later in Add Sale / Edit.
@@ -78,8 +81,8 @@ CREATE TABLE IF NOT EXISTS public.sales_records (
   activation_type TEXT CHECK (activation_type IS NULL OR activation_type IN ('MNP', 'New', 'P2P')),
   remarks        TEXT,
   final_remarks  TEXT,
-  expense        NUMERIC(12, 2) DEFAULT 0,  -- visit charge from the sheet's Revenue column; may be NEGATIVE (-100, 0, 100)
-  credit         NUMERIC(12, 2) DEFAULT 0,  -- amount collected from the customer; 0 on upload (sheet has no such column), entered later in Add Sale / Edit
+  expense        NUMERIC(12, 2) DEFAULT 0 CHECK (expense >= 0),  -- visit charge from the sheet's Revenue column; ALWAYS >= 0 (an old sheet's -100 becomes 100 on upload)
+  credit         NUMERIC(12, 2) DEFAULT 0 CHECK (credit >= 0),  -- amount collected from the customer, ALWAYS >= 0; 0 on upload (sheet has no such column), entered later in Add Sale / Edit
   revenue        NUMERIC(12, 2) DEFAULT 0,  -- LEGACY / HIDDEN: kept only for rows uploaded before the Expense+Credit change; never shown in the UI; every write sets revenue = expense
   revenue_remarks TEXT,                      -- sheet header is "Revenue Remakrs" [sic]; shown in the UI as "Expense Remarks"
   source_sheet   TEXT,                       -- month-wise sheet/tab name, e.g. 'Nov 2026'
@@ -179,6 +182,36 @@ ALTER TABLE public.sales_records
 -- becomes Expense. Credit stays 0 — the sheet never had a
 -- collected-amount column; it is entered later in Add Sale / Edit.
 UPDATE public.sales_records SET expense = revenue WHERE expense IS NULL;
+
+-- NO negative amounts in Sales (Dr/Cr are separate): an old
+-- sheet's -100 becomes Expense 100. Convert any negative
+-- expense / credit already stored, BEFORE adding the checks
+-- below — otherwise the CHECK constraints would reject the
+-- existing rows. Safe to run more than once.
+UPDATE public.sales_records SET expense = ABS(expense) WHERE expense < 0;
+UPDATE public.sales_records SET credit  = ABS(credit)  WHERE credit  < 0;
+UPDATE public.sales_records SET revenue = ABS(revenue) WHERE revenue < 0;
+
+-- Enforce it going forward: Expense and Credit are always >= 0.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'sales_records_expense_nonnegative'
+      AND conrelid = 'public.sales_records'::regclass
+  ) THEN
+    ALTER TABLE public.sales_records
+      ADD CONSTRAINT sales_records_expense_nonnegative CHECK (expense >= 0);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'sales_records_credit_nonnegative'
+      AND conrelid = 'public.sales_records'::regclass
+  ) THEN
+    ALTER TABLE public.sales_records
+      ADD CONSTRAINT sales_records_credit_nonnegative CHECK (credit >= 0);
+  END IF;
+END $$;
 
 -- Move the duplicate guard from revenue to expense (same employee +
 -- date + customer phone + expense = same sale). The old index is

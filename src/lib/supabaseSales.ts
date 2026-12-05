@@ -51,7 +51,8 @@ export interface SalesRecord {
   activation_type?: string | null;
   remarks?: string | null;
   final_remarks?: string | null;
-  /** Visit charge — the sheet's visit-charge column (-100, 0, 100; may be negative). */
+  /** Visit charge — always >= 0. Expense and Credit are separate
+      (Dr/Cr), so there are NO negative amounts anywhere in Sales. */
   expense?: number | null;
   /** Amount collected from the customer. The sheet has no such column, so 0 on upload; entered later in Add Sale / Edit. */
   credit?: number | null;
@@ -86,14 +87,18 @@ export interface SalesUpload {
 export const ACTIVATION_TYPES = ['MNP', 'New', 'P2P'] as const; // P2P = prepaid to postpaid
 
 /* ── SHEET ROW → EXPENSE / CREDIT ─────────────────────────────
-   The sheet's visit-charge column (-100, 0, 100) IS the visit charge,
-   so it maps to `expense`. The sheet has NO collected-amount
-   column, so `credit` is always 0 on upload and is entered /
-   edited later in Add Sale / Edit. Used by the Upload page;
-   the Add Sale / Edit form writes expense + credit directly. */
+   The sheet's visit-charge column (0, 100, and -100 in old
+   sheets) IS the visit charge, so it maps to `expense`. There
+   are NO negative amounts in Sales — Expense and Credit are
+   separate (Dr/Cr) — so a negative sheet value is converted
+   with Math.abs: -100 → Expense 100, Credit 0. The sheet has
+   NO collected-amount column, so `credit` is always 0 on
+   upload and is entered / edited later in Add Sale / Edit.
+   Used by the Upload page; the Add Sale / Edit form writes
+   expense + credit directly (both validated >= 0 there). */
 export function sheetRowToExpenseCredit(sheetVisitCharge: unknown): { expense: number; credit: number } {
   const n = parseFloat(String(sheetVisitCharge ?? '').replace(/[₹,\s]/g, ''));
-  return { expense: Number.isFinite(n) ? n : 0, credit: 0 };
+  return { expense: Number.isFinite(n) ? Math.abs(n) : 0, credit: 0 };
 }
 
 /* ── DERIVED SALE STATUS (no status column in the DB) ──────────
