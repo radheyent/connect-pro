@@ -9,13 +9,13 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
   ChevronLeft, ChevronRight, Filter, Calendar, Search,
-  Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, Download, X,
+  Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, FileDown, X,
   BellRing, Target,
 } from 'lucide-react';
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
-  downloadSalesCsv, StatusBadge,
+  formatSaleDateShort, StatusBadge,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -44,7 +44,10 @@ import {
    page by this file.
    ───────────────────────────────────────────────────────────── */
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 30;
+// Current month is the DEFAULT month on first load — the month
+// picker starts on this month and "All months" is off, so an
+// employee always lands on the current month's sales.
 const currentMonth = () => new Date().toISOString().slice(0, 7);
 const monthRange = (month: string): [string, string] => {
   const [y, m] = month.split('-').map(Number);
@@ -238,8 +241,11 @@ const MySalesView: React.FC = () => {
 
   const activeFilterCount = [activationFilter !== 'all', closedByFilter !== 'all', !!(fromDate || toDate), allMonths || month !== currentMonth(), !!search.trim()].filter(Boolean).length;
 
-  // Export my own filtered rows only (scoped query — same as the list).
-  const handleExport = async () => {
+  // Export PDF — my own filtered rows only (same scoped query as
+  // the list). No new dependency: builds a clean printable report
+  // and opens the browser print dialog, where "Save as PDF" gives
+  // the PDF. The button sits BELOW the table, at the bottom.
+  const handleExportPdf = async () => {
     if (!isSalesConfigured || !user) return;
     setExporting(true);
     try {
@@ -263,9 +269,38 @@ const MySalesView: React.FC = () => {
         from += 1000;
       }
       if (all.length === 0) { toast.error('No sales to export'); return; }
-      const stamp = (fromDate || toDate) ? `${fromDate || 'start'}_to_${toDate || 'end'}` : allMonths ? 'all-months' : month;
-      downloadSalesCsv(`my-sales-${stamp}.csv`, all, (r) => r.employee_name || profile?.name || 'Me');
-      toast.success(`${all.length} sales exported (CSV)`);
+      const esc = (s: string) =>
+        s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const who = esc(all[0].employee_name || profile?.name || 'My Sales');
+      const totalExpense = all.reduce((a, r) => a + (Number(r.expense) || 0), 0);
+      const totalCredit = all.reduce((a, r) => a + (Number(r.credit) || 0), 0);
+      const rowsHtml = all.map((r, i) => `<tr>
+        <td>${i + 1}</td><td>${esc(formatSaleDate(r.sale_date))}</td>
+        <td>${esc(r.customer_name || '—')}<br><span class="muted">${esc(r.customer_phone || '')}</span></td>
+        <td>${esc(r.closed_by || '—')}</td><td>${esc(r.activation_type || '—')}</td>
+        <td class="num">₹${Math.abs(Number(r.expense) || 0).toFixed(0)}</td>
+        <td class="num">₹${Math.abs(Number(r.credit) || 0).toFixed(0)}</td>
+        <td>${esc(deriveSaleStatus(r.final_remarks, r.remarks))}</td>
+        <td>${esc([r.remarks, r.final_remarks].filter(Boolean).join(' · ') || '—')}</td>
+      </tr>`).join('');
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>My Sales — ${esc(periodLabel)}</title>
+      <style>body{font-family:Arial,sans-serif;color:#111;padding:24px;font-size:12px}
+      h1{font-size:18px;margin:0 0 4px} p.sub{color:#666;margin:0 0 16px}
+      table{width:100%;border-collapse:collapse} th,td{border:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}
+      th{background:#f1f5f9;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+      .num{text-align:right;white-space:nowrap}.muted{color:#888;font-size:11px}
+      tfoot td{font-weight:bold;background:#f8fafc}</style></head><body>
+      <h1>My Sales — ${who}</h1><p class="sub">${esc(periodLabel)} · ${all.length} sales · Generated ${esc(new Date().toLocaleDateString('en-IN'))}</p>
+      <table><thead><tr><th>#</th><th>Date</th><th>Customer</th><th>Closed By</th><th>Activation</th><th>Expense</th><th>Credit</th><th>Status</th><th>Remarks</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot><tr><td colspan="5">Total (${all.length} sales)</td><td class="num">₹${totalExpense.toFixed(0)}</td><td class="num">₹${totalCredit.toFixed(0)}</td><td colspan="2"></td></tr></tfoot></table>
+      <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script>
+      </body></html>`;
+      const win = window.open('', '_blank');
+      if (!win) { toast.error('Popup blocked — allow popups for this site to export the PDF'); return; }
+      win.document.write(html);
+      win.document.close();
+      toast.success(`${all.length} sales — choose "Save as PDF" in the print dialog`);
     } catch (e: any) {
       toast.error('Export failed: ' + (e?.message || 'unknown error'));
     } finally {
@@ -298,14 +333,13 @@ const MySalesView: React.FC = () => {
         title="My Sales"
         subtitle={`${periodLabel} · Only your own sales are shown here — never anyone else's`}
         actions={
-          <>
-            <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="gap-1.5">
-              <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => { fetchData(); fetchMyFollowUps(); fetchMyTarget(); }} className="gap-1.5">
-              <RefreshCw className="h-4 w-4" /> Refresh
-            </Button>
-          </>
+          // Refresh sits alone at the far right corner of the heading
+          // row (SalesPageHeader puts actions at the right end).
+          // No export button in the header — Export PDF sits at the
+          // very bottom, below the table.
+          <Button variant="outline" size="sm" onClick={() => { fetchData(); fetchMyFollowUps(); fetchMyTarget(); }} className="gap-1.5">
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Button>
         }
       />
 
@@ -320,18 +354,18 @@ const MySalesView: React.FC = () => {
 
       {/* ── Feature 2 — Today's target ────────────────────────── */}
       <Card>
-        <CardContent className="p-4 flex items-center gap-3 flex-wrap">
+        <CardContent className="p-3 flex items-center gap-3 flex-wrap">
           <Target className="h-5 w-5 text-blue-600 shrink-0" />
           {targetLoading ? (
-            <span className="text-sm text-slate-400">Loading today's target…</span>
+            <span className="text-[13px] text-slate-400">Loading today's target…</span>
           ) : targetToday === null ? (
-            <span className="text-sm">
+            <span className="text-[13px]">
               <strong>Today's target:</strong> not set yet — ask Admin to set a target.
               Today you have <strong>{achievedToday}</strong> sales.
             </span>
           ) : (
             <>
-              <span className="text-sm">
+              <span className="text-[13px]">
                 <strong>Today's target: {achievedToday} of {targetToday}</strong>
                 {targetToday > 0 && achievedToday >= targetToday ? ' — Target reached!' : ''}
               </span>
@@ -341,7 +375,7 @@ const MySalesView: React.FC = () => {
                   style={{ width: `${targetToday > 0 ? Math.min(100, Math.round((achievedToday / targetToday) * 100)) : achievedToday > 0 ? 100 : 0}%` }}
                 />
               </span>
-              <span className="text-sm font-semibold tabular-nums">
+              <span className="text-[13px] font-semibold tabular-nums">
                 {targetToday > 0 ? `${Math.min(100, Math.round((achievedToday / targetToday) * 100))}%` : '—'}
               </span>
             </>
@@ -352,14 +386,13 @@ const MySalesView: React.FC = () => {
 
       {/* ── Feature 1 — My pending follow-ups (own rows only) ── */}
       <Card>
-        <CardContent className="p-4">
-          <p className="flex items-center gap-2 text-sm font-semibold mb-1">
+        <CardContent className="p-3">
+          <p className="flex items-center gap-2 text-[13px] font-semibold mb-1">
             <BellRing className="h-4 w-4" /> My Pending Follow-ups
             <span className="font-normal text-slate-400">({followUps.length})</span>
           </p>
-          <p className="text-[11px] text-slate-400 mb-3">
-            Only your Pending sales with a follow-up date — overdue (a date before today) first, shown in red.
-            To complete a follow-up, tell Admin.
+          <p className="text-[11px] text-slate-400 mb-2">
+            Overdue first, shown in red. To complete one, tell Admin.
           </p>
           {followUpsLoading ? (
             <SalesTableSkeleton rows={2} />
@@ -367,16 +400,16 @@ const MySalesView: React.FC = () => {
             <p className="text-xs text-slate-400 py-1">No pending follow-ups.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-[13px]">
                 <thead>
-                  <tr className="text-left text-xs text-slate-400 border-b">
-                    <th className="py-2 pr-2">Follow-up Date</th>
-                    <th className="py-2 pr-2">Sale Date</th>
-                    <th className="py-2 pr-2">Customer</th>
-                    <th className="py-2 pr-2">Closed By</th>
-                    <th className="py-2 pr-2">Activation</th>
-                    <th className="py-2 pr-2 text-right">Expense</th>
-                    <th className="py-2 text-right">Status</th>
+                  <tr className="text-left text-[11px] text-slate-400 border-b">
+                    <th className="py-1.5 pr-2">Follow-up</th>
+                    <th className="py-1.5 pr-2">Sale</th>
+                    <th className="py-1.5 pr-2">Customer</th>
+                    <th className="py-1.5 pr-2">Closed By</th>
+                    <th className="py-1.5 pr-2">Activation</th>
+                    <th className="py-1.5 pr-2 text-right">Expense</th>
+                    <th className="py-1.5 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -384,16 +417,16 @@ const MySalesView: React.FC = () => {
                     const overdue = !!r.follow_up_date && r.follow_up_date < todayLocal();
                     return (
                       <tr key={r.id} className={`border-b border-slate-100 dark:border-slate-800 last:border-0 ${overdue ? 'bg-red-50/70 dark:bg-red-950/20' : 'odd:bg-slate-50/60 dark:odd:bg-slate-800/30'}`}>
-                        <td className={`py-2 pr-2 whitespace-nowrap font-semibold tabular-nums ${overdue ? 'text-red-700 dark:text-red-400' : ''}`}>
-                          {formatSaleDate(r.follow_up_date || '')}
+                        <td className={`py-1.5 pr-2 whitespace-nowrap font-semibold tabular-nums ${overdue ? 'text-red-700 dark:text-red-400' : ''}`} title={formatSaleDate(r.follow_up_date || '')}>
+                          {formatSaleDateShort(r.follow_up_date || '')}
                           {overdue && <span className="ml-2 text-[10px] font-bold uppercase">Overdue</span>}
                         </td>
-                        <td className="py-2 pr-2 whitespace-nowrap tabular-nums">{formatSaleDate(r.sale_date)}</td>
-                        <td className="py-2 pr-2 font-medium">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
-                        <td className="py-2 pr-2">{r.closed_by || '—'}</td>
-                        <td className="py-2 pr-2"><ActivationBadge type={r.activation_type} /></td>
-                        <td className="py-2 pr-2 text-right"><MoneyCell value={r.expense} /></td>
-                        <td className="py-2 text-right"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
+                        <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
+                        <td className="py-1.5 pr-2 font-medium">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-[11px] text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                        <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
+                        <td className="py-1.5 pr-2"><ActivationBadge type={r.activation_type} /></td>
+                        <td className="py-1.5 pr-2 text-right"><MoneyCell value={r.expense} /></td>
+                        <td className="py-1.5 text-right"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
                       </tr>
                     );
                   })}
@@ -412,20 +445,20 @@ const MySalesView: React.FC = () => {
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setSearch(searchInput); } }}
-            className="h-9 pl-8 text-sm"
+            className="h-8 pl-8 text-[13px]"
           />
         </div>
-        <Button size="sm" onClick={() => { setPage(1); setSearch(searchInput); }} className="h-9">
+        <Button size="sm" onClick={() => { setPage(1); setSearch(searchInput); }} className="h-8">
           Search
         </Button>
-        <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-9 gap-2">
+        <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-8 gap-2">
           <Filter className="h-4 w-4" /> Filters
           {activeFilterCount > 0 && (
             <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
           )}
         </Button>
         {activeFilterCount > 0 && (
-          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 gap-1 text-slate-500">
+          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8 gap-1 text-slate-500">
             <X className="h-4 w-4" /> Clear filters
           </Button>
         )}
@@ -498,28 +531,28 @@ const MySalesView: React.FC = () => {
           />
         ) : (
           <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-[13px]">
               <thead className="sticky top-0 z-10">
-                <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-3">Customer</th>
-                  <th className="py-2.5 px-3">Closed By</th>
-                  <th className="py-2.5 px-3">Activation</th>
-                  <th className="py-2.5 px-3 text-right">Expense</th>
-                  <th className="py-2.5 px-3 text-right">Credit</th>
-                  <th className="py-2.5 px-3">Remarks</th>
+                <tr className="text-left text-[11px] text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+                  <th className="py-2 px-2.5">Date</th>
+                  <th className="py-2 px-2.5">Customer</th>
+                  <th className="py-2 px-2.5">Closed By</th>
+                  <th className="py-2 px-2.5">Activation</th>
+                  <th className="py-2 px-2.5 text-right">Expense</th>
+                  <th className="py-2 px-2.5 text-right">Credit</th>
+                  <th className="py-2 px-2.5">Remarks</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
-                    <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
-                    <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
-                    <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
-                    <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
-                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.expense} /></td>
-                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.credit} /></td>
-                    <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
+                    <td className="py-2 px-2.5 whitespace-nowrap tabular-nums font-medium" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
+                    <td className="py-2 px-2.5">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-[11px] text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                    <td className="py-2 px-2.5">{r.closed_by || '—'}</td>
+                    <td className="py-2 px-2.5"><ActivationBadge type={r.activation_type} /></td>
+                    <td className="py-2 px-2.5 text-right"><MoneyCell value={r.expense} /></td>
+                    <td className="py-2 px-2.5 text-right"><MoneyCell value={r.credit} /></td>
+                    <td className="py-2 px-2.5 text-[11px] max-w-[200px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
                       {r.remarks || '—'}
                       {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
                       {r.revenue_remarks ? <span className="block text-slate-400">Expense: {r.revenue_remarks}</span> : null}
@@ -540,6 +573,15 @@ const MySalesView: React.FC = () => {
           <span className="text-xs text-slate-400">Page {page} of {totalPages} ({total} sales)</span>
           <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
             Next <ChevronRight className="h-4 w-4 ml-1" />
+          </Button>
+        </div>
+      )}
+
+      {/* Export PDF — BELOW the report, at the very bottom (not above the table). */}
+      {rows.length > 0 && (
+        <div className="flex items-center justify-end">
+          <Button variant="outline" size="sm" onClick={handleExportPdf} disabled={exporting} className="gap-1.5">
+            <FileDown className="h-4 w-4" /> {exporting ? 'Preparing…' : 'Export PDF'}
           </Button>
         </div>
       )}

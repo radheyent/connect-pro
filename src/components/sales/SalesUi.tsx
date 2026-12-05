@@ -25,7 +25,14 @@ export const formatSaleDate = (iso: string): string => {
   }
 };
 
-/** Activation type pill — MNP purple, New orange, P2P teal. */
+/** "2026-11-02" -> "02 Nov" (short Day + Month, for compact tables). */
+export const formatSaleDateShort = (iso: string): string => {
+  try {
+    return format(parseISO(iso), 'dd MMM');
+  } catch {
+    return iso;
+  }
+};
 export const ActivationBadge: React.FC<{ type?: string | null }> = ({ type }) => {
   const t = (type || '').toUpperCase();
   const cls =
