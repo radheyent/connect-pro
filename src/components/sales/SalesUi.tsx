@@ -172,8 +172,7 @@ export const SalesTableSkeleton: React.FC<{ rows?: number }> = ({ rows = 6 }) =>
   </div>
 );
 
-/** Upload step indicator — 1 Choose file → 2 Map columns → 3 Preview → 4 Upload. */
-export const StepIndicator: React.FC<{ current: number }> = ({ current }) => {
+/** Upload step indicator — 1 Choose file → 2 Map columns → 3 Preview → 4 Upload. */export const StepIndicator: React.FC<{ current: number }> = ({ current }) => {
   const steps = ['Choose file', 'Map columns', 'Preview', 'Upload'];
   return (
     <ol className="flex items-center gap-0 flex-wrap">
@@ -211,4 +210,48 @@ export const StepIndicator: React.FC<{ current: number }> = ({ current }) => {
       })}
     </ol>
   );
+};
+
+/* ── CSV export (in-browser Blob download, no new dependency) ──
+   Headers are the exact sheet headers: Date | Employee | Closed By |
+   CustomerName | CustomerNo | ActivationType | Remarks | Final Remarks |
+   Revenue | Revenue Remakrs [sic]. Employee is shown by name + EMP
+   code resolved by the caller (the CSV stores names, like the sheet). */
+import type { SalesRecord as _SalesRecord } from '@/lib/supabaseSales';
+
+const csvCell = (v: unknown): string => {
+  const s = v === null || v === undefined ? '' : String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+export const salesToCsv = (
+  rows: _SalesRecord[],
+  empLabel: (r: _SalesRecord) => string,
+): string => {
+  const header = ['Date', 'Employee', 'Closed By', 'CustomerName', 'CustomerNo', 'ActivationType', 'Remarks', 'Final Remarks', 'Revenue', 'Revenue Remakrs'];
+  const lines = rows.map((r) => [
+    r.sale_date || '',
+    empLabel(r),
+    r.closed_by || '',
+    r.customer_name || '',
+    r.customer_phone || '',
+    r.activation_type || '',
+    r.remarks || '',
+    r.final_remarks || '',
+    r.revenue === null || r.revenue === undefined ? '' : String(r.revenue),
+    r.revenue_remarks || '',
+  ].map(csvCell).join(','));
+  return [header.join(','), ...lines].join('\r\n');
+};
+
+export const downloadSalesCsv = (fileName: string, rows: _SalesRecord[], empLabel: (r: _SalesRecord) => string): void => {
+  const blob = new Blob(['\uFEFF' + salesToCsv(rows, empLabel)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 };

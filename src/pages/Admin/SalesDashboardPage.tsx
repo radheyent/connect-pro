@@ -10,11 +10,15 @@ import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, Users, Upload, PlusCircle, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
+  Pencil, Trash2, Download,
 } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
 import { Link } from 'react-router-dom';
 import {
   ActivationBadge, RevenueCell, SalesPageHeader, SalesStats,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
+  downloadSalesCsv,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -45,7 +49,7 @@ const monthRange = (month: string): [string, string] => {
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-interface Emp { id: string; name: string; employee_code: string | null; role: string; }
+interface Emp { id: string; name: string; employee_code: string | null; role: string; is_active?: boolean | null; }
 
 type SortKey = 'date_desc' | 'date_asc' | 'revenue_desc';
 
@@ -70,6 +74,9 @@ const SalesDashboardPage: React.FC = () => {
   const [sort, setSort] = useState<SortKey>('date_desc');
   const [page, setPage] = useState(1);
   const [showFilters, setShowFilters] = useState(false);
+  const [editingRow, setEditingRow] = useState<SalesRecord | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const range = useMemo((): [string, string] | null => {
     if (fromDate || toDate) {
@@ -89,7 +96,8 @@ const SalesDashboardPage: React.FC = () => {
 
   const empLabel = (r: SalesRecord) => {
     const e = empMap.get(r.employee_id);
-    return e ? `${e.name}${e.employee_code ? ` (${e.employee_code})` : ''}` : (r.employee_name || 'Unknown');
+    if (e) return `${e.name}${e.employee_code ? ` (${e.employee_code})` : ''}${e.is_active === false ? ' (Disabled)' : ''}`;
+    return r.employee_name || 'Unknown';
   };
 
   /** How many filters are currently active (for the badge on the Filters button). */
@@ -107,11 +115,13 @@ const SalesDashboardPage: React.FC = () => {
   // ── Employees (Calling project — names by UUID) ──────────
   useEffect(() => {
     (async () => {
+      // All profiles, active AND inactive — a Disabled employee (e.g. Tara)
+      // still has past sales rows that must show with a name, not "Unknown".
+      // This is a read-only lookup; nobody is reactivated here.
       const { data } = await supabase
         .from('user_profiles')
-        .select('id,name,employee_code,role')
+        .select('id,name,employee_code,role,is_active')
         .in('role', ['employee', 'field_boy'])
-        .eq('is_active', true)
         .order('name');
       setEmployees((data as Emp[]) || []);
     })();
@@ -140,7 +150,7 @@ const SalesDashboardPage: React.FC = () => {
       if (q) {
         const safe = escapeLike(q);
         query = query.or(
-          `customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%`
+          `customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`
         );
       }
       if (sort === 'date_asc') query = query.order('sale_date', { ascending: true });
@@ -160,7 +170,7 @@ const SalesDashboardPage: React.FC = () => {
           if (closedByFilter !== 'all') s = s.eq('closed_by', closedByFilter);
           if (q) {
             const safe = escapeLike(q);
-            s = s.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%`);
+            s = s.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`);
           }
           const { data, error } = await s.range(from, from + 999);
           if (error) throw error;
@@ -198,6 +208,93 @@ const SalesDashboardPage: React.FC = () => {
   }, [range, empFilter, activationFilter, closedByFilter, search, sort, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+
+  // ── Edit / Delete (admin only — My Sales has no edit/delete) ──
+  const handleSaveEdit = async (v: SalesFormValues) => {
+    if (!editingRow) return;
+    const emp = employees.find((e) => e.id === v.employee_id);
+    if (!emp) { toast.error('Employee chuno'); return; }
+    setSavingEdit(true);
+    try {
+      const { error } = await supabaseSales
+        .from('sales_records')
+        .update({
+          sale_date: v.sale_date,
+          month: v.sale_date.slice(0, 7), // month re-derived from the new date
+          employee_id: emp.id,
+          employee_name: emp.name,
+          employee_code: emp.employee_code,
+          role: emp.role,
+          closed_by: v.closed_by || null,
+          customer_name: v.customer_name,
+          customer_phone: v.customer_phone,
+          activation_type: v.activation_type,
+          remarks: v.remarks || null,
+          final_remarks: v.final_remarks || null,
+          revenue: v.revenue,
+          revenue_remarks: v.revenue_remarks || null,
+        })
+        .eq('id', editingRow.id);
+      if (error) throw error;
+      toast.success('Sale update ho gaya');
+      setEditingRow(null);
+      fetchData();
+    } catch (e: any) {
+      toast.error('Update nahi hua: ' + (e?.message || 'unknown error'));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDelete = async (r: SalesRecord) => {
+    // Same confirm pattern as AdminAttendancePage delete.
+    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${r.sale_date}, ₹${Number(r.revenue || 0)}? This cannot be undone.`)) return;
+    try {
+      const { error } = await supabaseSales.from('sales_records').delete().eq('id', r.id);
+      if (error) throw error;
+      toast.success('Sale delete ho gaya');
+      fetchData();
+    } catch (e: any) {
+      toast.error('Delete nahi hua: ' + (e?.message || 'unknown error'));
+    }
+  };
+
+  // ── Export CSV — same filters as the list, all matching rows ──
+  const handleExport = async () => {
+    if (!isSalesConfigured) return;
+    setExporting(true);
+    try {
+      const all: SalesRecord[] = [];
+      let from = 0;
+      for (;;) {
+        let q = supabaseSales.from('sales_records').select('*');
+        if (range) q = q.gte('sale_date', range[0]).lte('sale_date', range[1]);
+        if (empFilter !== 'all') q = q.eq('employee_id', empFilter);
+        if (activationFilter !== 'all') q = q.eq('activation_type', activationFilter);
+        if (closedByFilter !== 'all') q = q.eq('closed_by', closedByFilter);
+        const qq = search.trim();
+        if (qq) {
+          const safe = escapeLike(qq);
+          q = q.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`);
+        }
+        q = q.order('sale_date', { ascending: false });
+        const { data, error } = await q.range(from, from + 999);
+        if (error) throw error;
+        all.push(...((data || []) as SalesRecord[]));
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+      if (all.length === 0) { toast.error('Export ke liye koi sale nahi hai'); return; }
+      const stamp = (fromDate || toDate) ? `${fromDate || 'start'}_to_${toDate || 'end'}` : allMonths ? 'all-months' : month;
+      downloadSalesCsv(`sales-${stamp}.csv`, all, empLabel);
+      toast.success(`${all.length} sales export ho gayi (CSV)`);
+    } catch (e: any) {
+      toast.error('Export nahi hua: ' + (e?.message || 'unknown error'));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -283,7 +380,7 @@ const SalesDashboardPage: React.FC = () => {
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
           <Input
-            placeholder="Search customer / phone / remarks / closed by…"
+            placeholder="Search customer / phone / employee / remarks / activation…"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setSearch(searchInput); } }}
@@ -301,6 +398,9 @@ const SalesDashboardPage: React.FC = () => {
         </Button>
         <Button variant="outline" size="sm" onClick={fetchData} className="h-9 gap-1.5" title="Refresh">
           <RefreshCw className="h-4 w-4" /> Refresh
+        </Button>
+        <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="h-9 gap-1.5" title="Download filtered sales as CSV">
+          <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
         </Button>
         {activeFilterCount > 0 && (
           <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 gap-1 text-slate-500">
@@ -406,6 +506,7 @@ const SalesDashboardPage: React.FC = () => {
                   <th className="py-2.5 px-3">Activation</th>
                   <th className="py-2.5 px-3 text-right">Revenue</th>
                   <th className="py-2.5 px-3">Remarks</th>
+                  <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -421,6 +522,14 @@ const SalesDashboardPage: React.FC = () => {
                       {r.remarks || '—'}
                       {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
                       {r.revenue_remarks ? <span className="block text-slate-400">₹: {r.revenue_remarks}</span> : null}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Edit sale" onClick={() => setEditingRow(r)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40" title="Delete sale" onClick={() => handleDelete(r)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -441,6 +550,39 @@ const SalesDashboardPage: React.FC = () => {
           </Button>
         </div>
       )}
+
+      {/* Edit sale — admin only, same form as Add Sale */}
+      <Dialog open={!!editingRow} onOpenChange={(open) => { if (!open) setEditingRow(null); }}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit Sale</DialogTitle>
+            <DialogDescription>
+              {editingRow ? `${editingRow.customer_name || ''} (${editingRow.customer_phone || ''}) — ${editingRow.sale_date}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {editingRow && (
+            <SalesRecordForm
+              employees={employees}
+              initial={{
+                sale_date: editingRow.sale_date,
+                employee_id: editingRow.employee_id,
+                closed_by: editingRow.closed_by || '',
+                customer_name: editingRow.customer_name || '',
+                customer_phone: editingRow.customer_phone || '',
+                activation_type: editingRow.activation_type || '',
+                remarks: editingRow.remarks || '',
+                final_remarks: editingRow.final_remarks || '',
+                revenue: editingRow.revenue ?? 0,
+                revenue_remarks: editingRow.revenue_remarks || '',
+              }}
+              submitLabel="Save Changes"
+              saving={savingEdit}
+              onSubmit={handleSaveEdit}
+              onCancel={() => setEditingRow(null)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

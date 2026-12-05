@@ -9,11 +9,12 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
   IndianRupee, ChevronLeft, ChevronRight, Filter, Calendar, Search,
-  Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw,
+  Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, Download, X,
 } from 'lucide-react';
 import {
   ActivationBadge, RevenueCell, SalesPageHeader, SalesStats,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
+  downloadSalesCsv,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -53,7 +54,12 @@ const MySalesView: React.FC = () => {
 
   const [month, setMonth] = useState(currentMonth());
   const [allMonths, setAllMonths] = useState(false);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [activationFilter, setActivationFilter] = useState('all');
+  const [closedByFilter, setClosedByFilter] = useState('all');
+  const [closedByNames, setClosedByNames] = useState<string[]>([]);
+  const [exporting, setExporting] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('date_desc');
@@ -61,16 +67,32 @@ const MySalesView: React.FC = () => {
   const [showFilters, setShowFilters] = useState(false);
 
   const range = useMemo((): [string, string] | null => {
+    if (fromDate || toDate) {
+      return [fromDate || '2000-01-01', toDate || '2100-01-01'];
+    }
     if (allMonths) return null;
     return monthRange(month);
-  }, [allMonths, month]);
+  }, [fromDate, toDate, allMonths, month]);
 
   const periodLabel = useMemo(() => {
+    if (fromDate || toDate) return `${fromDate || '…'} to ${toDate || '…'}`;
     if (allMonths) return 'All months';
     return format(new Date(`${month}-01T00:00:00`), 'MMMM yyyy');
-  }, [allMonths, month]);
+  }, [fromDate, toDate, allMonths, month]);
 
   const isAdmin = profile?.role === 'admin';
+
+  // Distinct Closed By names from MY rows only (scoped query).
+  useEffect(() => {
+    if (!isSalesConfigured || !user) return;
+    (async () => {
+      const { data } = await salesEmployeeFilter(
+        supabaseSales.from('sales_records').select('closed_by'),
+        user.id, isAdmin
+      ).not('closed_by', 'is', null).limit(1000);
+      setClosedByNames(Array.from(new Set((data || []).map((d: any) => String(d.closed_by).trim()).filter(Boolean))).sort());
+    })();
+  }, [user, isAdmin]);
 
   const fetchData = useCallback(async () => {
     if (!isSalesConfigured || !user) { setLoading(false); return; }
@@ -82,10 +104,11 @@ const MySalesView: React.FC = () => {
       );
       if (range) query = query.gte('sale_date', range[0]).lte('sale_date', range[1]);
       if (activationFilter !== 'all') query = query.eq('activation_type', activationFilter);
+      if (closedByFilter !== 'all') query = query.eq('closed_by', closedByFilter);
       const q = search.trim();
       if (q) {
         const safe = escapeLike(q);
-        query = query.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%`);
+        query = query.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`);
       }
       if (sort === 'date_asc') query = query.order('sale_date', { ascending: true });
       else if (sort === 'revenue_desc') query = query.order('revenue', { ascending: false });
@@ -102,9 +125,10 @@ const MySalesView: React.FC = () => {
           );
           if (range) s = s.gte('sale_date', range[0]).lte('sale_date', range[1]);
           if (activationFilter !== 'all') s = s.eq('activation_type', activationFilter);
+          if (closedByFilter !== 'all') s = s.eq('closed_by', closedByFilter);
           if (q) {
             const safe = escapeLike(q);
-            s = s.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%`);
+            s = s.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`);
           }
           const { data, error } = await s.range(from, from + 999);
           if (error) throw error;
@@ -131,9 +155,52 @@ const MySalesView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [user, isAdmin, range, activationFilter, search, sort, page]);
+  }, [user, isAdmin, range, activationFilter, closedByFilter, search, sort, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  const resetFilters = () => {
+    setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate('');
+    setActivationFilter('all'); setClosedByFilter('all'); setSearchInput(''); setSearch('');
+    setSort('date_desc'); setPage(1);
+  };
+
+  const activeFilterCount = [activationFilter !== 'all', closedByFilter !== 'all', !!(fromDate || toDate), allMonths || month !== currentMonth(), !!search.trim()].filter(Boolean).length;
+
+  // Export my own filtered rows only (scoped query — same as the list).
+  const handleExport = async () => {
+    if (!isSalesConfigured || !user) return;
+    setExporting(true);
+    try {
+      const all: SalesRecord[] = [];
+      let from = 0;
+      for (;;) {
+        let q = salesEmployeeFilter(supabaseSales.from('sales_records').select('*'), user.id, isAdmin);
+        if (range) q = q.gte('sale_date', range[0]).lte('sale_date', range[1]);
+        if (activationFilter !== 'all') q = q.eq('activation_type', activationFilter);
+        if (closedByFilter !== 'all') q = q.eq('closed_by', closedByFilter);
+        const qq = search.trim();
+        if (qq) {
+          const safe = escapeLike(qq);
+          q = q.or(`customer_name.ilike.%${safe}%,customer_phone.ilike.%${safe}%,remarks.ilike.%${safe}%,final_remarks.ilike.%${safe}%,closed_by.ilike.%${safe}%,employee_name.ilike.%${safe}%,revenue_remarks.ilike.%${safe}%,activation_type.ilike.%${safe}%`);
+        }
+        q = q.order('sale_date', { ascending: false });
+        const { data, error } = await q.range(from, from + 999);
+        if (error) throw error;
+        all.push(...((data || []) as SalesRecord[]));
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+      if (all.length === 0) { toast.error('Export ke liye koi sale nahi hai'); return; }
+      const stamp = (fromDate || toDate) ? `${fromDate || 'start'}_to_${toDate || 'end'}` : allMonths ? 'all-months' : month;
+      downloadSalesCsv(`my-sales-${stamp}.csv`, all, (r) => r.employee_name || profile?.name || 'Me');
+      toast.success(`${all.length} sales export ho gayi (CSV)`);
+    } catch (e: any) {
+      toast.error('Export nahi hua: ' + (e?.message || 'unknown error'));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -150,9 +217,14 @@ const MySalesView: React.FC = () => {
         title="My Sales"
         subtitle={`${periodLabel} · Only your own sales are shown here — never anyone else's`}
         actions={
-          <Button variant="outline" size="sm" onClick={fetchData} className="gap-1.5">
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="gap-1.5">
+              <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
+            </Button>
+            <Button variant="outline" size="sm" onClick={fetchData} className="gap-1.5">
+              <RefreshCw className="h-4 w-4" /> Refresh
+            </Button>
+          </>
         }
       />
 
@@ -170,7 +242,7 @@ const MySalesView: React.FC = () => {
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
           <Input
-            placeholder="Search customer / phone / remarks / closed by…"
+            placeholder="Search customer / phone / remarks / activation…"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setSearch(searchInput); } }}
@@ -182,7 +254,15 @@ const MySalesView: React.FC = () => {
         </Button>
         <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-9 gap-2">
           <Filter className="h-4 w-4" /> Filters
+          {activeFilterCount > 0 && (
+            <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
+          )}
         </Button>
+        {activeFilterCount > 0 && (
+          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 gap-1 text-slate-500">
+            <X className="h-4 w-4" /> Clear filters
+          </Button>
+        )}
         <span className="text-xs text-slate-400 ml-auto">{total} sales · Page {page} of {totalPages}</span>
       </div>
 
@@ -192,12 +272,28 @@ const MySalesView: React.FC = () => {
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
-                <Input type="month" value={month} disabled={allMonths}
+                <Input type="month" value={month} disabled={allMonths || !!fromDate || !!toDate}
                   onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setPage(1); } }} />
                 <label className="flex items-center gap-2 mt-2 text-xs text-slate-600 dark:text-slate-300">
                   <input type="checkbox" checked={allMonths} onChange={(e) => { setAllMonths(e.target.checked); setPage(1); }} />
                   All months
                 </label>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">From date</label>
+                <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} />
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 mt-2 block">To date</label>
+                <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Closed By</label>
+                <Select value={closedByFilter} onValueChange={(v) => { setClosedByFilter(v); setPage(1); }}>
+                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All</SelectItem>
+                    {closedByNames.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type</label>
@@ -254,9 +350,10 @@ const MySalesView: React.FC = () => {
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
                     <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
                     <td className="py-2.5 px-3 text-right"><RevenueCell value={r.revenue} /></td>
-                    <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks].filter(Boolean).join(' · ')}>
+                    <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
                       {r.remarks || '—'}
                       {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
+                      {r.revenue_remarks ? <span className="block text-slate-400">₹: {r.revenue_remarks}</span> : null}
                     </td>
                   </tr>
                 ))}

@@ -30,14 +30,19 @@ import {
      4. Map each detected header to a sales_records field
         (unmapped columns are kept verbatim in `raw` JSONB)
      5. Preview the first 10 mapped rows
-     6. Resolve employee NAME (no code/email in the sheet) to a
-        user_profiles UUID — exact EMP-code match first (if a
-        code is present), then case-insensitive name match, with
-        the aliases "Manisha 1" = Manisha Josrotia (EMP5556) and
-        "Manisha 2" = Manisha2 (EMP5510), plus first-name match
-        when it is unambiguous. Unmatched rows are listed as
-        SKIPPED and never guessed. "Closed By" is stored as a
-        plain name string — it is NOT resolved to a user id.
+     6. Resolve employee NAME (the sheet has NO code/email
+        column, so matching is name-only) to a user_profiles
+        UUID — case-insensitive full-name match, with the
+        aliases "Manisha 1" = Manisha Josrotia (EMP5556) and
+        "Manisha 2" = Manisha2 (EMP5510), plus "Naveen" =
+        Naveen Vashisht, and first-name match when it is
+        unambiguous. Unmatched rows are listed as SKIPPED and
+        never guessed. "Closed By" is stored as a plain name
+        string — it is NOT resolved to a user id.
+        Each row's month is derived from ITS OWN sale_date
+        (YYYY-MM), not from the picker month — the picker is
+        only the default/source label, and rows whose month
+        differs are flagged in the preview.
      7. Insert in batches; duplicates (same employee_id +
         sale_date + customer_phone + revenue) are skipped.
      8. A row is written to sales_uploads with the counts.
@@ -120,10 +125,12 @@ const parseDate = (v: unknown): string | null => {
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
 };
 
-interface Emp { id: string; name: string; employee_code: string | null; role: string; }
+interface Emp { id: string; name: string; employee_code: string | null; role: string; is_active?: boolean | null; }
 
 interface PreviewRow {
   sale_date: string | null;
+  month: string; // derived from this row's own sale_date, never the picker
+  monthMismatch: boolean; // row month differs from the picked month
   employee_id: string | null;
   employee_name: string;
   employee_code: string;
@@ -149,15 +156,19 @@ const SalesUploadPage: React.FC = () => {
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [mapping, setMapping] = useState<Record<string, FieldKey>>({});
   const [uploading, setUploading] = useState(false);
+  const [sheetNames, setSheetNames] = useState<string[]>([]); // all tabs in the file
   const [result, setResult] = useState<{ inserted: number; skipped: number; total: number } | null>(null);
 
   useEffect(() => {
     (async () => {
+      // All profiles, active AND inactive — a Disabled employee (e.g.
+      // Tara) still has Nov rows in the sheet; those must upload, not
+      // skip as "Employee not found". Read-only lookup; nobody is
+      // reactivated here.
       const { data } = await supabase
         .from('user_profiles')
-        .select('id,name,employee_code,role')
-        .in('role', ['employee', 'field_boy'])
-        .eq('is_active', true);
+        .select('id,name,employee_code,role,is_active')
+        .in('role', ['employee', 'field_boy']);
       setEmployees((data as Emp[]) || []);
     })();
   }, []);
@@ -193,6 +204,10 @@ const SalesUploadPage: React.FC = () => {
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
+      setSheetNames(wb.SheetNames || []);
+      if ((wb.SheetNames || []).length > 1) {
+        toast.warning(`File has ${(wb.SheetNames || []).length} tabs — only the first tab ("${wb.SheetNames[0]}") will be imported. Upload the other tabs (${(wb.SheetNames || []).slice(1).join(', ')}) separately.`);
+      }
       const ws = wb.Sheets[wb.SheetNames[0]];
       const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
       if (aoa.length < 2) { toast.error('File has no data rows'); return; }
@@ -242,8 +257,11 @@ const SalesUploadPage: React.FC = () => {
         skipNote = `ActivationType not recognised: ${activation}`;
       }
 
+      const rowMonth = saleDate.slice(0, 7);
       return {
         sale_date: saleDate,
+        month: rowMonth,
+        monthMismatch: rowMonth !== month,
         employee_id: emp ? emp.id : null,
         employee_name: emp ? emp.name : empName,
         employee_code: emp ? (emp.employee_code || '') : '',
@@ -272,14 +290,16 @@ const SalesUploadPage: React.FC = () => {
     setUploading(true);
     setResult(null);
     try {
-      // ── Duplicate protection: existing keys for this month ──
+      // ── Duplicate protection: existing keys, scoped by sale_date
+      // (not by the picker month — a row's month comes from its own
+      // date, so the same sale uploaded under another picked month
+      // must still be caught as a duplicate). ──
       const existing = new Set<string>();
       let from = 0;
       for (;;) {
         const { data, error } = await supabaseSales
           .from('sales_records')
           .select('employee_id,sale_date,customer_phone,revenue')
-          .eq('month', month)
           .range(from, from + 999);
         if (error) throw error;
         (data || []).forEach((r: any) => {
@@ -298,7 +318,7 @@ const SalesUploadPage: React.FC = () => {
         existing.add(key);
         toInsert.push({
           sale_date: r.sale_date,
-          month,
+          month: r.month, // this row's own month, from its sale_date
           employee_id: r.employee_id,
           employee_name: r.employee_name || null,
           employee_code: r.employee_code || null,
@@ -447,6 +467,20 @@ const SalesUploadPage: React.FC = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-0 space-y-3">
+            {sheetNames.length > 1 && (
+              <p className="text-xs text-amber-600 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                File has {sheetNames.length} tabs — only the first tab ("{sheetNames[0]}") is imported.
+                Upload {sheetNames.slice(1).join(', ')} separately.
+              </p>
+            )}
+            {preview.some((r) => r.monthMismatch && !r.skipNote) && (
+              <p className="text-xs text-amber-600 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Some rows have a different month than the picked month ({month}) — each row is saved
+                under its own date's month. Check the dates before uploading.
+              </p>
+            )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-10">
@@ -462,7 +496,7 @@ const SalesUploadPage: React.FC = () => {
                   {preview.slice(0, 10).map((r, i) => (
                     <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
                       <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
-                      <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}</td>
+                      <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}{(() => { const e = employees.find((x) => x.id === r.employee_id); return e && e.is_active === false ? ' (Disabled)' : ''; })()}</td>
                       <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
                       <td className="py-1.5 pr-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                       <td className="py-1.5 pr-2"><ActivationBadge type={r.activation_type} /></td>
@@ -470,7 +504,9 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
                       <td className="py-1.5">{r.skipNote
                         ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>
-                        : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
+                        : r.monthMismatch
+                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
+                          : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -490,7 +526,7 @@ const SalesUploadPage: React.FC = () => {
               </p>
               <Button onClick={handleUpload} disabled={uploading || previewCounts.ok === 0}>
                 <Upload className="h-4 w-4 mr-1.5" />
-                {uploading ? 'Uploading…' : `Upload ${previewCounts.ok} rows for ${month}`}
+                {uploading ? 'Uploading…' : `Upload ${previewCounts.ok} rows`}
               </Button>
             </div>
           </CardContent>
@@ -503,7 +539,8 @@ const SalesUploadPage: React.FC = () => {
           <CardContent className="p-4 flex items-center gap-3 text-sm">
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>
-              <strong>{result.inserted} inserted</strong>, {result.skipped} skipped, out of {result.total} rows for {month}.
+              <strong>{result.inserted} inserted</strong>, {result.skipped} skipped, out of {result.total} rows
+              (batch: {month} — each row saved under its own date's month).
               Upload is recorded in sales_uploads.{' '}
               <Link to="/admin/sales" className="text-blue-600 underline">View Sales Dashboard</Link>
             </span>

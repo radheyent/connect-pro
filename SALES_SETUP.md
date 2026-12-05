@@ -69,6 +69,12 @@ tab at a time** — month = the tab name:
    Columns left as "Ignore" are kept verbatim in the row's `raw`
    JSONB, not lost.
 6. **Preview** the first 10 rows. Check the Result column.
+   Each row's month comes from **its own sale_date** — if a row's
+   date belongs to a different month than the one you picked, the
+   preview flags it ("OK — month 2026-11") instead of silently
+   saving it under the wrong month. If the file has more than one
+   tab, only the **first tab** is imported and the other tab names
+   are shown — upload each tab separately.
 7. Click **Upload**. Rows are inserted in batches of 100, and a row is
    written to `sales_uploads` with inserted / skipped counts.
 
@@ -79,8 +85,12 @@ The sheet has **no employee code or email column — name only**.
 - By employee name — case-insensitive exact match against
   `user_profiles` (full name, or first name when unambiguous).
 - Explicit aliases: **"Manisha 1" = Manisha Josrotia (EMP5556)** and
-  **"Manisha 2" = Manisha2 (EMP5510)**. "Manisha" alone is never
-  guessed — it is ambiguous.
+  **"Manisha 2" = Manisha2 (EMP5510)**, and **"Naveen" = Naveen Vashisht**.
+  "Manisha" alone is never guessed — it is ambiguous.
+- **Inactive (Disabled) employees are matched too** — e.g. Tara's Nov
+  rows upload instead of skipping as "Employee not found". They are
+  shown as "(Disabled)" in the preview and can be picked in Add Sale
+  / Edit for past entries. Nobody is reactivated by this.
 - "Closed By" is **not** resolved to a user — it is stored as a
   plain name string. A field boy named in Closed By does **not**
   get to see that row in My Sales; only the row's Employee does.
@@ -93,8 +103,13 @@ The sheet has **no employee code or email column — name only**.
 
 - Admin: **Sales** (`/admin/sales`) — all employees, month / date-range /
   employee / ActivationType (MNP/New/P2P) / Closed By filters, search
-  (customer / phone / remarks / closed by), per-employee totals,
-  total revenue (may include negative values).
+  (customer / phone / employee / remarks / revenue remarks / activation),
+  per-employee totals, total revenue (may include negative values).
+  **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
+  Edit opens the same form as Add Sale, prefilled, and re-derives the
+  month from the new date; Delete asks for confirmation first.
+  Employees/field boys have no edit/delete. **Export CSV** downloads
+  the currently filtered rows with the exact sheet headers.
 - Admin: **Upload Sales** (`/admin/sales/upload`).
 - Admin: **Add Sale** (`/admin/sales/entry`) — per-day manual single entry:
   pick the date (defaults to today), employee, Closed By (field boy),
@@ -104,7 +119,9 @@ The sheet has **no employee code or email column — name only**.
   + Closed By stay filled, so the next sale is fast to add. Saving the
   same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
 - Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
-  — only their own sales, always.
+  — only their own sales, always. Same as the admin view: month /
+  date-range / Closed By / ActivationType filters, search, revenue
+  remarks shown, and Export CSV (own rows only). No edit/delete.
 
 ## 6. The honest RLS limitation
 
