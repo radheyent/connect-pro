@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check } from 'lucide-react';
+import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search } from 'lucide-react';
 import {
   SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
   ActivationBadge, RevenueCell, formatSaleDate,
@@ -158,6 +158,8 @@ const SalesUploadPage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [sheetNames, setSheetNames] = useState<string[]>([]); // all tabs in the file
   const [result, setResult] = useState<{ inserted: number; skipped: number; total: number } | null>(null);
+  // Search inside the preview table (customer / employee / phone / Closed By / activation / remarks).
+  const [previewSearch, setPreviewSearch] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -283,6 +285,14 @@ const SalesUploadPage: React.FC = () => {
     ok: preview.filter((r) => !r.skipNote).length,
     skipped: preview.filter((r) => r.skipNote).length,
   }), [preview]);
+
+  // Preview rows matching the preview search (first 10 shown).
+  const filteredPreview = useMemo(() => {
+    const q = previewSearch.trim().toLowerCase();
+    if (!q) return preview;
+    return preview.filter((r) =>
+      `${r.customer_name} ${r.customer_phone} ${r.employee_name} ${r.employee_code} ${r.closed_by} ${r.activation_type} ${r.remarks} ${r.final_remarks} ${r.revenue_remarks}`.toLowerCase().includes(q));
+  }, [preview, previewSearch]);
 
   const handleUpload = async () => {
     if (!isSalesConfigured) { toast.error('Sales project is not configured yet'); return; }
@@ -470,6 +480,18 @@ const SalesUploadPage: React.FC = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-0 space-y-3">
+            <div className="relative max-w-sm">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+              <Input
+                placeholder="Preview search — customer / employee / phone / Closed By…"
+                value={previewSearch}
+                onChange={(e) => setPreviewSearch(e.target.value)}
+                className="h-9 pl-8 text-sm"
+              />
+            </div>
+            {previewSearch.trim() && (
+              <p className="text-xs text-slate-400">{filteredPreview.length} of {preview.length} rows match "{previewSearch}" (first 10 shown).</p>
+            )}
             {sheetNames.length > 1 && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
@@ -496,7 +518,7 @@ const SalesUploadPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {preview.slice(0, 10).map((r, i) => (
+                  {filteredPreview.slice(0, 10).map((r, i) => (
                     <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
                       <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={r.sale_date}>{formatSaleDate(r.sale_date)}</td>
                       <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}{(() => { const e = employees.find((x) => x.id === r.employee_id); return e && e.is_active === false ? ' (Disabled)' : ''; })()}</td>

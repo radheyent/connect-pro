@@ -50,7 +50,7 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 interface Emp { id: string; name: string; employee_code: string | null; role: string; is_active?: boolean | null; }
 
-type SortKey = 'date_desc' | 'date_asc' | 'revenue_desc';
+type SortKey = 'date_desc' | 'date_asc' | 'revenue_desc' | 'revenue_asc';
 
 const SalesDashboardPage: React.FC = () => {
   const [rows, setRows] = useState<SalesRecord[]>([]);
@@ -76,6 +76,10 @@ const SalesDashboardPage: React.FC = () => {
   const [editingRow, setEditingRow] = useState<SalesRecord | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [exporting, setExporting] = useState(false);
+  // Search inside the per-employee totals table (name / EMP code).
+  const [perEmpSearch, setPerEmpSearch] = useState('');
+  // Search inside the long Employee filter dropdown (name / EMP code).
+  const [empFilterSearch, setEmpFilterSearch] = useState('');
 
   const range = useMemo((): [string, string] | null => {
     if (fromDate || toDate) {
@@ -92,6 +96,24 @@ const SalesDashboardPage: React.FC = () => {
   }, [fromDate, toDate, allMonths, month]);
 
   const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
+
+  // Employees matching the dropdown search (name / EMP code / role).
+  const filteredEmployees = useMemo(() => {
+    const q = empFilterSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((e) =>
+      `${e.name} ${e.employee_code || ''} ${e.role}`.toLowerCase().includes(q));
+  }, [employees, empFilterSearch]);
+
+  // Per-employee totals matching the table search (name / EMP code).
+  const filteredPerEmp = useMemo(() => {
+    const q = perEmpSearch.trim().toLowerCase();
+    if (!q) return perEmp;
+    return perEmp.filter((e) => {
+      const emp = empMap.get(e.id);
+      return `${emp?.name || ''} ${emp?.employee_code || ''}`.toLowerCase().includes(q);
+    });
+  }, [perEmp, perEmpSearch, empMap]);
 
   const empLabel = (r: SalesRecord) => {
     const e = empMap.get(r.employee_id);
@@ -154,6 +176,7 @@ const SalesDashboardPage: React.FC = () => {
       }
       if (sort === 'date_asc') query = query.order('sale_date', { ascending: true });
       else if (sort === 'revenue_desc') query = query.order('revenue', { ascending: false });
+      else if (sort === 'revenue_asc') query = query.order('revenue', { ascending: true });
       else query = query.order('sale_date', { ascending: false });
       query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
@@ -300,7 +323,7 @@ const SalesDashboardPage: React.FC = () => {
   const resetFilters = () => {
     setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate('');
     setEmpFilter('all'); setActivationFilter('all'); setClosedByFilter('all'); setSearchInput(''); setSearch('');
-    setSort('date_desc'); setPage(1);
+    setSort('date_desc'); setPage(1); setPerEmpSearch(''); setEmpFilterSearch('');
   };
 
   if (!isSalesConfigured) {
@@ -331,38 +354,51 @@ const SalesDashboardPage: React.FC = () => {
         ]}
       />
 
-      {/* Per-employee totals */}
+      {/* Per-employee totals — searchable by name / EMP code */}
       {perEmp.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
+            <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
               <Users className="h-4 w-4" /> Per-Employee Totals
               <span className="font-normal text-slate-400">({periodLabel})</span>
+              <span className="relative ml-auto">
+                <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+                <Input
+                  placeholder="Search employee / EMP code…"
+                  value={perEmpSearch}
+                  onChange={(e) => setPerEmpSearch(e.target.value)}
+                  className="h-7 w-52 pl-7 text-xs font-normal"
+                />
+              </span>
             </CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-0">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-slate-400 border-b">
-                    <th className="py-2 pr-2 w-10">#</th>
-                    <th className="py-2 pr-2">Employee</th>
-                    <th className="py-2 pr-2 text-right">Sales</th>
-                    <th className="py-2 text-right">Revenue</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {perEmp.map((e, i) => (
-                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40">
-                      <td className="py-2 pr-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
-                      <td className="py-2 pr-2 font-medium">{empLabel({ employee_id: e.id } as SalesRecord)}</td>
-                      <td className="py-2 pr-2 text-right tabular-nums">{e.count}</td>
-                      <td className="py-2 text-right"><RevenueCell value={e.revenue} /></td>
+            {filteredPerEmp.length === 0 ? (
+              <p className="text-xs text-slate-400 py-2">No employee matches "{perEmpSearch}" in this period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs text-slate-400 border-b">
+                      <th className="py-2 pr-2 w-10">#</th>
+                      <th className="py-2 pr-2">Employee</th>
+                      <th className="py-2 pr-2 text-right">Sales</th>
+                      <th className="py-2 text-right">Revenue</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {filteredPerEmp.map((e, i) => (
+                      <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40">
+                        <td className="py-2 pr-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
+                        <td className="py-2 pr-2 font-medium">{empLabel({ employee_id: e.id } as SalesRecord)}</td>
+                        <td className="py-2 pr-2 text-right tabular-nums">{e.count}</td>
+                        <td className="py-2 text-right"><RevenueCell value={e.revenue} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
@@ -428,13 +464,22 @@ const SalesDashboardPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee / Field Boy</label>
+                <Input
+                  placeholder="Search name / EMP code…"
+                  value={empFilterSearch}
+                  onChange={(e) => setEmpFilterSearch(e.target.value)}
+                  className="h-8 text-xs mb-1"
+                />
                 <Select value={empFilter} onValueChange={(v) => { setEmpFilter(v); setPage(1); }}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All employees</SelectItem>
-                    {employees.map((e) => (
+                    {filteredEmployees.map((e) => (
                       <SelectItem key={e.id} value={e.id}>{e.name}{e.employee_code ? ` (${e.employee_code})` : ''} — {e.role.replace('_', ' ')}</SelectItem>
                     ))}
+                    {filteredEmployees.length === 0 && (
+                      <SelectItem value="__none__" disabled>No employee matches "{empFilterSearch}"</SelectItem>
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -467,6 +512,7 @@ const SalesDashboardPage: React.FC = () => {
                   <option value="date_desc">Date — newest first</option>
                   <option value="date_asc">Date — oldest first</option>
                   <option value="revenue_desc">Revenue — high to low</option>
+                  <option value="revenue_asc">Revenue — low to high</option>
                 </select>
               </div>
             </div>

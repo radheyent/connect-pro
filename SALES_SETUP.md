@@ -105,22 +105,30 @@ The sheet has **no employee code or email column — name only**.
   tabs inside the Sales page: **Sales** (the dashboard), **Add Sale**
   (`/admin/sales/entry`) and **Upload Sales** (`/admin/sales/upload`).
   The dashboard shows all employees, month / date-range /
-  employee / ActivationType (MNP/New/P2P) / Closed By filters, search
-  (customer / phone / employee / remarks / revenue remarks / activation),
-  per-employee totals, total revenue (may include negative values).
+  employee / ActivationType (MNP/New/P2P) / Closed By filters, sort
+  (date / revenue), pagination, search
+  (customer / phone / employee / Closed By / remarks / final remarks /
+  revenue remarks / activation), per-employee totals **with its own
+  search box (name / EMP code)**, and total revenue (may include
+  negative values). The Employee filter dropdown itself is searchable
+  (name / EMP code). All admin-only — employees/field boys never see
+  this view.
   **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
   Edit opens the same form as Add Sale, prefilled, and re-derives the
   month from the new date; Delete asks for confirmation first.
   Employees/field boys have no edit/delete. **Export CSV** downloads
   the currently filtered rows with the exact sheet headers.
 - **Add Sale** tab — per-day manual single entry:
-  pick the date (defaults to today), employee, Closed By (field boy),
+  pick the date (defaults to today), employee (searchable dropdown —
+  type a name or EMP code to filter the list), Closed By (field boy),
   customer name + 10-digit number, ActivationType (MNP/New/P2P — P2P = prepaid to postpaid), remarks,
   revenue (may be negative). Month is derived from the date, so a
   sale added today lands in this month. After saving, date + employee
   + Closed By stay filled, so the next sale is fast to add. Saving the
   same sale twice is blocked by the duplicate guard ("ye sale pehle se hai").
 - **Upload Sales** tab — see step 4 above (month-wise .xlsx/.csv upload).
+  The preview table has its own search box (customer / employee /
+  phone / Closed By / activation / remarks) to find rows before uploading.
 - Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
   — only their own sales, always. Same as the admin view: month /
   date-range / Closed By / ActivationType filters, search, revenue

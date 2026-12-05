@@ -64,6 +64,8 @@ const SalesRecordForm: React.FC<Props> = ({
 }) => {
   const [saleDate, setSaleDate] = useState(initial?.sale_date || '');
   const [employeeId, setEmployeeId] = useState(initial?.employee_id || '');
+  // Search inside the long Employee dropdown (name / EMP code / role).
+  const [empSearch, setEmpSearch] = useState('');
   const [closedBy, setClosedBy] = useState(initial?.closed_by || '');
   const [closedByOther, setClosedByOther] = useState('');
   // Select value: an option name, '__other__', or '' (nothing chosen).
@@ -94,6 +96,14 @@ const SalesRecordForm: React.FC<Props> = ({
     setRevenueRemarks(initial?.revenue_remarks || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone]);
+
+  // Employees matching the dropdown search (name / EMP code / role).
+  const filteredEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((e) =>
+      `${e.name} ${e.employee_code || ''} ${e.role}`.toLowerCase().includes(q));
+  }, [employees, empSearch]);
 
   // Closed By options: field boys from user_profiles first, then the
   // known field-boy names (Ram, Kunal, Ritik, Vikrant, Naveen Vashisht)
@@ -155,12 +165,21 @@ const SalesRecordForm: React.FC<Props> = ({
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee *</label>
+            <Input
+              placeholder="Employee search karo — naam ya EMP code…"
+              value={empSearch}
+              onChange={(e) => setEmpSearch(e.target.value)}
+              className="h-8 text-xs mb-1"
+            />
             <Select value={employeeId} onValueChange={setEmployeeId} disabled={loadingEmps}>
               <SelectTrigger><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Employee chuno'} /></SelectTrigger>
               <SelectContent>
-                {employees.map((e) => (
+                {filteredEmployees.map((e) => (
                   <SelectItem key={e.id} value={e.id}>{empDisplay(e)}</SelectItem>
                 ))}
+                {filteredEmployees.length === 0 && (
+                  <SelectItem value="__none__" disabled>No employee matches "{empSearch}"</SelectItem>
+                )}
               </SelectContent>
             </Select>
             <p className="text-[11px] text-slate-400 mt-1">Jis employee ki sale hai — uski ID khud jud jayegi. Disabled wale purani entries ke liye hain.</p>
