@@ -1,8 +1,11 @@
 import React from 'react';
-import MySalesView from '@/components/sales/MySalesView';
+import FieldBoyClosedSalesView from '@/components/sales/FieldBoyClosedSalesView';
 
-/* Field Boy — My Sales. Same shared view as Employee: every query is
-   scoped to the logged-in user's own employee_id (see MySalesView). */
-const MySalesPage: React.FC = () => <MySalesView />;
+/* Field Boy — My Closed Sales. FRESH separate view, built only
+   for field boys: only the sales HE CLOSED (Closed By = his
+   own name). It does NOT use the employee "My Sales" view
+   (MySalesView) — that stays 100% untouched for employees.
+   Heading: "My Closed Sales". */
+const MySalesPage: React.FC = () => <FieldBoyClosedSalesView />;
 
 export default MySalesPage;

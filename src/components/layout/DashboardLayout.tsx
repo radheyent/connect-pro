@@ -45,7 +45,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/employee/sales':          'My Sales',
   '/field-boy':               'Field Closure Desk',
   '/field-boy/conveyance':    'My Conveyance',
-  '/field-boy/sales':         'My Sales',
+  '/field-boy/sales':         'My Closed Sales',
   '/announcements':           'Announcements',
 };
 
@@ -145,7 +145,7 @@ const DashboardLayout: React.FC = () => {
       { name: 'My Sales',       path: '/employee/sales',     icon: BarChart3,       roles: ['employee'] },
       // ── Field Boy ──
       { name: 'My Conveyance',  path: '/field-boy/conveyance', icon: Car,           roles: ['field_boy'] },
-      { name: 'My Sales',       path: '/field-boy/sales',    icon: BarChart3,       roles: ['field_boy'] },
+      { name: 'My Closed Sales', path: '/field-boy/sales',    icon: BarChart3,       roles: ['field_boy'] },
       // ── Shared ──
       { name: 'Announcements',  path: '/announcements',      icon: Bell,            roles: ['admin','employee','field_boy'] },
     ];

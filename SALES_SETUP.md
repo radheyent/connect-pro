@@ -179,12 +179,23 @@ The sheet has **no employee code or email column — name only**.
   - **Follow-ups** tab (`/admin/sales/follow-ups`) — daily work:
     **Pending Follow-ups** (see §8.1) and **Daily Targets**
     (see §8.2).
-- Employee / Field Boy: **My Sales** (`/employee/sales`, `/field-boy/sales`)
-  — only their own sales, always. Same as the admin view: month /
-  date-range / Closed By / ActivationType filters, search, expense
-  remarks shown, and Export CSV (own rows only). No edit/delete.
-  The summary cards show **"My Expense (Visit charge)"** and
-  **"My Credit (Collected)"** — their own totals for the period.
+- Employee: **My Sales** (`/employee/sales`) — only rows where
+  Employee = the logged-in employee (scoped by employee_id).
+  Heading "My Sales". Same filters as the admin view (month /
+  date-range / Closed By / ActivationType, search), 30 rows per
+  page, current month default, Export PDF below the table
+  (own rows only). No edit/delete.
+- Field Boy: **My Closed Sales** (`/field-boy/sales`) — a FRESH
+  separate view (`FieldBoyClosedSalesView.tsx`, NOT the employee
+  My Sales view, which is untouched). Only the sales HE CLOSED
+  (Closed By = his own name — full name + first name, "Naveen"
+  = Naveen Vashisht). Heading "My Closed Sales". Same layout
+  as My Sales (chips, compact table, 30 per page, current month
+  default, Export PDF below the table). No edit/delete.
+- Dates everywhere (Admin Sales tab, Reports, Follow-ups,
+  Upload preview, My Sales, My Closed Sales) show short
+  **Day + Month** ("05 Dec") with the full date ("05 Dec 2026")
+  on hover — one format in all three views.
 
 ## 5.1 How sale status is derived (no status column)
 
@@ -239,9 +250,9 @@ negative values with `ABS()` before adding the checks.
 (`/admin/sales/reports`) now has a "Field Boy Collection" section grouping these same expense
 / credit values per field boy by the "Closed By" name on each sale
 (total Expense, total Credit, and Credit pending = credit 0 and
-status Confirm or Pending). My Sales still shows each field boy his
-own Expense and Credit totals ("My Expense (Visit charge)" /
-"My Credit (Collected)"). No expenses page was built in this
+status Confirm or Pending). A field boy also has his own
+**My Closed Sales** view (`/field-boy/sales`) showing only the
+sales he closed. No expenses page was built in this
 change and `field_expenses` was not touched.
 
 ## 6. The honest RLS limitation
@@ -294,7 +305,9 @@ more than once). New projects get everything from the main script.
   removes the date; the sale stays Pending.
 - Employee **My Sales** shows the same list, but only the
   employee's own rows (scoped with `salesEmployeeFilter`), read-only
-  — only Admin can mark a follow-up done.
+  — only Admin can mark a follow-up done. A field boy's
+  **My Closed Sales** shows only the Pending follow-ups from
+  sales he closed (scoped by Closed By name).
 
 ### 8.2 Daily Targets (`sales_targets`)
 
