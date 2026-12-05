@@ -194,7 +194,7 @@ const MySalesView: React.FC = () => {
       setFollowUps(((data || []) as SalesRecord[]).filter(
         (r) => deriveSaleStatus(r.final_remarks, r.remarks) === 'Pending'));
     } catch (e: any) {
-      toast.error('Follow-ups nahi load hue: ' + e.message);
+      toast.error('Failed to load follow-ups: ' + e.message);
     } finally {
       setFollowUpsLoading(false);
     }
@@ -222,7 +222,7 @@ const MySalesView: React.FC = () => {
       setTargetToday(tRes.data ? Number((tRes.data as any).target_count) || 0 : null);
       setAchievedToday((aRes.data || []).length);
     } catch (e: any) {
-      toast.error('Aaj ka target nahi load hua: ' + e.message);
+      toast.error("Failed to load today's target: " + e.message);
     } finally {
       setTargetLoading(false);
     }
@@ -262,12 +262,12 @@ const MySalesView: React.FC = () => {
         if ((data || []).length < 1000) break;
         from += 1000;
       }
-      if (all.length === 0) { toast.error('Export ke liye koi sale nahi hai'); return; }
+      if (all.length === 0) { toast.error('No sales to export'); return; }
       const stamp = (fromDate || toDate) ? `${fromDate || 'start'}_to_${toDate || 'end'}` : allMonths ? 'all-months' : month;
       downloadSalesCsv(`my-sales-${stamp}.csv`, all, (r) => r.employee_name || profile?.name || 'Me');
-      toast.success(`${all.length} sales export ho gayi (CSV)`);
+      toast.success(`${all.length} sales exported (CSV)`);
     } catch (e: any) {
-      toast.error('Export nahi hua: ' + (e?.message || 'unknown error'));
+      toast.error('Export failed: ' + (e?.message || 'unknown error'));
     } finally {
       setExporting(false);
     }
@@ -313,30 +313,30 @@ const MySalesView: React.FC = () => {
       <SalesStats
         items={[
           { label: 'My Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
-          { label: 'Aapka Expense (Visit charge)', value: `₹${summary.expense.toFixed(0)}`, subtext: `Avg ₹${avgExpense.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
-          { label: 'Aapka Credit (Collected)', value: `₹${summary.credit.toFixed(0)}`, subtext: 'Customer se collect hua amount', icon: IndianRupee, tone: 'teal' },
+          { label: 'My Expense (Visit charge)', value: `₹${summary.expense.toFixed(0)}`, subtext: `Avg ₹${avgExpense.toFixed(0)} per sale`, icon: IndianRupee, tone: 'green' },
+          { label: 'My Credit (Collected)', value: `₹${summary.credit.toFixed(0)}`, subtext: 'Amount collected from customers', icon: IndianRupee, tone: 'teal' },
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
         ]}
       />
 
-      {/* ── Feature 2 — Aaj ka target ────────────────────────── */}
+      {/* ── Feature 2 — Today's target ────────────────────────── */}
       <Card>
         <CardContent className="p-4 flex items-center gap-3 flex-wrap">
           <Target className="h-5 w-5 text-blue-600 shrink-0" />
           {targetLoading ? (
-            <span className="text-sm text-slate-400">Aaj ka target load ho raha hai…</span>
+            <span className="text-sm text-slate-400">Loading today's target…</span>
           ) : targetToday === null ? (
             <span className="text-sm">
-              <strong>Aaj ka target:</strong> abhi set nahi hua — Admin se target set karwayein.
-              Aaj aapki <strong>{achievedToday}</strong> sales hain.
+              <strong>Today's target:</strong> not set yet — ask Admin to set a target.
+              Today you have <strong>{achievedToday}</strong> sales.
             </span>
           ) : (
             <>
               <span className="text-sm">
-                <strong>Aaj ka target: {achievedToday} me se {targetToday}</strong>
-                {targetToday > 0 && achievedToday >= targetToday ? ' — Target poora!' : ''}
+                <strong>Today's target: {achievedToday} of {targetToday}</strong>
+                {targetToday > 0 && achievedToday >= targetToday ? ' — Target reached!' : ''}
               </span>
               <span className="block h-2 flex-1 min-w-[140px] rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achievedToday} of ${targetToday} sales today`}>
                 <span
@@ -349,7 +349,7 @@ const MySalesView: React.FC = () => {
               </span>
             </>
           )}
-          <span className="text-[11px] text-slate-400 ml-auto">Achieved = aaj ki saari sales (har status count hoti hai).</span>
+          <span className="text-[11px] text-slate-400 ml-auto">Achieved = all of today's sales (every status counts).</span>
         </CardContent>
       </Card>
 
@@ -357,17 +357,17 @@ const MySalesView: React.FC = () => {
       <Card>
         <CardContent className="p-4">
           <p className="flex items-center gap-2 text-sm font-semibold mb-1">
-            <BellRing className="h-4 w-4" /> Mere Pending Follow-ups
+            <BellRing className="h-4 w-4" /> My Pending Follow-ups
             <span className="font-normal text-slate-400">({followUps.length})</span>
           </p>
           <p className="text-[11px] text-slate-400 mb-3">
-            Sirf aapki Pending sales jinki follow-up date set hai — overdue (aaj se pehle ki date) pehle, red mein.
-            Follow-up complete karne ke liye Admin ko batayein.
+            Only your Pending sales with a follow-up date — overdue (a date before today) first, shown in red.
+            To complete a follow-up, tell Admin.
           </p>
           {followUpsLoading ? (
             <SalesTableSkeleton rows={2} />
           ) : followUps.length === 0 ? (
-            <p className="text-xs text-slate-400 py-1">Koi pending follow-up nahi hai.</p>
+            <p className="text-xs text-slate-400 py-1">No pending follow-ups.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

@@ -114,26 +114,26 @@ const TONE: Record<SalesStatItem['tone'], { icon: string; value: string }> = {
   teal: { icon: 'bg-teal-50 text-teal-600 dark:bg-teal-950/40', value: 'text-slate-900 dark:text-white' },
 };
 
-/** Summary cards — tinted icon square, uppercase label, big tabular value.
-    Kept compact (~20% smaller than the first version: tighter padding,
-    smaller icon square and value font, smaller gaps) so more cards fit
-    in a row and the page looks less bulky. Same cards and numbers —
-    only the size changed. */
+/** Summary cards — tinted icon square, uppercase label, tabular value.
+    Very compact (~70% smaller than the previous version: minimal
+    padding, tiny icon square and value font, tight gaps) so the
+    numbers read as small chips, not big cards. Same cards and
+    numbers — only the size changed. */
 export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
-  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
     {items.map(({ label, value, subtext, icon: Icon, tone }) => (
       <Card key={label}>
-        <CardContent className="p-2.5 sm:p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className={`inline-flex items-center justify-center h-6 w-6 rounded-lg ${TONE[tone].icon}`}>
-              <Icon className="h-3.5 w-3.5" />
+        <CardContent className="p-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className={`inline-flex items-center justify-center h-4 w-4 rounded-md ${TONE[tone].icon}`}>
+              <Icon className="h-2.5 w-2.5" />
             </span>
           </div>
-          <p className={`mt-2 text-lg sm:text-xl font-bold tabular-nums ${TONE[tone].value}`}>{value}</p>
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className={`mt-1 text-[13px] leading-tight font-bold tabular-nums ${TONE[tone].value}`}>{value}</p>
+          <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-0">
             {label}
           </p>
-          {subtext ? <p className="text-[10px] text-slate-400 mt-0.5">{subtext}</p> : null}
+          {subtext ? <p className="text-[9px] leading-tight text-slate-400 mt-0">{subtext}</p> : null}
         </CardContent>
       </Card>
     ))}

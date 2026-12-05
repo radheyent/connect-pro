@@ -98,7 +98,7 @@ const SalesRecordForm: React.FC<Props> = ({
   // If this phone already exists in sales_records (any month), show
   // an amber warning with the existing row's date / employee /
   // activation type. Saving is still allowed — admin's choice —
-  // but only after ticking "Phir bhi save karo". The row being
+  // but only after ticking "Save anyway". The row being
   // edited (excludeId) never counts as its own duplicate.
   const [duplicate, setDuplicate] = useState<{ sale_date: string; employee_name: string | null; activation_type: string | null } | null>(null);
   const [dupConfirmed, setDupConfirmed] = useState(false);
@@ -178,20 +178,20 @@ const SalesRecordForm: React.FC<Props> = ({
 
   const handleSubmit = async () => {
     const phone = customerPhone.replace(/\D/g, '');
-    if (!saleDate) { toast.error('Date chahiye'); return; }
-    if (!employeeId) { toast.error('Employee chuno'); return; }
-    if (!customerName.trim()) { toast.error('Customer Name chahiye'); return; }
-    if (phone.length !== 10) { toast.error('Customer No 10 digit ka hona chahiye'); return; }
-    if (!activationType) { toast.error('Activation Type chuno (MNP / New / P2P)'); return; }
+    if (!saleDate) { toast.error('Date is required'); return; }
+    if (!employeeId) { toast.error('Select an employee'); return; }
+    if (!customerName.trim()) { toast.error('Customer Name is required'); return; }
+    if (phone.length !== 10) { toast.error('Customer No must be 10 digits'); return; }
+    if (!activationType) { toast.error('Select an Activation Type (MNP / New / P2P)'); return; }
     const expenseNum = expense.trim() === '' ? 0 : parseFloat(expense.replace(/[₹,\s]/g, ''));
-    if (!Number.isFinite(expenseNum)) { toast.error('Expense mein sahi number daalo'); return; }
-    if (expenseNum < 0) { toast.error('Minus nahi chalega — Expense hamesha 0 ya usse zyada daaliye'); return; }
+    if (!Number.isFinite(expenseNum)) { toast.error('Enter a valid number for Expense'); return; }
+    if (expenseNum < 0) { toast.error('Negative values are not allowed — Expense must be 0 or more'); return; }
     const creditNum = credit.trim() === '' ? 0 : parseFloat(credit.replace(/[₹,\s]/g, ''));
-    if (!Number.isFinite(creditNum)) { toast.error('Credit mein sahi number daalo'); return; }
-    if (creditNum < 0) { toast.error('Minus nahi chalega — Credit hamesha 0 ya usse zyada daaliye'); return; }
+    if (!Number.isFinite(creditNum)) { toast.error('Enter a valid number for Credit'); return; }
+    if (creditNum < 0) { toast.error('Negative values are not allowed — Credit must be 0 or more'); return; }
     // Duplicate phone: admin may still save, but only after ticking
-    // the "Phir bhi save karo" checkbox under the warning.
-    if (duplicate && !dupConfirmed) { toast.error('Ye customer pehle se hai — save karne ke liye "Phir bhi save karo" tick karo'); return; }
+    // the "Save anyway" checkbox under the warning.
+    if (duplicate && !dupConfirmed) { toast.error('This customer already exists — tick "Save anyway" to save'); return; }
     const closedByName = effectiveClosedBy;
     await onSubmit({
       sale_date: saleDate,
@@ -221,18 +221,18 @@ const SalesRecordForm: React.FC<Props> = ({
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Date *</label>
             <Input type="date" value={saleDate} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} />
-            <p className="text-[11px] text-slate-400 mt-1">Sale ki date — month date se hi niklega.</p>
+            <p className="text-[11px] text-slate-400 mt-1">Sale date — the month is derived from this date.</p>
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee *</label>
             <Input
-              placeholder="Employee search karo — naam ya EMP code…"
+              placeholder="Search employee — name or EMP code…"
               value={empSearch}
               onChange={(e) => setEmpSearch(e.target.value)}
               className="h-8 text-xs mb-1"
             />
             <Select value={employeeId} onValueChange={setEmployeeId} disabled={loadingEmps}>
-              <SelectTrigger><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Employee chuno'} /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Select an employee'} /></SelectTrigger>
               <SelectContent>
                 {filteredEmployees.map((e) => (
                   <SelectItem key={e.id} value={e.id}>{empDisplay(e)}</SelectItem>
@@ -242,7 +242,7 @@ const SalesRecordForm: React.FC<Props> = ({
                 )}
               </SelectContent>
             </Select>
-            <p className="text-[11px] text-slate-400 mt-1">Jis employee ki sale hai — uski ID khud jud jayegi. Disabled wale purani entries ke liye hain.</p>
+            <p className="text-[11px] text-slate-400 mt-1">The employee whose sale this is — their ID is linked automatically. Disabled employees are listed for old entries.</p>
           </div>
         </div>
 
@@ -256,7 +256,7 @@ const SalesRecordForm: React.FC<Props> = ({
               else { setClosedBy(v); setClosedByOther(''); }
             }}
           >
-            <SelectTrigger><SelectValue placeholder="Field boy chuno (optional)" /></SelectTrigger>
+            <SelectTrigger><SelectValue placeholder="Select a field boy (optional)" /></SelectTrigger>
             <SelectContent>
               {closedByOptions.map((n) => (
                 <SelectItem key={n} value={n}>{n}</SelectItem>
@@ -267,12 +267,12 @@ const SalesRecordForm: React.FC<Props> = ({
           {closedByValue === '__other__' && (
             <Input
               className="mt-2"
-              placeholder="Closed By ka naam likho"
+              placeholder="Type the Closed By name"
               value={closedByOther}
               onChange={(e) => setClosedByOther(e.target.value)}
             />
           )}
-          <p className="text-[11px] text-slate-400 mt-1">Field boy jisne close kiya — sirf naam save hoga.</p>
+          <p className="text-[11px] text-slate-400 mt-1">The field boy who closed the sale — only the name is saved.</p>
         </div>
 
         <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
@@ -290,18 +290,18 @@ const SalesRecordForm: React.FC<Props> = ({
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               />
-              <p className="text-[11px] text-slate-400 mt-1">10 digit, bina space ke.</p>
+              <p className="text-[11px] text-slate-400 mt-1">10 digits, no spaces.</p>
               {duplicate && (
                 <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
                   <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                    ⚠ Ye customer pehle se hai — {duplicate.sale_date}, {duplicate.employee_name || 'Unknown'}, {duplicate.activation_type || '—'}
+                    ⚠ This customer already exists — {duplicate.sale_date}, {duplicate.employee_name || 'Unknown'}, {duplicate.activation_type || '—'}
                   </p>
                   <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">
-                    Isi phone number pe pehle se ek sale hai. Agar ye alag sale hai to tick karke phir bhi save kar sakte ho.
+                    A sale already exists for this phone number. If this is a different sale, tick the box to save it anyway.
                   </p>
                   <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
                     <input type="checkbox" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
-                    Phir bhi save karo
+                    Save anyway
                   </label>
                 </div>
               )}
@@ -334,10 +334,10 @@ const SalesRecordForm: React.FC<Props> = ({
                 value={expense}
                 onChange={(e) => setExpense(e.target.value)}
               />
-              <p className="text-[11px] text-slate-400 mt-1">Visit charge — 0 ya 100, minus nahi chalega.</p>
+              <p className="text-[11px] text-slate-400 mt-1">Visit charge — 0 or 100. Negative values are not allowed.</p>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — agar collect hua ho (₹)</label>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — if collected (₹)</label>
               <Input
                 inputMode="decimal"
                 type="number"
@@ -346,7 +346,7 @@ const SalesRecordForm: React.FC<Props> = ({
                 value={credit}
                 onChange={(e) => setCredit(e.target.value)}
               />
-              <p className="text-[11px] text-slate-400 mt-1">Customer se agar paisa collect hua ho to yahan daalo, warna 0 chhodo.</p>
+              <p className="text-[11px] text-slate-400 mt-1">If any amount was collected from the customer, enter it here, otherwise leave 0.</p>
             </div>
           </div>
         </div>
@@ -368,7 +368,7 @@ const SalesRecordForm: React.FC<Props> = ({
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Follow-up Date (optional)</label>
             <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} />
-            <p className="text-[11px] text-slate-400 mt-1">Pending sale ka follow-up kab karna hai — ye date "Pending Follow-ups" mein dikhegi (overdue pehle).</p>
+            <p className="text-[11px] text-slate-400 mt-1">When to follow up on this Pending sale — this date appears in "Pending Follow-ups" (overdue first).</p>
           </div>
         </div>
 
