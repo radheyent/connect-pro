@@ -30,10 +30,12 @@ import {
    Columns match the All_Sales_Data sheet exactly (Table1_12):
    Date | Employee | Closed By | CustomerName | CustomerNo |
    ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks | Final Remarks |
-   Expense (visit charge — the sheet's visit-charge column, may be
-   negative) | Credit (amount collected — NOT in the sheet, 0 on
-   upload, entered later) | Expense Remarks (DB column
-   revenue_remarks). The legacy visit-charge DB column is never shown.
+   Expense (visit charge) | Credit (amount collected — NOT in the
+   sheet, 0 on upload, entered later) | Expense Remarks (DB column
+   revenue_remarks). Expense and Credit are ALWAYS >= 0 (Dr/Cr are
+   separate — NO negative amounts in Sales; an old sheet's -100
+   becomes Expense 100 on upload). The legacy visit-charge DB
+   column is never shown.
    There is NO status column in the sheet or the DB — status
    (Confirm / Cancel / Rejected / Pending) is DERIVED from the
    Final Remarks / Remarks text (deriveSaleStatus in
@@ -655,7 +657,7 @@ const SalesDashboardPage: React.FC = () => {
     <div className="space-y-4">
       <SalesPageHeader
         title="Sales Dashboard"
-        subtitle={`${periodLabel} · All employees · Expense (visit charge) can be negative · Credit is amount collected`}
+        subtitle={`${periodLabel} · All employees · Expense (visit charge) and Credit are always positive — no minus amounts`}
       />
       {/* Add Sale and Upload Sales live here as tabs — the side menu
           has only one Sales entry. */}

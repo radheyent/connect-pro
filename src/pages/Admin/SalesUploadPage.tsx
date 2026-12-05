@@ -54,8 +54,10 @@ import {
 
    Employee resolution uses user_profiles from the CALLING
    project — the link is always the UUID, never the name.
-   Date is DD/MM/YYYY in the sheet; Expense (the sheet's
-   visit-charge column) may be negative.
+   Date is DD/MM/YYYY in the sheet. Expense and Credit are
+   ALWAYS >= 0 (Dr/Cr are separate — NO negative amounts in
+   Sales): a -100 in an old sheet becomes Expense 100 on
+   upload (see sheetRowToExpenseCredit in supabaseSales.ts).
    ───────────────────────────────────────────────────────────── */
 
 type FieldKey =
@@ -73,7 +75,7 @@ const FIELD_OPTIONS: Array<{ value: FieldKey; label: string }> = [
   { value: 'activation_type', label: 'ActivationType (MNP / New / P2P)' },
   { value: 'remarks', label: 'Remarks' },
   { value: 'final_remarks', label: 'Final Remarks' },
-  { value: 'expense', label: 'Expense — Visit charge (₹, may be negative)' },
+  { value: 'expense', label: 'Expense — Visit charge (₹, hamesha 0 ya zyada; -100 → 100)' },
   { value: 'revenue_remarks', label: 'Expense Remarks' },
 ];
 
@@ -278,7 +280,10 @@ const SalesUploadPage: React.FC = () => {
         final_remarks: String(get('final_remarks') ?? '').trim(),
         // Sheet visit-charge column -> Expense, Credit = 0
         // (sheetRowToExpenseCredit — the sheet has no Credit column).
+        // NO negative amounts in Sales: an old sheet's -100 becomes
+        // Expense 100 (Dr/Cr are separate), flagged below.
         ...sheetRowToExpenseCredit(get('expense')),
+        expenseConverted: parseFloat(String(get('expense') ?? '').replace(/[₹,\s]/g, '')) < 0,
         revenue_remarks: String(get('revenue_remarks') ?? '').trim(),
         raw,
         skipNote,
@@ -511,6 +516,13 @@ const SalesUploadPage: React.FC = () => {
               Credit 0 — sheet mein nahi hai: the sheet has no collected-amount column, so every
               uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit.
             </p>
+            {preview.some((r) => (r as any).expenseConverted && !r.skipNote) && (
+              <p className="text-xs text-amber-600 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Minus nahi chalega — purani sheet ki −100 wali rows Expense 100 ban jayengi
+                (Dr/Cr alag hain, isliye koi minus amount nahi hoga).
+              </p>
+            )}
             {preview.some((r) => r.monthMismatch && !r.skipNote) && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />

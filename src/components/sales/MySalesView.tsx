@@ -31,9 +31,10 @@ import {
    Employee = own id counts. Columns match the All_Sales_Data
    sheet: Date | Employee | Closed By | CustomerName |
    CustomerNo | ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks |
-   Final Remarks | Expense (visit charge, may be negative) |
-   Credit (amount collected) | Expense Remarks (DB column
-   revenue_remarks).
+   Final Remarks | Expense (visit charge, always >= 0) |
+   Credit (amount collected, always >= 0) | Expense Remarks
+   (DB column revenue_remarks). NO negative amounts in Sales —
+   Dr/Cr are separate.
    FIELD BOY LINKAGE (prepare only — no expenses page here):
    these same per-row expense / credit values, grouped by
    "Closed By" (the field boy who closed the sale), are what

@@ -17,10 +17,10 @@ import SalesRecordForm, { type SalesFormEmp, type SalesFormValues } from '@/comp
    Columns match the All_Sales_Data sheet exactly:
      Date | Employee | Closed By | CustomerName | CustomerNo |
      ActivationType (MNP / New / P2P — P2P = prepaid to postpaid) | Remarks | Final Remarks |
-     Expense (visit charge — the sheet's old visit-charge column,
-     may be negative) | Credit (amount collected — NOT in the
+     Expense (visit charge) | Credit (amount collected — NOT in the
      sheet, entered here) | Expense Remarks (DB column
-     revenue_remarks).
+     revenue_remarks). Expense and Credit are ALWAYS >= 0 —
+     no negative amounts in Sales (Dr/Cr are separate).
    No Reason column (dropped per Ricky).
 
    Employee resolution — the Employee dropdown lists ACTIVE and
