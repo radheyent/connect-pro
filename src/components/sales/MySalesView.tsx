@@ -275,8 +275,19 @@ const MySalesView: React.FC = () => {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  // Same fix as the admin pages: keep the page header visible even
+  // when Sales is not configured — only the table/content below is
+  // replaced by the setup message.
   if (!isSalesConfigured) {
-    return <SalesNotConfigured title="My Sales" forEmployee />;
+    return (
+      <div className="space-y-4">
+        <SalesPageHeader
+          title="My Sales"
+          subtitle="Only your own sales are shown here — never anyone else's"
+        />
+        <SalesNotConfigured title="My Sales" forEmployee bare />
+      </div>
+    );
   }
 
   const avgExpense = summary.count > 0 ? summary.expense / summary.count : 0;

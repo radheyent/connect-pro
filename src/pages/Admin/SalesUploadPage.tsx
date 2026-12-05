@@ -430,8 +430,21 @@ const SalesUploadPage: React.FC = () => {
     }
   };
 
+  // Header + tabs must ALWAYS render, even when the 2nd Supabase
+  // project is not configured yet — otherwise the admin never sees
+  // the Sales / Add Sale / Upload Sales tabs. Only the upload area
+  // below is replaced by the setup message.
   if (!isSalesConfigured) {
-    return <SalesNotConfigured title="Upload Sales" />;
+    return (
+      <div className="space-y-4">
+        <SalesPageHeader
+          title="Upload Sales"
+          subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use the Add Sale tab instead."
+        />
+        <SalesTabs />
+        <SalesNotConfigured title="Upload Sales" bare />
+      </div>
+    );
   }
 
   // Upload flow step: 1 Choose file → 2 Map columns → 3 Preview → 4 Upload done.
