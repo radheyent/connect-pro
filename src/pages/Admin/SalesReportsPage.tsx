@@ -27,10 +27,11 @@ import {
    - Month-wise summary (current vs previous month + per-month
      table; click a month row to open the Sales tab filtered
      to that month),
-   - Per-employee totals (status counts + Incentive column),
+   - Employee Performance (status counts + Incentive column,
+     Expense / Credit last),
    - Field Boy Collection (by Closed By),
    - Incentive Rates (MNP / New / P2P per-sale rate).
-   The per-employee totals and the collection follow the period
+   The Employee Performance table and the collection follow the period
    filter on this page (month / all months / date range); the
    month-wise summary is unfiltered (all months, all employees).
    Status is DERIVED from Final Remarks / Remarks text
@@ -174,24 +175,28 @@ const SalesReportsPage: React.FC = () => {
         onSelectMonth={(m) => navigate('/admin/sales', { state: { month: m } })}
       />
 
-      {/* Per-employee totals — searchable by name / EMP code */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
-            <Users className="h-4 w-4" /> Per-Employee Totals
-            <span className="font-normal text-slate-400">({periodLabel})</span>
+      {/* Employee Performance — clean professional report table.
+          Columns: status counts first, money (Expense / Credit) last.
+          No heavy lines, no striping, one short note only. */}
+      <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
+        <CardHeader className="px-4 pt-4 pb-3">
+          <div className="flex items-center gap-3">
+            <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
+              <Users className="h-4 w-4 text-slate-500" /> Employee Performance
+              <span className="font-normal text-[13px] text-slate-400">({periodLabel})</span>
+            </CardTitle>
             <span className="relative ml-auto">
-              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
               <Input
                 placeholder="Search employee / EMP code…"
                 value={perEmpSearch}
                 onChange={(e) => setPerEmpSearch(e.target.value)}
-                className="h-7 w-52 pl-7 text-xs font-normal"
+                className="h-8 w-48 pl-8 text-xs font-normal"
               />
             </span>
-          </CardTitle>
+          </div>
         </CardHeader>
-        <CardContent className="p-4 pt-0">
+        <CardContent className="px-4 pb-4 pt-0">
           {perEmpLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : perEmp.length === 0 ? (
@@ -200,41 +205,41 @@ const SalesReportsPage: React.FC = () => {
             <p className="text-xs text-slate-400 py-2">No employee matches "{perEmpSearch}" in this period.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-[13px]">
                 <thead>
-                  <tr className="text-left text-xs text-slate-400 border-b">
-                    <th className="py-2 pr-2 w-10">#</th>
-                    <th className="py-2 pr-2">Employee</th>
-                    <th className="py-2 pr-2 text-right">Sales</th>
-                    <th className="py-2 pr-2 text-right">Expense</th>
-                    <th className="py-2 pr-2 text-right">Credit</th>
-                    <th className="py-2 pr-2 text-right">Confirm</th>
-                    <th className="py-2 pr-2 text-right">Cancel</th>
-                    <th className="py-2 pr-2 text-right">Rejected</th>
-                    <th className="py-2 pr-2 text-right">Pending</th>
-                    <th className="py-2 text-right">Incentive</th>
+                  <tr className="bg-slate-50 dark:bg-slate-800/50 text-left">
+                    <th className="py-2 px-3 w-10 text-[11px] font-semibold uppercase tracking-wide text-slate-500">#</th>
+                    <th className="py-2 px-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Employee</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sales</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Confirm</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Cancel</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Rejected</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Pending</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500" title="Incentive is paid only on Confirm sales">Incentive</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Expense</th>
+                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Credit</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredPerEmp.map((e, i) => (
-                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40">
-                      <td className="py-2 pr-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
-                      <td className="py-2 pr-2 font-medium">{empLabel(e.id)}</td>
-                      <td className="py-2 pr-2 text-right tabular-nums">{e.count}</td>
-                      <td className="py-2 pr-2 text-right"><MoneyCell value={e.expense} /></td>
-                      <td className="py-2 pr-2 text-right"><MoneyCell value={e.credit} /></td>
-                      <td className="py-2 pr-2 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
-                      <td className="py-2 pr-2 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
-                      <td className="py-2 pr-2 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
-                      <td className="py-2 pr-2 text-right tabular-nums font-semibold">{e.pending}</td>
-                      <td className="py-2 text-right" title="Incentive is paid only on Confirm sales"><MoneyCell value={empIncentive(e)} /></td>
+                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800/60 last:border-0 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                      <td className="py-2.5 px-3 text-xs text-slate-400 tabular-nums">{i + 1}</td>
+                      <td className="py-2.5 px-3 font-medium">{empLabel(e.id)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{e.count}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold">{e.pending}</td>
+                      <td className="py-2.5 px-3 text-right" title="Incentive is paid only on Confirm sales"><MoneyCell value={empIncentive(e)} /></td>
+                      <td className="py-2.5 px-3 text-right"><MoneyCell value={e.expense} /></td>
+                      <td className="py-2.5 px-3 text-right"><MoneyCell value={e.credit} /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-          <p className="text-[11px] text-slate-400 mt-2">Incentive is paid only on Confirm sales — Confirm MNP × MNP rate + Confirm New × New rate + Confirm P2P × P2P rate (rates are set below in "Incentive Rates").</p>
+          <p className="text-[11px] text-slate-400 mt-3">Incentive is paid only on Confirm sales.</p>
         </CardContent>
       </Card>
 

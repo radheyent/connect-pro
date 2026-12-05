@@ -154,7 +154,7 @@ The sheet has **no employee code or email column — name only**.
     phone / Closed By / activation / remarks) to find rows before uploading.
   - **Reports** tab (`/admin/sales/reports`) — all report sections,
     each in its own card, with its own period filter (month / all
-    months / date range) for the per-employee totals and the field
+    months / date range) for the Employee Performance table and the field
     boy collection:
     - **Month-wise Sales:** a **Current vs Previous month**
       comparison strip (expense, credit and sales count, with ₹ and %
@@ -167,9 +167,10 @@ The sheet has **no employee code or email column — name only**.
       batches of light columns — no view / RPC / extra SQL is needed
       (see the comment at the top of
       `src/components/sales/salesAdminShared.tsx`).
-    - **Per-Employee Totals:** expense + credit per employee, with
-      Confirm / Cancel / Rejected / Pending counts and an Incentive
-      column, **with its own search box (name / EMP code)**.
+    - **Employee Performance:** Confirm / Cancel / Rejected / Pending
+      counts and an Incentive column per employee, with Expense and
+      Credit as the last columns, **with its own search box (name /
+      EMP code)**.
     - **Field Boy Collection:** per Closed By — total sales, total
       Expense, total Credit, Credit pending (see §8.3); expand a row
       for the pending customers list.
@@ -204,7 +205,7 @@ So a row whose Final Remarks says "Pending" is Pending, a blank
 Final Remarks / Remarks is Pending ("not confirmed yet"), and any
 other free-text remark with no keyword is also Pending. The derived
 status appears as a pill in the sales table, in the summary cards,
-in the per-employee totals, and in the month-wise table — all from
+in the Employee Performance table, and in the month-wise table — all from
 the same helper, so they can never disagree. If the sheet ever gains
 a real status column, replace this helper with a column read instead
 of changing every view.
@@ -359,9 +360,9 @@ more than once). New projects get everything from the main script.
 - **RULE — Incentive is paid only on Confirm sales:**
   incentive = (Confirm MNP × MNP rate) + (Confirm New × New rate)
   + (Confirm P2P × P2P rate). Cancel / Rejected / Pending earn
-  nothing. The note is shown in the UI ("Incentive sirf Confirm
-  sales par milta hai").
-- The **per-employee totals table** gains an **Incentive** column
+  nothing. The short note "Incentive is paid only on Confirm sales."
+  is shown under the Employee Performance table.
+- The **Employee Performance table** gains an **Incentive** column
   (same formula, per employee, for the selected period), and the
   **month-wise summary** shows total incentive per month.
   Changing a rate re-computes both (the month-wise summary reads

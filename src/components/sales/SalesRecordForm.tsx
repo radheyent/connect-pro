@@ -70,6 +70,12 @@ interface Props {
   excludeId?: string;
 }
 
+/** Number input display: empty when 0 / missing, so the field shows
+    its placeholder instead of a stray pre-filled "0". Submit treats
+    empty as 0 (see handleSubmit). */
+const numInput = (v: number | undefined | null): string =>
+  v === undefined || v === null || v === 0 ? '' : String(Math.abs(v));
+
 const SalesRecordForm: React.FC<Props> = ({
   employees, loadingEmps, initial, submitLabel, saving, onSubmit, onCancel, cardTitle, excludeId,
 }) => {
@@ -86,12 +92,8 @@ const SalesRecordForm: React.FC<Props> = ({
   const [activationType, setActivationType] = useState(initial?.activation_type || '');
   const [remarks, setRemarks] = useState(initial?.remarks || '');
   const [finalRemarks, setFinalRemarks] = useState(initial?.final_remarks || '');
-  const [expense, setExpense] = useState(
-    initial?.expense === undefined || initial?.expense === null ? '0' : String(Math.abs(initial.expense)),
-  );
-  const [credit, setCredit] = useState(
-    initial?.credit === undefined || initial?.credit === null ? '0' : String(Math.abs(initial.credit)),
-  );
+  const [expense, setExpense] = useState(numInput(initial?.expense));
+  const [credit, setCredit] = useState(numInput(initial?.credit));
   const [expenseRemarks, setExpenseRemarks] = useState(initial?.revenue_remarks || '');
   const [followUpDate, setFollowUpDate] = useState(initial?.follow_up_date || '');
   // ── Duplicate customer warning (Feature 4) ─────────────────
@@ -139,8 +141,8 @@ const SalesRecordForm: React.FC<Props> = ({
     setActivationType(initial?.activation_type || '');
     setRemarks(initial?.remarks || '');
     setFinalRemarks(initial?.final_remarks || '');
-    setExpense(initial?.expense === undefined || initial?.expense === null ? '0' : String(Math.abs(initial.expense)));
-    setCredit(initial?.credit === undefined || initial?.credit === null ? '0' : String(Math.abs(initial.credit)));
+    setExpense(numInput(initial?.expense));
+    setCredit(numInput(initial?.credit));
     setExpenseRemarks(initial?.revenue_remarks || '');
     setFollowUpDate(initial?.follow_up_date || '');
     setDuplicate(null);
@@ -210,18 +212,18 @@ const SalesRecordForm: React.FC<Props> = ({
   };
 
   return (
-    <Card>
+    <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
       {cardTitle ? (
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">{cardTitle}</CardTitle>
+        <CardHeader className="px-4 pt-4 pb-3">
+          <CardTitle className="text-[15px] font-semibold">{cardTitle}</CardTitle>
         </CardHeader>
       ) : null}
-      <CardContent className="p-4 pt-0 space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <CardContent className="px-4 pb-4 pt-0 space-y-4">
+        {/* Date + Employee */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Date *</label>
-            <Input type="date" value={saleDate} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} />
-            <p className="text-[11px] text-slate-400 mt-1">Sale date — the month is derived from this date.</p>
+            <Input type="date" value={saleDate} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className="text-sm" />
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee *</label>
@@ -229,10 +231,10 @@ const SalesRecordForm: React.FC<Props> = ({
               placeholder="Search employee — name or EMP code…"
               value={empSearch}
               onChange={(e) => setEmpSearch(e.target.value)}
-              className="h-8 text-xs mb-1"
+              className="text-sm mb-1.5"
             />
             <Select value={employeeId} onValueChange={setEmployeeId} disabled={loadingEmps}>
-              <SelectTrigger><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Select an employee'} /></SelectTrigger>
+              <SelectTrigger className="w-full text-sm"><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Select an employee'} /></SelectTrigger>
               <SelectContent>
                 {filteredEmployees.map((e) => (
                   <SelectItem key={e.id} value={e.id}>{empDisplay(e)}</SelectItem>
@@ -242,10 +244,10 @@ const SalesRecordForm: React.FC<Props> = ({
                 )}
               </SelectContent>
             </Select>
-            <p className="text-[11px] text-slate-400 mt-1">The employee whose sale this is — their ID is linked automatically. Disabled employees are listed for old entries.</p>
           </div>
         </div>
 
+        {/* Closed By (field boy) */}
         <div>
           <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Closed By (field boy)</label>
           <Select
@@ -256,7 +258,7 @@ const SalesRecordForm: React.FC<Props> = ({
               else { setClosedBy(v); setClosedByOther(''); }
             }}
           >
-            <SelectTrigger><SelectValue placeholder="Select a field boy (optional)" /></SelectTrigger>
+            <SelectTrigger className="w-full text-sm"><SelectValue placeholder="Select a field boy (optional)" /></SelectTrigger>
             <SelectContent>
               {closedByOptions.map((n) => (
                 <SelectItem key={n} value={n}>{n}</SelectItem>
@@ -266,109 +268,104 @@ const SalesRecordForm: React.FC<Props> = ({
           </Select>
           {closedByValue === '__other__' && (
             <Input
-              className="mt-2"
+              className="mt-2 text-sm"
               placeholder="Type the Closed By name"
               value={closedByOther}
               onChange={(e) => setClosedByOther(e.target.value)}
             />
           )}
-          <p className="text-[11px] text-slate-400 mt-1">The field boy who closed the sale — only the name is saved.</p>
         </div>
 
+        {/* Customer */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer Name *</label>
+            <Input placeholder="e.g. Sachin" value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="text-sm" />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer No (10 digit) *</label>
+            <Input
+              inputMode="numeric"
+              placeholder="e.g. 9690376080"
+              value={customerPhone}
+              onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+              className="text-sm"
+            />
+            {duplicate && (
+              <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
+                <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                  ⚠ This customer already exists — {duplicate.sale_date}, {duplicate.employee_name || 'Unknown'}, {duplicate.activation_type || '—'}
+                </p>
+                <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                  <input type="checkbox" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
+                  Save anyway
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Activation + Expense + Credit — one row on desktop */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type *</label>
+            <Select value={activationType} onValueChange={setActivationType}>
+              <SelectTrigger className="w-full text-sm"><SelectValue placeholder="MNP / New / P2P" /></SelectTrigger>
+              <SelectContent>
+                {ACTIVATION_TYPES.map((t) => (
+                  <SelectItem key={t} value={t}>{t}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-[11px] text-slate-400 mt-1">P2P = prepaid to postpaid.</p>
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense — Visit charge (₹)</label>
+            <Input
+              inputMode="decimal"
+              type="number"
+              min={0}
+              placeholder="e.g. 0, 100"
+              value={expense}
+              onChange={(e) => setExpense(e.target.value)}
+              className="text-sm"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — if collected (₹)</label>
+            <Input
+              inputMode="decimal"
+              type="number"
+              min={0}
+              placeholder="e.g. 0, 100, 500"
+              value={credit}
+              onChange={(e) => setCredit(e.target.value)}
+              className="text-sm"
+            />
+          </div>
+        </div>
+
+        {/* Remarks — grouped and visually separate from the fields above */}
         <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Customer</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Remarks</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer Name *</label>
-              <Input placeholder="e.g. Sachin" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Remarks</label>
+              <Input placeholder="e.g. Port code, SD 200 Paytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} className="text-sm" />
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer No (10 digit) *</label>
-              <Input
-                inputMode="numeric"
-                placeholder="e.g. 9690376080"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              />
-              <p className="text-[11px] text-slate-400 mt-1">10 digits, no spaces.</p>
-              {duplicate && (
-                <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
-                  <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                    ⚠ This customer already exists — {duplicate.sale_date}, {duplicate.employee_name || 'Unknown'}, {duplicate.activation_type || '—'}
-                  </p>
-                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">
-                    A sale already exists for this phone number. If this is a different sale, tick the box to save it anyway.
-                  </p>
-                  <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
-                    <input type="checkbox" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
-                    Save anyway
-                  </label>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Activation &amp; expense / credit</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type *</label>
-              <Select value={activationType} onValueChange={setActivationType}>
-                <SelectTrigger><SelectValue placeholder="MNP / New / P2P" /></SelectTrigger>
-                <SelectContent>
-                  {ACTIVATION_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] text-slate-400 mt-1">P2P = prepaid to postpaid.</p>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Final Remarks</label>
+              <Input placeholder="e.g. Pending" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} className="text-sm" />
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense — Visit charge (₹)</label>
-              <Input
-                inputMode="decimal"
-                type="number"
-                min={0}
-                placeholder="e.g. 0, 100"
-                value={expense}
-                onChange={(e) => setExpense(e.target.value)}
-              />
-              <p className="text-[11px] text-slate-400 mt-1">Visit charge — 0 or 100. Negative values are not allowed.</p>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense Remarks</label>
+              <Input placeholder="e.g. Visit charge, No Charge" value={expenseRemarks} onChange={(e) => setExpenseRemarks(e.target.value)} className="text-sm" />
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — if collected (₹)</label>
-              <Input
-                inputMode="decimal"
-                type="number"
-                min={0}
-                placeholder="e.g. 0, 100, 500"
-                value={credit}
-                onChange={(e) => setCredit(e.target.value)}
-              />
-              <p className="text-[11px] text-slate-400 mt-1">If any amount was collected from the customer, enter it here, otherwise leave 0.</p>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Follow-up Date (optional)</label>
+              <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className="text-sm" />
+              <p className="text-[11px] text-slate-400 mt-1">Shown in Pending Follow-ups.</p>
             </div>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-4">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Remarks</p>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Remarks</label>
-            <Input placeholder="e.g. port Code, SD 200 pytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Final Remarks</label>
-            <Input placeholder="e.g. Pending" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense Remarks</label>
-            <Input placeholder="e.g. Visit charge, No Charge" value={expenseRemarks} onChange={(e) => setExpenseRemarks(e.target.value)} />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Follow-up Date (optional)</label>
-            <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} />
-            <p className="text-[11px] text-slate-400 mt-1">When to follow up on this Pending sale — this date appears in "Pending Follow-ups" (overdue first).</p>
           </div>
         </div>
 

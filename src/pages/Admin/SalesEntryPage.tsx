@@ -143,10 +143,10 @@ const SalesEntryPage: React.FC = () => {
   // below is replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4 max-w-2xl">
+      <div className="space-y-4 max-w-3xl">
         <SalesPageHeader
           title="Add Sale"
-          subtitle="Per-day single entry — one sale at a time. For old month-wise sheet data, use the Upload Sales tab instead."
+          subtitle="One sale at a time — for old month-wise data, use Upload Sales."
         />
         <SalesTabs />
         <SalesNotConfigured title="Add Sale" bare />
@@ -155,10 +155,10 @@ const SalesEntryPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-4 max-w-2xl">
+    <div className="space-y-4 max-w-3xl">
       <SalesPageHeader
         title="Add Sale"
-        subtitle="Per-day single entry — one sale at a time. For old month-wise sheet data, use the Upload Sales tab instead."
+        subtitle="One sale at a time — for old month-wise data, use Upload Sales."
       />
       {/* Add Sale and Upload Sales live inside the Sales page as tabs —
           the side menu has only one Sales entry. */}
