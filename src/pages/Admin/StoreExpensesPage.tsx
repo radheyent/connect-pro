@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/select';
 import {
   Plus, TrendingDown, TrendingUp, Wallet, Pencil, Trash2, AlertTriangle,
-  ChevronLeft, ChevronRight, Store, Upload, Download, FileSpreadsheet, X
+  ChevronLeft, ChevronRight, Store, Upload, Download, FileSpreadsheet, X, Search
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -58,6 +58,9 @@ const StoreExpensesPage: React.FC = () => {
   const [month, setMonth] = useState(format(new Date(), 'yyyy-MM'));
   const [specificDate, setSpecificDate] = useState(''); // '' = whole month
   const [categoryView, setCategoryView] = useState(false);
+  const [search, setSearch] = useState(''); // text search: description, remarks, spent-by, category
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [spentByFilter, setSpentByFilter] = useState('all');
 
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [expenseForm, setExpenseForm] = useState(EMPTY_EXPENSE);
@@ -108,6 +111,23 @@ const StoreExpensesPage: React.FC = () => {
     [credits, month, specificDate]
   );
 
+  // Search + category + spent-by filters apply to the LIST only — month
+  // totals and the category breakdown above keep using the full month lists.
+  const spentByOptions = useMemo(
+    () => [...new Set(expenses.map(e => e.spent_by_name).filter(Boolean))] as string[],
+    [expenses]
+  );
+  const matchesSearch = (hay: string, q: string) => !q || hay.toLowerCase().includes(q.toLowerCase());
+  const filteredExpenses = useMemo(() => monthExpenses.filter(e => {
+    if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
+    if (spentByFilter !== 'all' && (e.spent_by_name || '') !== spentByFilter) return false;
+    return matchesSearch([e.description, e.remarks, e.spent_by_name, e.category, String(e.amount), e.expense_date].filter(Boolean).join(' '), search.trim());
+  }), [monthExpenses, search, categoryFilter, spentByFilter]);
+  const filteredCredits = useMemo(() => monthCredits.filter(c => {
+    if (categoryFilter !== 'all' && c.category !== categoryFilter) return false;
+    return matchesSearch([c.description, c.reference, c.category, c.custom_category, String(c.amount), c.credit_date].filter(Boolean).join(' '), search.trim());
+  }), [monthCredits, search, categoryFilter]);
+
   // Category-wise spend breakdown (expenses only) for the "Category wise spent" view
   const categoryBreakdown = useMemo(() => {
     const map: Record<string, { total: number; count: number }> = {};
@@ -126,14 +146,14 @@ const StoreExpensesPage: React.FC = () => {
   const net = totalCredit - totalSpent;
 
   const combinedRows: Row[] = useMemo(() => {
-    const a: Row[] = monthExpenses.map(e => ({ kind: 'expense', ...e }));
-    const b: Row[] = monthCredits.map(c => ({ kind: 'credit', ...c }));
+    const a: Row[] = filteredExpenses.map(e => ({ kind: 'expense', ...e }));
+    const b: Row[] = filteredCredits.map(c => ({ kind: 'credit', ...c }));
     return [...a, ...b].sort((x, y) => {
       const dx = x.kind === 'expense' ? x.expense_date : x.credit_date;
       const dy = y.kind === 'expense' ? y.expense_date : y.credit_date;
       return dy.localeCompare(dx);
     });
-  }, [monthExpenses, monthCredits]);
+  }, [filteredExpenses, filteredCredits]);
 
   const shiftMonth = (delta: number) => {
     const [y, m] = month.split('-').map(Number);
@@ -410,6 +430,39 @@ const StoreExpensesPage: React.FC = () => {
             <Trash2 className="h-4 w-4 mr-1" /> Delete {selectedKeys.size} Selected
           </Button>
         )}
+      </div>
+
+      {/* Search + filters (list only — month totals above are unaffected) */}
+      <div className="flex flex-wrap gap-2 items-center bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
+        <div className="relative">
+          <Search className="h-4 w-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search description, remarks, spent-by, category…"
+            className="w-64 pl-8"
+          />
+        </div>
+        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Categories</SelectItem>
+            {OFFICE_CATEGORIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={spentByFilter} onValueChange={setSpentByFilter}>
+          <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Spent By</SelectItem>
+            {spentByOptions.map(n => <SelectItem key={n} value={n}>{n}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        {(search || categoryFilter !== 'all' || spentByFilter !== 'all') && (
+          <Button variant="ghost" size="sm" className="h-9 text-slate-500" onClick={() => { setSearch(''); setCategoryFilter('all'); setSpentByFilter('all'); }}>
+            <X className="h-3.5 w-3.5 mr-1" /> Clear filters
+          </Button>
+        )}
+        <span className="text-xs text-slate-400 ml-auto">{combinedRows.length} entries shown</span>
       </div>
 
       {categoryView && (

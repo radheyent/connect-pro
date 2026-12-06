@@ -137,12 +137,13 @@ const EmployeeDashboard: React.FC = () => {
           .order('call_start_time', { ascending: false })
           .limit(10);
         const leadById = new Map(loadedLeads.map((l: any) => [l.id, l]));
+        const empName = profile?.name || 'You';
         (calls || []).forEach((c: any) => {
           const lead = leadById.get(c.lead_id);
           if (!lead || !c.call_start_time) return;
           history.push({
             id: `call-${c.id}`,
-            message: `Called ${lead.name} — ${c.status_after_call || 'Not Connected'} • ${c.duration_seconds || 0}s`,
+            message: `${empName} called ${lead.name} — ${c.status_after_call || 'Not Connected'} • ${c.duration_seconds || 0}s`,
             timestamp: new Date(c.call_start_time),
             type: 'call_made',
           });
@@ -153,15 +154,17 @@ const EmployeeDashboard: React.FC = () => {
         if (isSalesConfigured) {
           const { data: sales } = await supabaseSales
             .from('sales_records')
-            .select('id,customer_name,activation_type,expense,credit,final_remarks,sale_date,created_at')
+            .select('id,customer_name,activation_type,final_remarks,sale_date,created_at')
             .eq('employee_id', user.id)
             .order('sale_date', { ascending: false })
             .limit(10);
           (sales || []).forEach((s: any) => {
             const status = deriveSaleStatus(s.final_remarks);
+            // No amounts here on purpose — Recent Activity never shows
+            // Expense/Credit (credit/debit) figures for employees.
             history.push({
               id: `sale-${s.id}`,
-              message: `Sale — ${s.customer_name || 'Customer'} (${s.activation_type || ''}) • ₹${s.expense || 0} expense, ₹${s.credit || 0} credit — ${status}`,
+              message: `Sale by ${profile?.name || 'You'} — ${s.customer_name || 'Customer'} (${s.activation_type || ''}) — ${status}`,
               timestamp: new Date(s.created_at || s.sale_date),
               type: 'sale',
             });
@@ -176,7 +179,7 @@ const EmployeeDashboard: React.FC = () => {
         .forEach((l: any) => {
           history.push({
             id: `fu-${l.id}`,
-            message: `Follow-up due — ${l.name} (${l.follow_up_date}${l.follow_up_time ? `, ${l.follow_up_time}` : ''})`,
+            message: `Follow-up due — ${l.name} (${l.follow_up_date}${l.follow_up_time ? `, ${l.follow_up_time}` : ''}) • ${profile?.name || 'You'}`,
             timestamp: new Date(`${l.follow_up_date}T09:00:00`),
             type: 'follow_up',
           });

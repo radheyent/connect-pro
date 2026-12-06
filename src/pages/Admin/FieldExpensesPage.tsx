@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/select';
 import {
   Plus, Check, X, Clock, MapPin, User, ChevronLeft, ChevronRight,
-  Truck, AlertTriangle, Trash2, Pencil, Upload, Download, FileSpreadsheet
+  Truck, AlertTriangle, Trash2, Pencil, Upload, Download, FileSpreadsheet, Search
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -57,6 +57,7 @@ const FieldExpensesPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [userFilter, setUserFilter] = useState<string>('all');
   const [creditOnly, setCreditOnly] = useState(false);
+  const [search, setSearch] = useState(''); // text search: name, description, category, date
   const [specificDate, setSpecificDate] = useState(''); // '' = whole month, else exact day filter
   const [sortMode, setSortMode] = useState<'date' | 'recent'>('date');
   const [selectMode, setSelectMode] = useState(false);
@@ -120,7 +121,20 @@ const FieldExpensesPage: React.FC = () => {
       .filter(r => !specificDate || r.expense_date === specificDate)
       .filter(r => statusFilter === 'all' || r.status === statusFilter)
       .filter(r => userFilter === 'all' || (r.source === 'field' ? r.field_boy_id : r.user_id) === userFilter)
-      .filter(r => !creditOnly || (r.source === 'field' && Number((r as FieldExpense).credit_total || 0) > 0));
+      .filter(r => !creditOnly || (r.source === 'field' && Number((r as FieldExpense).credit_total || 0) > 0))
+      .filter(r => {
+        if (!search.trim()) return true;
+        const q = search.trim().toLowerCase();
+        const hay = [
+          r.userName,
+          (r as any).description,
+          (r as any).category,
+          (r as any).custom_category,
+          r.expense_date,
+          String((r as any).conveyance_amount ?? (r as any).amount ?? ''),
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
 
     return rows.sort((x, y) => {
       if (sortMode === 'recent') {
@@ -128,7 +142,7 @@ const FieldExpensesPage: React.FC = () => {
       }
       return y.expense_date.localeCompare(x.expense_date);
     });
-  }, [fieldExpenses, employeeExpenses, userMap, month, specificDate, statusFilter, userFilter, creditOnly, sortMode]);
+  }, [fieldExpenses, employeeExpenses, userMap, month, specificDate, statusFilter, userFilter, creditOnly, sortMode, search]);
 
   const monthAll = useMemo(() => [
     ...fieldExpenses.map(f => ({ ...f, userName: userMap[f.field_boy_id] || 'Unknown' })),
@@ -527,6 +541,15 @@ const FieldExpensesPage: React.FC = () => {
 
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <div className="flex flex-wrap gap-2 items-center">
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, description, category, date…"
+              className="w-64 pl-8"
+            />
+          </div>
           <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
             <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -570,6 +593,16 @@ const FieldExpensesPage: React.FC = () => {
           >
             Credit Only
           </Button>
+          {(search || statusFilter !== 'all' || userFilter !== 'all' || specificDate || creditOnly) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 text-slate-500"
+              onClick={() => { setSearch(''); setStatusFilter('all'); setUserFilter('all'); setSpecificDate(''); setCreditOnly(false); }}
+            >
+              <X className="h-3.5 w-3.5 mr-1" /> Clear filters
+            </Button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {selectMode && selectedKeys.size > 0 && (
