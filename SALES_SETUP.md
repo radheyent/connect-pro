@@ -125,7 +125,7 @@ The sheet has **no employee code or email column — name only**.
   own clean page — reports and daily work are NOT stacked on the
   Sales tab any more, so nothing looks messy.
   - **Sales** tab — summary cards (Total Sales, Total Expense,
-    Total Credit, MNP/New/P2P, Confirm/Cancel/Rejected/Pending —
+    Total Credit, MNP/New/P2P, Confirm/Cancel/Pending —
     compact ~20% smaller cards), month / date-range / employee /
     ActivationType (MNP/New/P2P) / Closed By filters, sort
     (date / expense / credit), pagination, search
@@ -138,10 +138,15 @@ The sheet has **no employee code or email column — name only**.
     **Edit/Delete:** every row has Edit (pencil) and Delete (trash) —
     Edit opens the same form as Add Sale, prefilled, and re-derives the
     month from the new date; Delete asks for confirmation first.
+    **Bulk delete:** tick the checkbox on one or more rows (header
+    checkbox selects the whole current page) and a "Delete (N selected)"
+    button appears above the table — it asks for confirmation first.
+    Selection is for the current page only and clears on page/filter
+    change. Admin only.
     Employees/field boys have no edit/delete. **Export CSV** downloads
     the currently filtered rows with the exact sheet headers.
     **Status counts:** the summary cards show Confirm / Cancel /
-    Rejected / Pending totals, and every row in the sales table has a
+    Pending totals, and every row in the sales table has a
     Status pill. Status is **derived, not stored** — see §5.1 below.
   - **Add Sale** tab — per-day manual single entry:
     pick the date (defaults to today), employee (searchable dropdown —
@@ -163,14 +168,14 @@ The sheet has **no employee code or email column — name only**.
       comparison strip (expense, credit and sales count, with ₹ and %
       difference — green up, red down) and one row per month present
       in the data, newest first: sales, expense, credit, MNP / New /
-      P2P, Confirm / Cancel / Rejected / Pending, Incentive, and the
+      P2P, Confirm / Cancel / Pending, Incentive, and the
       month's top employee (name + expense, by expense). **Click a
       month row to open the Sales tab filtered to that month.**
       The month-wise totals are aggregated in code from paginated
       batches of light columns — no view / RPC / extra SQL is needed
       (see the comment at the top of
       `src/components/sales/salesAdminShared.tsx`).
-    - **Employee Performance:** Confirm / Cancel / Rejected / Pending
+    - **Employee Performance:** Confirm / Cancel / Pending
       counts and an Incentive column per employee, with Expense and
       Credit as the last columns, **with its own search box (name /
       EMP code)**.
@@ -203,26 +208,32 @@ The sheet has **no employee code or email column — name only**.
 ## 5.1 How sale status is derived (no status column)
 
 The sheet has **no status column**, and none was invented in the
-database — status is derived from the remarks text only, in code
-(`deriveSaleStatus()` in `src/lib/supabaseSales.ts`). Final Remarks
-is checked first, then Remarks; matching is case-insensitive and the
-first match in this order wins:
+database — status is derived from **Final Remarks only**, in code
+(`deriveSaleStatus()` in `src/lib/supabaseSales.ts`). The Remarks
+column is NOT used for status. Matching is case-insensitive, checked
+in this order:
 
-| Text contains | Status |
+| Final Remarks | Status |
 |---|---|
-| "confirm" | Confirm |
-| "cancel" | Cancel |
-| "reject" | Rejected |
-| "pending", blank, or no keyword at all | Pending |
+| blank / empty | Confirm |
+| contains "cancel" (covers "Cancelled") | Cancel |
+| contains "pending" | Pending |
+| any other text | Confirm |
 
-So a row whose Final Remarks says "Pending" is Pending, a blank
-Final Remarks / Remarks is Pending ("not confirmed yet"), and any
-other free-text remark with no keyword is also Pending. The derived
-status appears as a pill in the sales table, in the summary cards,
-in the Employee Performance table, and in the month-wise table — all from
-the same helper, so they can never disagree. If the sheet ever gains
-a real status column, replace this helper with a column read instead
-of changing every view.
+So a row whose Final Remarks is blank is **Confirm**, "Pending" is
+Pending, and "Cancelled" is Cancel. The derived status appears as a
+pill in the sales table, in the summary cards, in the Employee
+Performance table, and in the month-wise table — all from the same
+helper, so they can never disagree. If the sheet ever gains a real
+status column, replace this helper with a column read instead of
+changing every view.
+
+> **Rejected was removed completely on 2026-12-05 (Ricky's call):**
+> there is no Rejected status, column, count or pill anywhere in the
+> Sales UI any more. A row whose Final Remarks says "Rejected"
+> contains no cancel/pending keyword, so under the rule above it now
+> derives as Confirm. No data was deleted — only the status display
+> changed.
 
 ## 5.2 Expense and Credit — what they mean
 
@@ -339,7 +350,7 @@ more than once). New projects get everything from the main script.
   date range).
 - **RULE — Credit pending = rows where `credit = 0` AND status is
   Confirm or Pending.** The pending amount per customer is that
-  row's `expense` (visit charge). Cancelled / Rejected rows are
+  row's `expense` (visit charge). Cancelled rows are
   never pending, and a row with any credit collected is not pending.
   The definition is written in the UI above the table.
 - Clicking / expanding a field boy row shows the per-customer
@@ -375,7 +386,7 @@ more than once). New projects get everything from the main script.
   tab (`/admin/sales/reports`, "Incentive Rates" — one input per type + Save).
 - **RULE — Incentive is paid only on Confirm sales:**
   incentive = (Confirm MNP × MNP rate) + (Confirm New × New rate)
-  + (Confirm P2P × P2P rate). Cancel / Rejected / Pending earn
+  + (Confirm P2P × P2P rate). Cancel / Pending earn
   nothing. The short note "Incentive is paid only on Confirm sales."
   is shown under the Employee Performance table.
 - The **Employee Performance table** gains an **Incentive** column

@@ -213,7 +213,6 @@ const SalesReportsPage: React.FC = () => {
                     <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sales</th>
                     <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Confirm</th>
                     <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Cancel</th>
-                    <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Rejected</th>
                     <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Pending</th>
                     <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500" title="Incentive is paid only on Confirm sales">Incentive</th>
                     <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">Expense</th>
@@ -228,7 +227,6 @@ const SalesReportsPage: React.FC = () => {
                       <td className="py-2.5 px-3 text-right tabular-nums">{e.count}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-amber-700 dark:text-amber-400 font-semibold">{e.rejected}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-semibold">{e.pending}</td>
                       <td className="py-2.5 px-3 text-right" title="Incentive is paid only on Confirm sales"><MoneyCell value={empIncentive(e)} /></td>
                       <td className="py-2.5 px-3 text-right"><MoneyCell value={e.expense} /></td>
@@ -356,7 +354,7 @@ const SalesReportsPage: React.FC = () => {
         <CardContent className="p-4 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Incentive is paid only on Confirm sales — a Confirm sale × that type's rate.
-            No incentive on Cancel / Rejected / Pending.
+            No incentive on Cancel / Pending.
           </p>
           {ratesLoading ? (
             <SalesTableSkeleton rows={1} />

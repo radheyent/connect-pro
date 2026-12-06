@@ -49,11 +49,11 @@ import {
    becomes Expense 100 on upload). The legacy visit-charge DB
    column is never shown.
    There is NO status column in the sheet or the DB — status
-   (Confirm / Cancel / Rejected / Pending) is DERIVED from the
-   Final Remarks / Remarks text (deriveSaleStatus in
-   src/lib/supabaseSales.ts): "confirm" -> Confirm, "cancel" ->
-   Cancel, "reject" -> Rejected, "pending" / blank / no keyword
-   -> Pending, case-insensitive, final_remarks checked first.
+   (Confirm / Cancel / Pending only) is DERIVED from Final
+   Remarks ONLY (deriveSaleStatus in src/lib/supabaseSales.ts),
+   case-insensitive: blank -> Confirm, "cancel" -> Cancel,
+   "pending" -> Pending, any other text -> Confirm. There is no
+   Rejected status (removed 2026-12-05).
    Employee names / EMP codes come from user_profiles in the
    CALLING project — matched by UUID (employee_id), never by name.
    "Closed By" is a name string only, never resolved to a user.
@@ -67,6 +67,10 @@ const PAGE_SIZE = 20;
 
 const SalesDashboardPage: React.FC = () => {
   const [rows, setRows] = useState<SalesRecord[]>([]);
+  // Bulk selection (admin only, current page only): a Set of row ids.
+  // Cleared on every data load (page / filter change), so selection
+  // can never leak across pages — see fetchData below.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const { employees, empLabel } = useSalesEmployees();
 
   // Opened from the Reports tab (click a month row) — apply that month.
@@ -147,6 +151,9 @@ const SalesDashboardPage: React.FC = () => {
 
   const fetchData = useCallback(async () => {
     if (!isSalesConfigured) { setLoading(false); return; }
+    // Selection is for the current page only — a page or filter change
+    // reloads the rows, so any old selection is dropped here.
+    setSelectedIds(new Set());
     setLoading(true);
     try {
       // ── List — server-side filters + pagination ──
@@ -237,6 +244,34 @@ const SalesDashboardPage: React.FC = () => {
     }
   };
 
+  // ── Bulk selection + delete (admin only) ──
+  // "Select all" covers only the rows on the current page (20).
+  const allPageSelected = rows.length > 0 && rows.every((r) => selectedIds.has(r.id));
+  const toggleRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+  const toggleSelectAll = () => {
+    setSelectedIds(allPageSelected ? new Set() : new Set(rows.map((r) => r.id)));
+  };
+  const handleDeleteSelected = async () => {
+    if (selectedIds.size === 0) return;
+    // Same confirm pattern as the per-row Delete above.
+    if (!window.confirm(`Delete ${selectedIds.size} selected sale${selectedIds.size > 1 ? 's' : ''}? This cannot be undone.`)) return;
+    try {
+      const { error } = await supabaseSales.from('sales_records').delete().in('id', [...selectedIds]);
+      if (error) throw error;
+      toast.success(`${selectedIds.size} sale${selectedIds.size > 1 ? 's' : ''} deleted`);
+      setSelectedIds(new Set());
+      fetchData();
+    } catch (e: any) {
+      toast.error('Delete failed: ' + (e?.message || 'unknown error'));
+    }
+  };
+
   // ── Export CSV — same filters as the list, all matching rows ──
   const handleExport = async () => {
     if (!isSalesConfigured) return;
@@ -310,8 +345,8 @@ const SalesDashboardPage: React.FC = () => {
           has only one Sales entry. */}
       <SalesTabs />
 
-      {/* Summary cards — status counts are DERIVED from remarks text
-          (deriveSaleStatus), not stored; blank / no-keyword = Pending */}
+      {/* Summary cards — status counts are DERIVED from Final Remarks
+          (deriveSaleStatus), not stored; blank / no-keyword = Confirm */}
       <SalesStats
         items={[
           { label: 'Total Sales', value: String(summary.count), subtext: periodLabel, icon: Receipt, tone: 'blue' },
@@ -445,6 +480,18 @@ const SalesDashboardPage: React.FC = () => {
         </Card>
       )}
 
+      {/* Bulk-delete bar — appears ONLY when 1+ rows are selected.
+          No Delete button is shown while nothing is ticked. */}
+      {selectedIds.size > 0 && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30 px-3 py-2">
+          <span className="text-sm font-medium text-red-700 dark:text-red-300">{selectedIds.size} selected</span>
+          <Button variant="destructive" size="sm" className="h-8 gap-1.5" onClick={handleDeleteSelected}>
+            <Trash2 className="h-3.5 w-3.5" /> Delete ({selectedIds.size} selected)
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8" onClick={() => setSelectedIds(new Set())}>Clear selection</Button>
+        </div>
+      )}
+
       {/* Table */}
       <div id="sales-table" className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
@@ -459,6 +506,17 @@ const SalesDashboardPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="sticky top-0 z-10">
                 <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+                  <th className="py-2.5 px-3 w-9">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all sales on this page"
+                      title="Select all sales on this page"
+                      checked={allPageSelected}
+                      ref={(el) => { if (el) el.indeterminate = selectedIds.size > 0 && !allPageSelected; }}
+                      onChange={toggleSelectAll}
+                      className="h-4 w-4 accent-slate-700 dark:accent-slate-300 cursor-pointer align-middle"
+                    />
+                  </th>
                   <th className="py-2.5 px-3">Date</th>
                   <th className="py-2.5 px-3">Employee</th>
                   <th className="py-2.5 px-3">Closed By</th>
@@ -474,6 +532,15 @@ const SalesDashboardPage: React.FC = () => {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select sale of ${r.customer_name || 'customer'}`}
+                        checked={selectedIds.has(r.id)}
+                        onChange={() => toggleRow(r.id)}
+                        className="h-4 w-4 accent-slate-700 dark:accent-slate-300 cursor-pointer align-middle"
+                      />
+                    </td>
                     <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
                     <td className="py-2.5 px-3 font-medium">{empLabel(r)}</td>
                     <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
@@ -503,7 +570,7 @@ const SalesDashboardPage: React.FC = () => {
         )}
       </div>
       <p className="text-[11px] text-slate-400">
-        Status is derived from Final Remarks / Remarks text (Confirm / Cancel / Rejected / Pending — blank or no keyword = Pending),
+        Status is derived from Final Remarks only (Confirm / Cancel / Pending — blank Final Remarks = Confirm),
         not stored in the database. See SALES_SETUP.md §5.1.
       </p>
 
