@@ -441,6 +441,52 @@ const FieldExpensesPage: React.FC = () => {
     }
   };
 
+  // ── Excel Export (D-E8) ─────────────────────────────────────────────
+  // Exports exactly the rows the list is showing: the filtered month
+  // (plus specific date / status / user / credit-only / search filters).
+  // DR and CR stay separate, matching the on-screen table.
+  const handleExport = () => {
+    const rows = combined.map(row => {
+      const dr = debitOf(row);
+      const cr = creditOf(row);
+      if (row.source === 'field') {
+        const f = row as FieldExpense;
+        return {
+          Date: row.expense_date,
+          Employee: row.userName,
+          Type: 'Field / Conveyance',
+          Category: 'Conveyance',
+          Kilometres: f.kilometres,
+          Description: f.description || '',
+          'Debit (DR) ₹': dr,
+          'Credit (CR) ₹': cr,
+          'Net ₹': dr - cr,
+          Status: row.status,
+          'Admin Comment': f.admin_comment || '',
+        };
+      }
+      const e = row as EmployeeExpense;
+      return {
+        Date: row.expense_date,
+        Employee: row.userName,
+        Type: 'Employee Expense',
+        Category: e.category === 'other' ? (e.custom_category || 'Other') : e.category,
+        Kilometres: '',
+        Description: e.description,
+        'Debit (DR) ₹': dr,
+        'Credit (CR) ₹': cr,
+        'Net ₹': dr - cr,
+        Status: row.status,
+        'Admin Comment': '',
+      };
+    });
+    const exportRows = rows.length ? rows : [{ info: 'No data' }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows), 'Field Expenses');
+    XLSX.writeFile(wb, `Field_Expenses_${specificDate || month}.xlsx`);
+    toast.success('Excel downloaded');
+  };
+
   const StatusBadge = ({ status }: { status: string }) => (
     <span className={cn(
       "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase",
@@ -465,6 +511,9 @@ const FieldExpensesPage: React.FC = () => {
           </div>
         </div>
         <div className="flex gap-2 w-full sm:w-auto flex-wrap">
+          <Button variant="outline" onClick={handleExport} className="flex-1 sm:flex-none">
+            <Download className="h-4 w-4 mr-1" /> Export
+          </Button>
           <Button variant="outline" onClick={() => setBulkOpen(true)} className="flex-1 sm:flex-none">
             <Upload className="h-4 w-4 mr-1" /> Bulk Upload
           </Button>

@@ -20,9 +20,9 @@ import {
   formatSaleDateShort, downloadSalesCsv, StatusBadge,
 } from '@/components/sales/SalesUi';
 import {
-  currentMonth, monthRange, escapeLike, emptyStatus,
+  currentMonth, monthRange, escapeLike, emptyStatus, applyStatusFilter,
   fetchSummaryRows, aggregateSummary, useSalesEmployees,
-  type SortKey,
+  type SortKey, type StatusFilter,
 } from '@/components/sales/salesAdminShared';
 
 /* ─────────────────────────────────────────────────────────────
@@ -94,6 +94,9 @@ const SalesDashboardPage: React.FC = () => {
   const [empFilter, setEmpFilter] = useState('all');
   const [activationFilter, setActivationFilter] = useState('all');
   const [closedByFilter, setClosedByFilter] = useState('all');
+  // Status filter (C-S2) — derived from Final Remarks via
+  // deriveSaleStatus (see applyStatusFilter); 'all' = no filter.
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [closedByNames, setClosedByNames] = useState<string[]>([]);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -134,11 +137,12 @@ const SalesDashboardPage: React.FC = () => {
     if (empFilter !== 'all') n += 1;
     if (activationFilter !== 'all') n += 1;
     if (closedByFilter !== 'all') n += 1;
+    if (statusFilter !== 'all') n += 1;
     if (fromDate || toDate) n += 1;
     if (allMonths || month !== currentMonth()) n += 1;
     if (search.trim()) n += 1;
     return n;
-  }, [empFilter, activationFilter, closedByFilter, fromDate, toDate, allMonths, month, search]);
+  }, [empFilter, activationFilter, closedByFilter, statusFilter, fromDate, toDate, allMonths, month, search]);
 
   // ── Distinct Closed By names (once, for the filter) ───────
   useEffect(() => {
@@ -162,6 +166,7 @@ const SalesDashboardPage: React.FC = () => {
       if (empFilter !== 'all') query = query.eq('employee_id', empFilter);
       if (activationFilter !== 'all') query = query.eq('activation_type', activationFilter);
       if (closedByFilter !== 'all') query = query.eq('closed_by', closedByFilter);
+      if (statusFilter !== 'all') query = applyStatusFilter(query, statusFilter);
       const q = search.trim();
       if (q) {
         const safe = escapeLike(q);
@@ -176,7 +181,7 @@ const SalesDashboardPage: React.FC = () => {
       else query = query.order('sale_date', { ascending: false });
       query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
-      const [listRes, summaryRows] = await Promise.all([query, fetchSummaryRows(range, { empFilter, activationFilter, closedByFilter, search })]);
+      const [listRes, summaryRows] = await Promise.all([query, fetchSummaryRows(range, { empFilter, activationFilter, closedByFilter, search, statusFilter })]);
       setRows((listRes.data as SalesRecord[]) || []);
       setTotal(listRes.count ?? 0);
       // Status totals for the selected period (derived, see deriveSaleStatus).
@@ -187,7 +192,7 @@ const SalesDashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [range, empFilter, activationFilter, closedByFilter, search, sort, page]);
+  }, [range, empFilter, activationFilter, closedByFilter, statusFilter, search, sort, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -285,6 +290,7 @@ const SalesDashboardPage: React.FC = () => {
         if (empFilter !== 'all') q = q.eq('employee_id', empFilter);
         if (activationFilter !== 'all') q = q.eq('activation_type', activationFilter);
         if (closedByFilter !== 'all') q = q.eq('closed_by', closedByFilter);
+        if (statusFilter !== 'all') q = applyStatusFilter(q, statusFilter);
         const qq = search.trim();
         if (qq) {
           const safe = escapeLike(qq);
@@ -312,7 +318,7 @@ const SalesDashboardPage: React.FC = () => {
 
   const resetFilters = () => {
     setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate('');
-    setEmpFilter('all'); setActivationFilter('all'); setClosedByFilter('all'); setSearchInput(''); setSearch('');
+    setEmpFilter('all'); setActivationFilter('all'); setClosedByFilter('all'); setStatusFilter('all'); setSearchInput(''); setSearch('');
     setSort('date_desc'); setPage(1); setEmpFilterSearch('');
   };
 
@@ -460,6 +466,19 @@ const SalesDashboardPage: React.FC = () => {
                     {closedByNames.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}
                   </SelectContent>
                 </Select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Status</label>
+                <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v as StatusFilter); setPage(1); }}>
+                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All (Confirm + Cancel + Pending)</SelectItem>
+                    <SelectItem value="Confirm">Confirm</SelectItem>
+                    <SelectItem value="Pending">Pending</SelectItem>
+                    <SelectItem value="Cancel">Cancel</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-slate-400 mt-1">Derived from Final Remarks only.</p>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Sort by</label>

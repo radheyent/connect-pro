@@ -401,6 +401,52 @@ const StoreExpensesPage: React.FC = () => {
     }
   };
 
+  // ── Excel Export (D-E8) ─────────────────────────────────────────────
+  // Exports exactly the rows the list is showing: the filtered month
+  // (plus specific date / search / category / spent-by filters).
+  const handleExport = () => {
+    const rows = combinedRows.map(row => {
+      if (row.kind === 'expense') {
+        return {
+          Date: row.expense_date,
+          Type: 'Expense',
+          Category: row.category,
+          Description: row.description,
+          'Spent By': row.spent_by_name || '',
+          Reference: '',
+          Remarks: row.remarks || '',
+          'Amount ₹': -Number(row.amount),
+        };
+      }
+      const label = row.category === 'other'
+        ? (row.custom_category || 'Other')
+        : (CREDIT_CATEGORIES.find(c => c.value === row.category)?.label || row.category);
+      return {
+        Date: row.credit_date,
+        Type: 'Credit',
+        Category: label,
+        Description: row.description,
+        'Spent By': '',
+        Reference: row.reference || '',
+        Remarks: '',
+        'Amount ₹': Number(row.amount),
+      };
+    });
+    const totalSpent = combinedRows.filter(r => r.kind === 'expense').reduce((s, r) => s + Number(r.amount), 0);
+    const totalCredit = combinedRows.filter(r => r.kind === 'credit').reduce((s, r) => s + Number(r.amount), 0);
+    const exportRows = rows.length ? [
+      ...rows,
+      { Date: '', Type: '', Category: '', Description: '', 'Spent By': '', Reference: '', Remarks: '', 'Amount ₹': '' as any },
+      { Date: '', Type: 'Total Spent', Category: '', Description: '', 'Spent By': '', Reference: '', Remarks: '', 'Amount ₹': -totalSpent },
+      { Date: '', Type: 'Total Credited', Category: '', Description: '', 'Spent By': '', Reference: '', Remarks: '', 'Amount ₹': totalCredit },
+      { Date: '', Type: 'Net', Category: '', Description: '', 'Spent By': '', Reference: '', Remarks: '', 'Amount ₹': totalCredit - totalSpent },
+    ] : [{ info: 'No data' }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows), 'Store Expenses');
+    XLSX.writeFile(wb, `Store_Expenses_${specificDate || month}.xlsx`);
+    toast.success('Excel downloaded');
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -414,6 +460,9 @@ const StoreExpensesPage: React.FC = () => {
           </div>
         </div>
         <div className="flex gap-2 w-full sm:w-auto flex-wrap">
+          <Button variant="outline" onClick={handleExport} className="flex-1 sm:flex-none">
+            <Download className="h-4 w-4 mr-1" /> Export
+          </Button>
           <Button variant="outline" onClick={() => setBulkOpen(true)} className="flex-1 sm:flex-none">
             <Upload className="h-4 w-4 mr-1" /> Bulk Upload
           </Button>

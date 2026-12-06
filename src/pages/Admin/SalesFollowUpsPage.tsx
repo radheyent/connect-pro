@@ -26,8 +26,9 @@ import { useSalesEmployees } from '@/components/sales/salesAdminShared';
      date" only removes the date — the sale stays Pending.
    - Daily Targets: today's target per employee (number + save)
      vs today's sales, with a progress bar. RULE (shown in the
-     UI): achieved = ALL of the employee's sales with
-     sale_date = today — every status counts, Cancelled too.
+     UI): achieved = the employee's sales with sale_date = today
+     whose status is Confirm or Pending — Cancelled sales do NOT
+     count (C-S4).
    Shared data logic lives in salesAdminShared.tsx.
    ───────────────────────────────────────────────────────────── */
 
@@ -96,8 +97,9 @@ const SalesFollowUpsPage: React.FC = () => {
   };
 
   // ── Daily Targets (today) ──────────────────────────────────
-  // RULE (shown in the UI): achieved = ALL of the employee's sales
-  // with sale_date = today — every status counts, Cancelled too.
+  // RULE (shown in the UI): achieved = the employee's sales
+  // with sale_date = today whose status is Confirm or Pending —
+  // Cancelled sales do NOT count (C-S4).
   const [targetsToday, setTargetsToday] = useState<Record<string, number>>({});
   const [achievedToday, setAchievedToday] = useState<Record<string, number>>({});
   const [targetInputs, setTargetInputs] = useState<Record<string, string>>({});
@@ -111,14 +113,19 @@ const SalesFollowUpsPage: React.FC = () => {
       const today = todayLocal();
       const [tRes, aRes] = await Promise.all([
         supabaseSales.from('sales_targets').select('employee_id,target_count').eq('target_date', today),
-        supabaseSales.from('sales_records').select('employee_id').eq('sale_date', today).limit(5000),
+        supabaseSales.from('sales_records').select('employee_id,final_remarks,remarks').eq('sale_date', today).limit(5000),
       ]);
       if (tRes.error) throw tRes.error;
       if (aRes.error) throw aRes.error;
       const tMap: Record<string, number> = {};
       (tRes.data || []).forEach((t: any) => { tMap[t.employee_id] = Number(t.target_count) || 0; });
       const aMap: Record<string, number> = {};
-      (aRes.data || []).forEach((r: any) => { aMap[r.employee_id] = (aMap[r.employee_id] || 0) + 1; });
+      // Achieved = Confirm + Pending only (C-S4) — a Cancelled
+      // sale must not move the progress bar or show 100%.
+      (aRes.data || []).forEach((r: any) => {
+        if (deriveSaleStatus(r.final_remarks, r.remarks) === 'Cancel') return;
+        aMap[r.employee_id] = (aMap[r.employee_id] || 0) + 1;
+      });
       setTargetsToday(tMap);
       setAchievedToday(aMap);
       setTargetInputs((prev) => {
@@ -254,8 +261,8 @@ const SalesFollowUpsPage: React.FC = () => {
 
       {/* ── Daily Targets ─────────────────────────────────────
           Today's target per employee (number + save). Achieved =
-          all of today's sales (every status — Cancelled counts
-          too; the rule is written here). ── */}
+          today's Confirm + Pending sales — Cancelled sales do
+          NOT count (the rule is written here). ── */}
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
@@ -265,7 +272,7 @@ const SalesFollowUpsPage: React.FC = () => {
         </CardHeader>
         <CardContent className="p-4 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
-            Achieved = all of today's sales (every status — Cancelled counts too).
+            Achieved = today's Confirm + Pending sales — Cancelled sales don't count.
             Set the target here; employees see their target on the My Sales page.
           </p>
           {targetsLoading ? (

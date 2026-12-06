@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase, UserProfile } from '@/lib/supabase';
 import { adminFetch } from '@/lib/adminApi';
 import {
@@ -33,8 +33,14 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 
+const PAGE_SIZE = 20;
+
+// user_profiles.employee_code is returned by /api/admin/employees/list
+// (select '*') but is not on the shared UserProfile type — extend locally.
+type EmployeeRow = UserProfile & { employee_code?: string | null };
+
 const EmployeeManagement: React.FC = () => {
-  const [employees, setEmployees] = useState<UserProfile[]>([]);
+  const [employees, setEmployees] = useState<EmployeeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [formData, setFormData] = useState({
@@ -51,6 +57,16 @@ const EmployeeManagement: React.FC = () => {
 
   const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Disable / Enable confirm (B-F51)
+  const [toggleTarget, setToggleTarget] = useState<EmployeeRow | null>(null);
+  const [toggling, setToggling] = useState(false);
+
+  // Search / filters / pagination (B-F53)
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
     fetchEmployees();
@@ -109,18 +125,27 @@ const EmployeeManagement: React.FC = () => {
     }
   };
 
-  const toggleStatus = async (id: string, currentStatus: boolean) => {
+  // Disable / Enable — only ever runs after the confirm dialog (B-F51).
+  // NOTE: there is no /api/admin/employees/toggle endpoint (only list/create/
+  // update/delete exist), so this still writes directly to user_profiles.
+  // Routing it through the admin API needs a new backend endpoint.
+  const confirmToggleStatus = async () => {
+    if (!toggleTarget) return;
+    setToggling(true);
     try {
       const { error } = await supabase
         .from('user_profiles')
-        .update({ is_active: !currentStatus })
-        .eq('id', id);
+        .update({ is_active: !toggleTarget.is_active })
+        .eq('id', toggleTarget.id);
 
       if (error) throw error;
-      toast.success('Status updated');
+      toast.success(toggleTarget.is_active ? 'Employee disabled' : 'Employee enabled');
+      setToggleTarget(null);
       fetchEmployees();
     } catch (error: any) {
       toast.error('Update failed');
+    } finally {
+      setToggling(false);
     }
   };
 
@@ -179,6 +204,29 @@ const EmployeeManagement: React.FC = () => {
     }
   };
 
+  // ── Search / role + status filters / pagination (B-F53) ──────────────
+  const filteredEmployees = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return employees.filter((emp) => {
+      if (roleFilter !== 'all' && emp.role !== roleFilter) return false;
+      if (statusFilter === 'active' && !emp.is_active) return false;
+      if (statusFilter === 'disabled' && emp.is_active) return false;
+      if (!q) return true;
+      return (
+        emp.name.toLowerCase().includes(q) ||
+        (emp.employee_code || '').toLowerCase().includes(q) ||
+        (emp.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [employees, search, roleFilter, statusFilter]);
+
+  // Back to page 1 whenever the search or filters change
+  useEffect(() => { setCurrentPage(1); }, [search, roleFilter, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedEmployees = filteredEmployees.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -191,12 +239,44 @@ const EmployeeManagement: React.FC = () => {
         </Button>
       </div>
 
+      {/* Search / filters (B-F53) */}
+      <div className="border rounded-xl bg-white shadow-sm border-slate-200 p-3 flex flex-col sm:flex-row gap-3">
+        <Input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name, employee code or email…"
+          className="flex-1"
+        />
+        <Select value={roleFilter} onValueChange={setRoleFilter}>
+          <SelectTrigger className="w-full sm:w-[180px]">
+            <SelectValue placeholder="All roles" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All roles</SelectItem>
+            <SelectItem value="admin">Admin</SelectItem>
+            <SelectItem value="employee">Employee</SelectItem>
+            <SelectItem value="field_boy">Field Boy</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-full sm:w-[180px]">
+            <SelectValue placeholder="All statuses" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="disabled">Disabled</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
       <div className="border rounded-xl bg-white shadow-sm overflow-hidden border-slate-200">
         <div className="hidden md:block overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow className="bg-slate-50 hover:bg-slate-50 border-b border-slate-200 text-slate-500">
                 <TableHead className="p-4 font-semibold uppercase text-[11px] tracking-wider">Employee Name</TableHead>
+                <TableHead className="p-4 font-semibold uppercase text-[11px] tracking-wider">Employee Code</TableHead>
                 <TableHead className="p-4 font-semibold uppercase text-[11px] tracking-wider">Email</TableHead>
                 <TableHead className="p-4 font-semibold uppercase text-[11px] tracking-wider">Role</TableHead>
                 <TableHead className="p-4 font-semibold uppercase text-[11px] tracking-wider">Status</TableHead>
@@ -207,10 +287,12 @@ const EmployeeManagement: React.FC = () => {
             </TableHeader>
             <TableBody className="divide-y divide-slate-100">
               {loading ? (
-                <TableRow><TableCell colSpan={7} className="text-center py-20 text-slate-400">Loading employees...</TableCell></TableRow>
+                <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">Loading employees...</TableCell></TableRow>
               ) : employees.length === 0 ? (
-                <TableRow><TableCell colSpan={7} className="text-center py-20 text-slate-400">Koi employee nahi mila</TableCell></TableRow>
-              ) : employees.map((emp) => (
+                <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">Koi employee nahi mila</TableCell></TableRow>
+              ) : pagedEmployees.length === 0 ? (
+                <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">No employees match the current filters</TableCell></TableRow>
+              ) : pagedEmployees.map((emp) => (
                 <TableRow key={emp.id} className={cn("hover:bg-slate-50 transition-colors", !emp.is_active && 'opacity-60 grayscale')}>
                   <TableCell className="p-4 font-medium text-slate-900">
                     <div className="flex items-center gap-3 cursor-pointer" onClick={() => setDetailsTarget(emp)} title="View full details">
@@ -222,6 +304,9 @@ const EmployeeManagement: React.FC = () => {
                         <p className="text-[10px] text-slate-400 font-mono">{emp.id.slice(0, 8)}</p>
                       </div>
                     </div>
+                  </TableCell>
+                  <TableCell className="p-4">
+                    <span className="font-mono text-xs text-slate-700">{emp.employee_code || '—'}</span>
                   </TableCell>
                   <TableCell className="p-4">
                     <div className="flex items-center gap-1.5 text-xs text-slate-700">
@@ -298,7 +383,7 @@ const EmployeeManagement: React.FC = () => {
                           "h-8 px-2.5 font-bold text-[11px] uppercase tracking-tight",
                           emp.is_active ? "text-red-500 hover:bg-red-50" : "text-green-600 hover:bg-green-50"
                         )}
-                        onClick={() => toggleStatus(emp.id, emp.is_active)}
+                        onClick={() => setToggleTarget(emp)}
                       >
                         {emp.is_active ? 'Disable' : 'Enable'}
                       </Button>
@@ -325,7 +410,9 @@ const EmployeeManagement: React.FC = () => {
             <div className="p-8 text-center text-slate-400">Loading employees...</div>
           ) : employees.length === 0 ? (
             <div className="p-8 text-center text-slate-400">Koi employee nahi mila</div>
-          ) : employees.map((emp) => (
+          ) : pagedEmployees.length === 0 ? (
+            <div className="p-8 text-center text-slate-400">No employees match the current filters</div>
+          ) : pagedEmployees.map((emp) => (
             <div key={emp.id} className={cn("p-4 flex flex-col gap-3", !emp.is_active && 'opacity-60 grayscale')}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3 min-w-0 cursor-pointer" onClick={() => setDetailsTarget(emp)}>
@@ -335,6 +422,7 @@ const EmployeeManagement: React.FC = () => {
                   <div className="min-w-0">
                     <h4 className="font-bold text-slate-900 text-sm truncate">{emp.name}</h4>
                     <p className="text-[9px] text-slate-400 lowercase font-mono">{emp.role.replace('_', ' ')}</p>
+                    {emp.employee_code && <p className="text-[10px] text-slate-400 font-mono">{emp.employee_code}</p>}
                   </div>
                 </div>
                 {emp.is_active ? (
@@ -378,7 +466,7 @@ const EmployeeManagement: React.FC = () => {
                     "h-7 px-2 text-[9px] font-bold uppercase flex-1",
                     emp.is_active ? "text-red-500 border-red-100" : "text-green-600 border-green-100"
                   )}
-                  onClick={() => toggleStatus(emp.id, emp.is_active)}
+                  onClick={() => setToggleTarget(emp)}
                 >
                   {emp.is_active ? 'Disable' : 'Enable'}
                 </Button>
@@ -394,6 +482,28 @@ const EmployeeManagement: React.FC = () => {
             </div>
           ))}
         </div>
+
+        {/* Pagination (B-F53) */}
+        {!loading && filteredEmployees.length > 0 && (
+          <div className="p-4 border-t border-slate-100 bg-slate-50 text-[11px] flex items-center justify-between">
+            <span className="text-slate-500 font-medium">
+              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredEmployees.length)} of {filteredEmployees.length}
+            </span>
+            <div className="flex gap-1">
+              <Button variant="outline" size="sm" className="h-7 px-3 bg-white text-[11px] font-bold border-slate-300"
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={safePage === 1}>
+                Prev
+              </Button>
+              <span className="h-7 px-3 flex items-center bg-blue-50 text-blue-700 text-[11px] font-bold border-blue-200 rounded-md border">
+                {safePage} / {totalPages}
+              </span>
+              <Button variant="outline" size="sm" className="h-7 px-3 bg-white text-[11px] font-bold border-slate-300"
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Full details (profile, salary, documents) */}
@@ -552,6 +662,34 @@ const EmployeeManagement: React.FC = () => {
               disabled={deleting}
             >
               {deleting ? 'Deleting...' : 'Yes, Delete Permanently'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Disable / Enable Confirm Modal (B-F51) */}
+      <Dialog open={!!toggleTarget} onOpenChange={(open) => !open && setToggleTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className={cn("flex items-center gap-2", toggleTarget?.is_active ? "text-red-600" : "text-green-600")}>
+              <AlertTriangle className="h-5 w-5" /> {toggleTarget?.is_active ? 'Disable Employee' : 'Enable Employee'}
+            </DialogTitle>
+            <DialogDescription>
+              {toggleTarget?.is_active ? (
+                <>Are you sure you want to disable <strong>{toggleTarget?.name}</strong>{toggleTarget?.employee_code ? ` (${toggleTarget.employee_code})` : ''}? Their account will be marked Disabled and shown as disabled across the app. You can enable them again at any time.</>
+              ) : (
+                <>Are you sure you want to enable <strong>{toggleTarget?.name}</strong>{toggleTarget?.employee_code ? ` (${toggleTarget.employee_code})` : ''}? Their account will be marked Active again.</>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setToggleTarget(null)}>Cancel</Button>
+            <Button
+              className={toggleTarget?.is_active ? "bg-red-600 hover:bg-red-700" : "bg-green-600 hover:bg-green-700"}
+              onClick={confirmToggleStatus}
+              disabled={toggling}
+            >
+              {toggling ? 'Saving...' : toggleTarget?.is_active ? 'Yes, Disable' : 'Yes, Enable'}
             </Button>
           </DialogFooter>
         </DialogContent>
