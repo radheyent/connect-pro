@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
 import { ACTIVATION_TYPES, deriveSaleStatus, supabaseSales, todayLocal } from '@/lib/supabaseSales';
 
 /* ─────────────────────────────────────────────────────────────
@@ -30,6 +31,13 @@ import { ACTIVATION_TYPES, deriveSaleStatus, supabaseSales, todayLocal } from '@
    - Follow-up date: only applies to Pending sales (C-S9) — on a
      Confirm / Cancel sale it is stripped (saved as null) with a
      toast, never blocking the save.
+   - Duplicate (C-S5): SAME customer phone (digits only) on the SAME
+     sale_date — regardless of employee or expense, NEVER the
+     customer name. All matching sales are listed in the warning.
+     Non-admin users (employee / field boy) are BLOCKED from saving
+     a duplicate entirely; an admin may still save, but only after
+     ticking "Save anyway". The unique index (23505) in
+     SalesEntryPage / SalesDashboardPage stays as the backstop.
    ───────────────────────────────────────────────────────────── */
 
 export interface SalesFormEmp {
@@ -100,38 +108,57 @@ const SalesRecordForm: React.FC<Props> = ({
   const [credit, setCredit] = useState(numInput(initial?.credit));
   const [expenseRemarks, setExpenseRemarks] = useState(initial?.revenue_remarks || '');
   const [followUpDate, setFollowUpDate] = useState(initial?.follow_up_date || '');
-  // ── Duplicate customer warning (Feature 4) ─────────────────
-  // If this phone already exists in sales_records (any month), show
-  // an amber warning with the existing row's date / employee /
-  // activation type. Saving is still allowed — admin's choice —
-  // but only after ticking "Save anyway". The row being
-  // edited (excludeId) never counts as its own duplicate.
-  const [duplicate, setDuplicate] = useState<{ sale_date: string; employee_name: string | null; activation_type: string | null } | null>(null);
+  // ── Duplicate customer warning (Feature 4, C-S5) ─────────────
+  // Duplicate = SAME phone (digits only) on the SAME sale_date,
+  // regardless of employee or expense — NEVER the customer name.
+  // ALL matching sales are listed (date / employee / activation
+  // type), not just the most recent one. The row being edited
+  // (excludeId) never counts as its own duplicate.
+  // Role rule: a non-admin (employee / field boy) is BLOCKED from
+  // saving a duplicate at all — no "Save anyway" for them. An
+  // admin may still save, but only after ticking "Save anyway".
+  // Role comes from the existing useAuth profile (same pattern as
+  // the sales pages); if the profile hasn't loaded yet, the admin
+  // behaviour (override allowed) applies, so a slow profile fetch
+  // can never block a save that used to work.
+  const { profile } = useAuth();
+  const isNonAdmin = profile?.role === 'employee' || profile?.role === 'field_boy';
+  interface DuplicateMatch { sale_date: string; employee_name: string | null; activation_type: string | null }
+  const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
   const [dupConfirmed, setDupConfirmed] = useState(false);
 
-  // Look the phone up (debounced) once it is a full 10 digits.
+  // Look the phone up (debounced) once it is a full 10 digits AND a
+  // sale date is set — the duplicate check needs both (same phone +
+  // same date). Extends the existing check; no second lookup exists.
   useEffect(() => {
     const phone = customerPhone.replace(/\D/g, '');
-    setDuplicate(null);
+    setDuplicates([]);
     setDupConfirmed(false);
-    if (phone.length !== 10) return;
+    if (phone.length !== 10 || !saleDate) return;
     const t = setTimeout(async () => {
       try {
         const { data } = await supabaseSales
           .from('sales_records')
           .select('id,sale_date,employee_name,activation_type')
           .eq('customer_phone', phone)
-          .order('sale_date', { ascending: false })
+          .eq('sale_date', saleDate)
+          .order('created_at', { ascending: false })
           .limit(5);
         // The row being edited (excludeId) is not its own duplicate.
-        const hit = (data || []).find((d: any) => d.id !== excludeId);
-        if (hit) setDuplicate({ sale_date: hit.sale_date, employee_name: hit.employee_name, activation_type: hit.activation_type });
+        const hits = (data || []).filter((d: any) => d.id !== excludeId);
+        if (hits.length > 0) {
+          setDuplicates(hits.map((d: any) => ({
+            sale_date: d.sale_date,
+            employee_name: d.employee_name ?? null,
+            activation_type: d.activation_type ?? null,
+          })));
+        }
       } catch {
         // Warning is best-effort — a failed lookup must never block saving.
       }
     }, 400);
     return () => clearTimeout(t);
-  }, [customerPhone, excludeId]);
+  }, [customerPhone, saleDate, excludeId]);
 
   // When the dialog is opened for a different row, reset the form.
   useEffect(() => {
@@ -149,7 +176,7 @@ const SalesRecordForm: React.FC<Props> = ({
     setCredit(numInput(initial?.credit));
     setExpenseRemarks(initial?.revenue_remarks || '');
     setFollowUpDate(initial?.follow_up_date || '');
-    setDuplicate(null);
+    setDuplicates([]);
     setDupConfirmed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone, initial?.follow_up_date]);
@@ -202,9 +229,13 @@ const SalesRecordForm: React.FC<Props> = ({
     const creditNum = credit.trim() === '' ? 0 : parseFloat(credit.replace(/[₹,\s]/g, ''));
     if (!Number.isFinite(creditNum)) { toast.error('Enter a valid number for Credit'); return; }
     if (creditNum < 0) { toast.error('Negative values are not allowed — Credit must be 0 or more'); return; }
-    // Duplicate phone: admin may still save, but only after ticking
-    // the "Save anyway" checkbox under the warning.
-    if (duplicate && !dupConfirmed) { toast.error('This customer already exists — tick "Save anyway" to save'); return; }
+    // Duplicate (same phone + same date, C-S5): non-admin users are
+    // BLOCKED entirely — no "Save anyway" for them. An admin may
+    // still save, but only after ticking the checkbox.
+    if (duplicates.length > 0) {
+      if (isNonAdmin) { toast.error('Duplicate sale — this customer already has a sale on this date. Only an admin can save a duplicate.'); return; }
+      if (!dupConfirmed) { toast.error('This customer already has a sale on this date — tick "Save anyway" to save'); return; }
+    }
     // Follow-up date only applies to Pending sales (C-S9): a date
     // set on a Confirm / Cancel sale is STRIPPED (saved as null),
     // not blocked — the sale still saves, with a toast explaining why.
@@ -311,15 +342,26 @@ const SalesRecordForm: React.FC<Props> = ({
               onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               className="text-sm"
             />
-            {duplicate && (
+            {duplicates.length > 0 && (
               <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
                 <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                  ⚠ This customer already exists — {duplicate.sale_date}, {duplicate.employee_name || 'Unknown'}, {duplicate.activation_type || '—'}
+                  ⚠ Duplicate sale — this customer phone already has {duplicates.length === 1 ? 'a sale' : `${duplicates.length} sales`} on {saleDate}:
                 </p>
-                <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
-                  <input type="checkbox" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
-                  Save anyway
-                </label>
+                <ul className="mt-1 space-y-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 list-disc pl-4">
+                  {duplicates.map((d, i) => (
+                    <li key={i}>{d.sale_date}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+                  ))}
+                </ul>
+                {isNonAdmin ? (
+                  <p className="mt-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    Saving is blocked — only an admin can save a duplicate sale.
+                  </p>
+                ) : (
+                  <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                    <input type="checkbox" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
+                    Save anyway
+                  </label>
+                )}
               </div>
             )}
           </div>

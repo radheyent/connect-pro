@@ -388,7 +388,9 @@ const CelebrationSystem: React.FC = () => {
   }, [navigate]);
 
   useEffect(() => {
-    if (!profile || profile.role === 'admin') return;
+    // A-F26: admins receive celebrations too (teammates' sales) — only a
+    // missing profile skips the listeners.
+    if (!profile) return;
 
     const channel = supabase.channel(`celebrate-${profile.id}`)
       .on('postgres_changes',
@@ -419,8 +421,7 @@ const CelebrationSystem: React.FC = () => {
     // Final Remarks only (deriveSaleStatus, the same rule the Sales
     // Dashboard uses). A sale celebrates when an UPDATE moves it to
     // Confirm. Same overlay + native notification as lead
-    // completions above, same non-admin-only rule (admins are
-    // skipped by the early return — deliberately, see A-F26), and
+    // completions above (admins included, see A-F26), and
     // deduped by sale id in the same seenIds set, so one sale never
     // celebrates twice in a session. INSERTs are intentionally not
     // listened to: a bulk upload of old months would otherwise fire

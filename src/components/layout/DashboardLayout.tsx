@@ -18,7 +18,7 @@ import {
   LayoutDashboard, Users, Share2, PhoneMissed,
   BarChart3, Database, LogOut, Menu, Sun, Moon,
   Bell, Wallet, Car, Receipt, ExternalLink, Truck, BookOpenText, IndianRupee, ChevronDown, CalendarClock,
-  CalendarCheck, FileText, FolderOpen, IdCard, Archive
+  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Search
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -270,6 +270,46 @@ const DashboardLayout: React.FC = () => {
     return all.filter(item => item.roles.includes(role));
   }, [profile?.role]);
 
+  // ── A-F15: command palette (Ctrl+K) — jump to any page you can see ──
+  // Entries are flattened from the role-filtered navItems above, so each
+  // role only sees its own pages. Parent items with children (Expenses)
+  // contribute their children, not the parent path (an expander, not a page).
+  const [isPaletteOpen, setIsPaletteOpen] = React.useState(false);
+  const [paletteQuery, setPaletteQuery] = React.useState('');
+
+  const paletteEntries = React.useMemo(() => {
+    const entries: { name: string; path: string; icon: any; group: string }[] = [];
+    navItems.forEach((item: any) => {
+      if (item.children) {
+        item.children.forEach((c: any) => entries.push({ name: c.name, path: c.path, icon: c.icon, group: item.name }));
+      } else {
+        entries.push({ name: item.name, path: item.path, icon: item.icon, group: '' });
+      }
+    });
+    return entries;
+  }, [navItems]);
+
+  const paletteResults = React.useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return paletteEntries;
+    return paletteEntries.filter(e =>
+      e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q) || e.group.toLowerCase().includes(q));
+  }, [paletteQuery, paletteEntries]);
+
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteQuery('');
+        setIsPaletteOpen(v => !v);
+      } else if (e.key === 'Escape') {
+        setIsPaletteOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
   const handleSignOut = async () => { await signOut(); navigate('/login'); };
 
   // ── Sidebar content ───────────────────────────────────────────────────────
@@ -459,6 +499,19 @@ const DashboardLayout: React.FC = () => {
 
           {/* Right side */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Command palette (Ctrl+K) */}
+            <button
+              onClick={() => { setPaletteQuery(''); setIsPaletteOpen(true); }}
+              title="Search pages (Ctrl+K)"
+              className={cn(
+                'p-2 rounded-lg transition-colors',
+                'text-slate-500 hover:bg-slate-100 hover:text-slate-700',
+                'dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+              )}
+            >
+              <Search className="h-4 w-4 sm:h-5 sm:w-5" />
+            </button>
+
             {/* Dark mode */}
             <button
               onClick={toggleDarkMode}
@@ -538,6 +591,42 @@ const DashboardLayout: React.FC = () => {
           </ErrorBoundary>
         </main>
       </div>
+
+      {/* Command palette overlay */}
+      {isPaletteOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4" onClick={() => setIsPaletteOpen(false)}>
+          <div className="absolute inset-0 bg-black/50" />
+          <div className="relative w-full max-w-md rounded-2xl shadow-2xl border bg-white border-slate-200 dark:bg-slate-900 dark:border-slate-700 overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-700">
+              <Search className="h-4 w-4 text-slate-400 shrink-0" />
+              <input
+                autoFocus
+                value={paletteQuery}
+                onChange={e => setPaletteQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && paletteResults[0]) { navigate(paletteResults[0].path); setIsPaletteOpen(false); } }}
+                placeholder="Search pages… (Ctrl+K)"
+                className="flex-1 bg-transparent outline-none text-sm dark:text-white placeholder:text-slate-400"
+              />
+              <button onClick={() => setIsPaletteOpen(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 text-lg leading-none">&times;</button>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2">
+              {paletteResults.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-6">No pages match “{paletteQuery}”.</p>
+              ) : paletteResults.map(entry => {
+                const Icon = entry.icon;
+                return (
+                  <button key={entry.path} onClick={() => { navigate(entry.path); setIsPaletteOpen(false); }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-left hover:bg-slate-100 dark:hover:bg-slate-800 dark:text-slate-200">
+                    <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="flex-1 truncate">{entry.name}</span>
+                    {entry.group && <span className="text-[11px] text-slate-400">{entry.group}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <CelebrationSystem />
       <NotificationPrompt />
