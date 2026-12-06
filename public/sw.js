@@ -1,4 +1,4 @@
-const CACHE = 'connect-pro-v1';
+const CACHE = 'connect-pro-v2';
 const ASSETS = [
   '/',
   '/index.html',
@@ -30,8 +30,8 @@ self.addEventListener('push', e => {
   const title = data.title || 'Connect Pro';
   const options = {
     body: data.body || '',
-    icon: data.icon || '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: data.icon || '/icon.svg',
+    badge: '/icon.svg',
     data: { url: data.url || '/' },
     vibrate: [200, 100, 200],
     tag: data.tag || undefined,
