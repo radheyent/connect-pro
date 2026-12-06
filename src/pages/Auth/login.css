@@ -1,6 +1,8 @@
 /* Moved verbatim from the inline <style> in src/pages/Auth/LoginPage.tsx
-   (A-F1 split) — no visual change. Imported by LoginPage.tsx. */
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+   (A-F1 split) — no visual change. Imported by LoginPage.tsx.
+   Fonts (Manrope / Plus Jakarta Sans) are NOT loaded here: the old
+   Google Fonts import line was removed (A-F2) and the fonts now load via
+   <link> tags in index.html, which is the reliable way to load them. */
 
 .cp-root { font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif; }
 

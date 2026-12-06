@@ -23,6 +23,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import {
+  applyTheme,
+  getInitialTheme,
+  hasSavedTheme,
+  onSystemThemeChange,
+  setTheme,
+} from '@/lib/theme';
 
 // ── Page title map ─────────────────────────────────────────────────────────
 const PAGE_TITLES: Record<string, string> = {
@@ -71,12 +78,9 @@ const getPageTitle = (pathname: string): string => {
 const DashboardLayout: React.FC = () => {
   const [showActivity, setShowActivity] = React.useState(false);
   const [isMobileOpen, setIsMobileOpen] = React.useState(false);
-  const [isDarkMode, setIsDarkMode] = React.useState(() =>
-    typeof window !== 'undefined' && (
-      localStorage.getItem('cp-dark') === '1' ||
-      document.documentElement.classList.contains('dark')
-    )
-  );
+  // A-F13: single theme helper — saved choice wins, otherwise the OS
+  // prefers-color-scheme decides (see src/lib/theme.ts).
+  const [isDarkMode, setIsDarkMode] = React.useState(() => getInitialTheme());
   const { user, profile, signOut } = useAuth();
   const location  = useLocation();
   const navigate  = useNavigate();
@@ -189,16 +193,21 @@ const DashboardLayout: React.FC = () => {
   const toggleDarkMode = () => {
     const next = !isDarkMode;
     setIsDarkMode(next);
-    document.documentElement.classList.toggle('dark', next);
-    localStorage.setItem('cp-dark', next ? '1' : '0');
+    setTheme(next); // applies the 'dark' class + saves the explicit choice
   };
 
+  // A-F13: one place keeps the 'dark' class in sync with state — mount,
+  // toggle and OS change all flow through applyTheme in src/lib/theme.ts.
+  // (Replaces the old second effect that re-applied only a saved '1'.)
   React.useEffect(() => {
-    const saved = localStorage.getItem('cp-dark');
-    if (saved === '1' && !document.documentElement.classList.contains('dark')) {
-      document.documentElement.classList.add('dark');
-      setIsDarkMode(true);
-    }
+    applyTheme(isDarkMode);
+  }, [isDarkMode]);
+
+  // A-F13: follow the OS theme while the user has no saved choice. Once
+  // they toggle, their explicit choice wins (the helper also guards this).
+  React.useEffect(() => {
+    if (hasSavedTheme()) return;
+    return onSystemThemeChange((dark) => setIsDarkMode(dark));
   }, []);
 
   React.useEffect(() => {
