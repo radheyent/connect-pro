@@ -21,11 +21,22 @@ import {
   DialogTitle, 
   DialogFooter
 } from '@/components/ui/dialog';
-import { Phone, CheckCircle2, Search, History, RefreshCw, XCircle, MapPin, Navigation, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Phone, CheckCircle2, Search, RefreshCw, XCircle, MapPin, Navigation, ChevronLeft, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 
 const PAGE_SIZE = 20;
+
+// B-F14: elapsed wait in whole calendar days (0 = created today).
+const waitDays = (created: string | null | undefined): number => {
+  if (!created) return 0;
+  const d = new Date(created);
+  if (isNaN(d.getTime())) return 0;
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.max(0, Math.round((today - start) / 86400000));
+};
 
 const FieldBoyDashboard: React.FC = () => {
   const { user } = useAuth();
@@ -68,7 +79,7 @@ const FieldBoyDashboard: React.FC = () => {
       if (q) query = query.or(`name.ilike.%${q}%,phone.ilike.%${q}%`);
       const { data, error, count } = await query
         .order('important', { ascending: false })
-        .order('created_date', { ascending: false })
+        .order('created_date', { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
       if (error) throw error;
 
@@ -184,7 +195,7 @@ const FieldBoyDashboard: React.FC = () => {
             onChange={(e) => handleSearchChange(e.target.value)}
           />
           <Button variant="outline" size="icon" onClick={fetchLeads} className="shrink-0">
-            <History className="h-4 w-4" />
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
       </div>
@@ -227,8 +238,14 @@ const FieldBoyDashboard: React.FC = () => {
                           {lead.status}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-[10px] text-muted-foreground uppercase">
-                         {format(new Date(lead.created_date), 'dd MMM')}
+                      <TableCell>
+                        {(() => { const days = waitDays(lead.created_date); return (
+                          <div className="text-xs">
+                            <span className="font-semibold text-slate-700">{days === 0 ? 'Today' : days === 1 ? '1 day' : `${days} days`}</span>
+                            <span className="block text-[10px] text-muted-foreground">{format(new Date(lead.created_date), 'dd MMM')}</span>
+                            {days >= 14 ? <Badge variant="destructive" className="text-[9px] mt-0.5">Waiting 14+ days</Badge>
+                              : days >= 7 ? <Badge className="text-[9px] mt-0.5 bg-amber-500 hover:bg-amber-600">Waiting 7+ days</Badge> : null}
+                          </div> ); })()}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">

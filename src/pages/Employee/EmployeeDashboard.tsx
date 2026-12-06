@@ -60,6 +60,8 @@ const EmployeeDashboard: React.FC = () => {
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const [callStartTime, setCallStartTime] = useState<number | null>(null);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
+  // B-F11: guard against double-tapping Save while a call is being logged.
+  const [isSavingCall, setIsSavingCall] = useState(false);
 
   // WhatsApp Modal State
   const [isWAModalOpen, setIsWAModalOpen] = useState(false);
@@ -281,25 +283,32 @@ const EmployeeDashboard: React.FC = () => {
   }, []);
 
   const endCall = async () => {
-    if (!activeLead || !callStartTime) return;
+    if (!activeLead || !callStartTime || isSavingCall) return;
+    setIsSavingCall(true);
     const duration = Math.floor((Date.now() - callStartTime) / 1000);
     const isFake = isFakeCall(duration);
     const leadId = activeLead.id;
     const nowIso = new Date().toISOString();
     try {
-      await supabase.from('call_attempts').insert({
+      // Step 1: log the call. If this fails, nothing was saved.
+      const { error: logError } = await supabase.from('call_attempts').insert({
         lead_id: activeLead.id, user_id: user?.id,
         call_start_time: new Date(callStartTime).toISOString(),
         call_end_time: new Date().toISOString(),
         duration_seconds: duration, fake_call: isFake, status_after_call: editStatus
       });
-      await supabase.from('leads').update({
+      if (logError) throw new Error('log');
+      // Step 2: update the lead. If this fails, the call IS logged but the
+      // lead was not updated — say exactly that, instead of the old generic
+      // "Failed to log call".
+      const { error: leadError } = await supabase.from('leads').update({
         status: editStatus, notes: editNotes,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
         last_call_date: nowIso,
         last_call_duration: duration, pending_recall: isFake
       }).eq('id', activeLead.id);
+      if (leadError) throw new Error('lead');
 
       if (isFake) toast.warning(`Warning: Call < ${FAKE_CALL_THRESHOLD_SECONDS}s. Logged as potential fake call.`);
       else toast.success('Call logged successfully.');
@@ -331,7 +340,12 @@ const EmployeeDashboard: React.FC = () => {
         message: `${profile?.name || 'You'} called ${activeLead.name} — ${editStatus} • ${duration}s`,
         timestamp: new Date(), type: 'call_made', leadId
       }, ...prev].slice(0, 10));
-    } catch { toast.error('Failed to log call'); }
+    } catch (e) {
+      if ((e as Error)?.message === 'lead') toast.error('Call was logged, but the lead was not updated — please try again');
+      else toast.error('Call was not logged — please try again');
+    } finally {
+      setIsSavingCall(false);
+    }
   };
 
   const handleUpdateStatus = async () => {
@@ -550,7 +564,7 @@ const EmployeeDashboard: React.FC = () => {
           </div>
           <DialogFooter className="flex-row gap-2 sm:justify-end">
             <Button variant="outline" onClick={() => setIsCallModalOpen(false)}>Cancel Log</Button>
-            <Button onClick={endCall} className="flex-1 sm:flex-none">Save Call & Outcome</Button>
+            <Button onClick={endCall} disabled={isSavingCall} className="flex-1 sm:flex-none">{isSavingCall ? 'Saving…' : 'Save Call & Outcome'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

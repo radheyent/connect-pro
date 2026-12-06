@@ -68,12 +68,17 @@ const EmployeeManagement: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
 
+  // B-F39: the last employee-list load error, shown as a banner (never
+  // masked by a silent fallback — see fetchEmployees).
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   useEffect(() => {
     fetchEmployees();
   }, []);
 
   const fetchEmployees = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const { isSupabaseConfigured } = await import('@/lib/supabase');
       if (!isSupabaseConfigured) {
@@ -91,11 +96,15 @@ const EmployeeManagement: React.FC = () => {
       if (!res.ok) throw new Error(result.error || 'Load failed');
       setEmployees(result.employees || []);
     } catch (error: any) {
-      toast.error(error.message || 'Failed to fetch employees');
-      try {
-        const { data } = await supabase.from('user_profiles').select('*').order('created_at', { ascending: false });
-        setEmployees(data || []);
-      } catch {}
+      // B-F39: NO silent fallback to a direct user_profiles query here —
+      // that masked admin-API outages and returned unenriched data (no
+      // login email / last sign-in). A failed load shows an explicit
+      // error instead, and the list is cleared so stale rows are not
+      // mistaken for current data.
+      const msg = error.message || 'Failed to fetch employees';
+      setEmployees([]);
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -269,6 +278,20 @@ const EmployeeManagement: React.FC = () => {
           </SelectContent>
         </Select>
       </div>
+
+      {/* B-F39: explicit load error — the list is empty on failure, so the
+          admin never mistakes stale (or fallback) rows for current data. */}
+      {loadError && !loading && (
+        <div className="border border-red-200 bg-red-50 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+          <p className="text-sm text-red-700 flex items-center gap-2 flex-1">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span><strong>Could not load employees:</strong> {loadError}</span>
+          </p>
+          <Button variant="outline" size="sm" className="h-8 bg-white border-red-200 text-red-700 hover:bg-red-100 shrink-0" onClick={fetchEmployees}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       <div className="border rounded-xl bg-white shadow-sm overflow-hidden border-slate-200">
         <div className="hidden md:block overflow-x-auto">

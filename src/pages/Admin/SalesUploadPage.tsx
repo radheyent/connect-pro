@@ -159,10 +159,10 @@ interface PreviewRow {
   revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
   raw: Record<string, unknown>;
   skipNote?: string;
-  /** Feature 4 — this phone already exists in sales_records (any
-      month). Warning only: the row is NOT skipped (only the
-      identical-row duplicate guard in handleUpload skips). */
-  duplicateOf?: { sale_date: string; employee_name: string | null; activation_type: string | null };
+  /** Feature 4 / C-S5 — this phone already has a sale on the SAME
+      date (warning only, see below). All matching sales are listed,
+      not just the most recent one. */
+  duplicates?: Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>;
 }
 
 const SalesUploadPage: React.FC = () => {
@@ -179,17 +179,20 @@ const SalesUploadPage: React.FC = () => {
   const [result, setResult] = useState<{ inserted: number; skipped: number; total: number } | null>(null);
   // Search inside the preview table (customer / employee / phone / Closed By / activation / remarks).
   const [previewSearch, setPreviewSearch] = useState('');
-  // ── Feature 4 — existing phones (any month), for the duplicate
-  // warning in the preview. Map: 10-digit phone -> most recent
-  // existing row (date / employee / activation type). Best-effort:
-  // a failed lookup only hides the warning, never blocks upload.
-  const [existingPhones, setExistingPhones] = useState<Map<string, { sale_date: string; employee_name: string | null; activation_type: string | null }>>(new Map());
+  // ── Feature 4 / C-S5 — existing sales, for the duplicate
+  // warning in the preview. Map: "<10-digit phone>|<sale_date>" ->
+  // ALL existing rows with that phone on that date (date /
+  // employee / activation type). Duplicate = same phone + same
+  // day, regardless of employee or expense — NEVER the customer
+  // name. Best-effort: a failed lookup only hides the warning,
+  // never blocks upload.
+  const [existingSameDay, setExistingSameDay] = useState<Map<string, Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>>>(new Map());
 
   useEffect(() => {
-    if (rows.length === 0) { setExistingPhones(new Map()); return; }
+    if (rows.length === 0) { setExistingSameDay(new Map()); return; }
     (async () => {
       try {
-        const map = new Map<string, { sale_date: string; employee_name: string | null; activation_type: string | null }>();
+        const map = new Map<string, Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>>();
         let from = 0;
         for (;;) {
           const { data, error } = await supabaseSales
@@ -199,16 +202,16 @@ const SalesUploadPage: React.FC = () => {
           if (error) throw error;
           (data || []).forEach((r: any) => {
             const ph = String(r.customer_phone || '').replace(/\D/g, '');
-            if (!ph) return;
-            const cur = map.get(ph);
-            if (!cur || (r.sale_date || '') > cur.sale_date) {
-              map.set(ph, { sale_date: r.sale_date, employee_name: r.employee_name, activation_type: r.activation_type });
-            }
+            if (!ph || !r.sale_date) return;
+            const key = `${ph}|${r.sale_date}`;
+            const list = map.get(key) || [];
+            list.push({ sale_date: r.sale_date, employee_name: r.employee_name ?? null, activation_type: r.activation_type ?? null });
+            map.set(key, list);
           });
           if ((data || []).length < 1000) break;
           from += 1000;
         }
-        setExistingPhones(map);
+        setExistingSameDay(map);
       } catch {
         // Warning is best-effort — never block the upload.
       }
@@ -331,9 +334,12 @@ const SalesUploadPage: React.FC = () => {
       }
 
       const rowMonth = saleDate.slice(0, 7);
-      // Feature 4 — duplicate phone (any month): warning only, the
-      // row still uploads unless the identical-row guard skips it.
-      const duplicateOf = phoneDigits.length === 10 ? existingPhones.get(phoneDigits) : undefined;
+      // C-S5 — duplicate = same phone + SAME day (regardless of
+      // employee or expense). Warning only: the row still uploads
+      // unless the identical-row guard in handleUpload skips it.
+      const duplicates = phoneDigits.length === 10
+        ? existingSameDay.get(`${phoneDigits}|${saleDate}`)
+        : undefined;
       return {
         sale_date: saleDate,
         month: rowMonth,
@@ -347,7 +353,7 @@ const SalesUploadPage: React.FC = () => {
         activation_type: activationNorm,
         remarks: String(get('remarks') ?? '').trim(),
         final_remarks: String(get('final_remarks') ?? '').trim(),
-        duplicateOf,
+        duplicates,
         // Sheet visit-charge column -> Expense, sheet Credit column
         // -> Credit (0 when the file has no Credit column — see
         // sheetRowToExpenseCredit). NO negative amounts in Sales:
@@ -361,7 +367,7 @@ const SalesUploadPage: React.FC = () => {
         skipNote,
       };
     });
-  }, [rows, headers, mapping, month, empByName, existingPhones]);
+  }, [rows, headers, mapping, month, empByName, existingSameDay]);
 
   const previewCounts = useMemo(() => ({
     ok: preview.filter((r) => !r.skipNote).length,
@@ -628,10 +634,10 @@ const SalesUploadPage: React.FC = () => {
                 under its own date's month. Check the dates before uploading.
               </p>
             )}
-            {preview.some((r) => r.duplicateOf && !r.skipNote) && (
+            {preview.some((r) => r.duplicates?.length && !r.skipNote) && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {preview.filter((r) => r.duplicateOf && !r.skipNote).length} rows have a customer phone that already exists (see the date / employee / activation type in the pill) — these rows will still be uploaded; only an exactly identical sale (same employee + date + phone + expense) is skipped.
+                {preview.filter((r) => r.duplicates?.length && !r.skipNote).length} rows have a customer phone that already has a sale on the same date (see the date / employee / activation type in the pill) — these rows will still be uploaded; only an exactly identical sale (same employee + date + phone + expense) is skipped.
               </p>
             )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
@@ -659,8 +665,8 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
                       <td className="py-1.5">{r.skipNote
                         ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>
-                        : r.duplicateOf
-                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" title="This phone already exists — the row will still be uploaded (only an exactly identical sale is skipped)">Duplicate phone — already exists: {r.duplicateOf.sale_date}, {r.duplicateOf.employee_name || 'Unknown'}, {r.duplicateOf.activation_type || '—'}</span>
+                        : r.duplicates?.length
+                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" title="This phone already has a sale on the same date — the row will still be uploaded (only an exactly identical sale is skipped)">⚠ Duplicate — same phone + same day: {r.duplicates.map((d) => `${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}</span>
                           : r.monthMismatch
                             ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
                             : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
