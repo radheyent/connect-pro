@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import { supabase } from '@/lib/supabase';
+import { supabaseSales, deriveSaleStatus } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { X, Star, Zap, Trophy } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -114,6 +115,14 @@ const notifiedAnnouncementIds = new Set<string>();
 const saleNotificationUrl = (role: string | undefined, leadId: string, empName: string, leadName: string) => {
   const base = role === 'admin' ? '/admin/leads' : role === 'field_boy' ? '/field-boy' : '/employee/leads';
   return `${base}?celebrate=${encodeURIComponent(leadId)}&emp=${encodeURIComponent(empName)}&lead=${encodeURIComponent(leadName)}`;
+};
+
+// Tapping a Sales Dashboard celebration opens the viewer's own Sales
+// page and replays the celebration overlay (?celebrate=…), same as
+// the leads version above — only the destination differs.
+const saleRecordNotificationUrl = (role: string | undefined, saleId: string, empName: string, customerName: string) => {
+  const base = role === 'admin' ? '/admin/sales' : role === 'field_boy' ? '/field-boy/sales' : '/employee/sales';
+  return `${base}?celebrate=${encodeURIComponent(saleId)}&emp=${encodeURIComponent(empName)}&lead=${encodeURIComponent(customerName)}`;
 };
 
 export const RecentActivityPanel: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
@@ -353,7 +362,49 @@ const CelebrationSystem: React.FC = () => {
         }
       ).subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    // ── A-F25: sales closed in the Sales Dashboard celebrate too ──
+    // sales_records has no status column — status is derived from
+    // Final Remarks only (deriveSaleStatus, the same rule the Sales
+    // Dashboard uses). A sale celebrates when an UPDATE moves it to
+    // Confirm. Same overlay + native notification as lead
+    // completions above, same non-admin-only rule (admins are
+    // skipped by the early return — deliberately, see A-F26), and
+    // deduped by sale id in the same seenIds set, so one sale never
+    // celebrates twice in a session. INSERTs are intentionally not
+    // listened to: a bulk upload of old months would otherwise fire
+    // a celebration per row, and a sale added via Add Sale is
+    // already Confirm from birth (no Final Remarks transition).
+    // NOTE: this needs sales_records in the sales project's realtime
+    // publication — if it was never enabled there, this listener
+    // subscribes but never fires (check Supabase Dashboard →
+    // Database → Replication if celebrations don't appear).
+    const salesChannel = supabaseSales.channel(`celebrate-sales-${profile.id}`)
+      .on('postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'sales_records' },
+        (payload) => {
+          const newRow = payload.new as any;
+          const oldRow = payload.old as any;
+          if (!newRow?.id) return;
+          if (deriveSaleStatus(newRow.final_remarks, newRow.remarks) !== 'Confirm') return;
+          // Already Confirm before this edit (when the old row is
+          // available) → not a new closure, ignore.
+          if (oldRow?.final_remarks !== undefined &&
+              deriveSaleStatus(oldRow.final_remarks, oldRow.remarks) === 'Confirm') return;
+          const key = `sale:${newRow.id}`;
+          if (seenIds.current.has(key)) return;
+          seenIds.current.add(key);
+
+          const empName = (newRow.employee_name || '').trim() || 'Someone';
+          const customerName = (newRow.customer_name || '').trim() || 'a sale';
+          setCelebration({ uid: newRow.id, employeeName: empName, leadName: customerName });
+          if (newRow.employee_id !== profile.id) {
+            const destUrl = saleRecordNotificationUrl(profile.role, newRow.id, empName, customerName);
+            showNativeNotification('🏆 Team Update', `${empName} closed a sale: "${customerName}"`, { url: destUrl, tag: `team-sale-record-${newRow.id}`, type: 'sale' });
+          }
+        }
+      ).subscribe();
+
+    return () => { supabase.removeChannel(channel); supabaseSales.removeChannel(salesChannel); };
   }, [profile?.id]); // eslint-disable-line
 
   if (!celebration) return null;

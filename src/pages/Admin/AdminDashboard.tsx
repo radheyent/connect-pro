@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { FAKE_CALL_THRESHOLD_SECONDS } from '@/lib/callRules';
 import { 
   Card, 
   CardContent, 
@@ -41,6 +42,9 @@ const AdminDashboard: React.FC = () => {
   });
   const [chartData, setChartData] = useState<any[]>([]);
   const [employeePerformance, setEmployeePerformance] = useState<any[]>([]);
+  // Month-over-month change in new leads (%), computed from real data.
+  // null = cannot be computed honestly (e.g. no leads last month), line hidden.
+  const [leadsMoM, setLeadsMoM] = useState<number | null>(null);
 
   useEffect(() => {
     fetchStats();
@@ -62,6 +66,30 @@ const AdminDashboard: React.FC = () => {
         totalCalls: callsCount || 0,
         fakeCalls: fakeCallsCount || 0
       });
+
+      // Month-over-month change in new leads, from real created_date values.
+      // A % change needs a non-zero last month; otherwise it is hidden.
+      const monthKey = (d: string | null | undefined): string | null => {
+        if (!d) return null;
+        const m = /^(\d{4})-(\d{2})/.exec(d);
+        if (m) return `${m[1]}-${m[2]}`;
+        const parsed = new Date(d);
+        return Number.isNaN(parsed.getTime())
+          ? null
+          : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+      };
+      const now = new Date();
+      const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const lastMonth = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+      const { data: allLeadDates } = await supabase.from('leads').select('created_date');
+      let thisCount = 0, lastCount = 0;
+      (allLeadDates || []).forEach((l: any) => {
+        const k = monthKey(l.created_date);
+        if (k === thisMonth) thisCount++;
+        else if (k === lastMonth) lastCount++;
+      });
+      setLeadsMoM(lastCount > 0 ? Math.round(((thisCount - lastCount) / lastCount) * 100) : null);
 
       // Employee performance - separate queries (no reverse joins)
       const { data: emps } = await supabase.from('user_profiles').select('id,name').eq('role','employee');
@@ -128,7 +156,11 @@ const AdminDashboard: React.FC = () => {
             <ArrowUpRight className="h-4 w-4 text-slate-400" />
           </div>
           <p className="text-2xl font-bold text-slate-900">{stats.totalLeads.toLocaleString()}</p>
-          <p className="text-[10px] text-green-600 font-medium mt-1 uppercase tracking-tight">+12% from last month</p>
+          {leadsMoM !== null && (
+            <p className={`text-[10px] font-medium mt-1 uppercase tracking-tight ${leadsMoM >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+              {leadsMoM >= 0 ? `+${leadsMoM}%` : `${leadsMoM}%`} from last month
+            </p>
+          )}
         </div>
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between mb-1">
@@ -136,7 +168,11 @@ const AdminDashboard: React.FC = () => {
             <PhoneCall className="h-4 w-4 text-blue-500" />
           </div>
           <p className="text-2xl font-bold text-slate-900">{(stats.totalCalls - stats.fakeCalls).toLocaleString()}</p>
-          <p className="text-[10px] text-blue-600 font-medium mt-1 uppercase tracking-tight">Verified engagement</p>
+          {stats.totalCalls > 0 && (
+            <p className="text-[10px] text-blue-600 font-medium mt-1 uppercase tracking-tight">
+              {Math.round(((stats.totalCalls - stats.fakeCalls) / stats.totalCalls) * 100)}% of all calls
+            </p>
+          )}
         </div>
         <div className="bg-white p-4 rounded-xl border border-red-100 shadow-sm">
           <div className="flex items-center justify-between mb-1">
@@ -144,7 +180,7 @@ const AdminDashboard: React.FC = () => {
             <AlertCircle className="h-4 w-4 text-red-600" />
           </div>
           <p className="text-2xl font-bold text-red-600">{stats.fakeCalls.toLocaleString()}</p>
-          <p className="text-[10px] text-red-400 font-medium mt-1 uppercase tracking-tight">Detected &lt; 5s duration</p>
+          <p className="text-[10px] text-red-400 font-medium mt-1 uppercase tracking-tight">Detected &lt; {FAKE_CALL_THRESHOLD_SECONDS}s duration</p>
         </div>
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between mb-1">
@@ -152,7 +188,6 @@ const AdminDashboard: React.FC = () => {
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
           </div>
           <p className="text-2xl font-bold text-slate-900">{stats.completedLeads.toLocaleString()}</p>
-          <p className="text-[10px] text-slate-400 font-medium mt-1 uppercase tracking-tight">Goal: 1,500</p>
         </div>
       </div>
 

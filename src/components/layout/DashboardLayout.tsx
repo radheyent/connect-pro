@@ -1,4 +1,5 @@
 import React from 'react';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import CelebrationSystem, { RecentActivityPanel } from '@/components/CelebrationSystem';
 import PWAInstallButton from '@/components/PWAInstallButton';
 import NotificationPrompt from '@/components/NotificationPrompt';
@@ -422,7 +423,9 @@ const DashboardLayout: React.FC = () => {
           'bg-slate-50/50',
           'dark:bg-slate-950'
         )}>
-          <Outlet />
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
 
