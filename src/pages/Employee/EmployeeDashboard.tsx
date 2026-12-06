@@ -31,6 +31,15 @@ interface RecentActivity {
   type: 'sale_closed' | 'call_made' | 'sale' | 'follow_up';
 }
 
+// B-F12: per-day localStorage flag so the Today's Follow-ups modal auto-opens
+// at most once per day. The key includes the date, so a new day resets it.
+const followUpModalKey = (dateString: string) => `cp-todays-followups-shown-${dateString}`;
+const markFollowUpModalShownToday = () => {
+  try {
+    localStorage.setItem(followUpModalKey(new Date().toISOString().split('T')[0]), '1');
+  } catch { /* storage unavailable — falls back to the per-mount ref guard */ }
+};
+
 const EmployeeDashboard: React.FC = () => {
   const { user, profile } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -93,23 +102,57 @@ const EmployeeDashboard: React.FC = () => {
     finally { setLoadingHistory(false); }
   }, []);
 
+  // B-F8: real call counts from call_attempts rows (not distinct leads).
+  // Kept in a ref as well as state so the non-memoised handlers below always
+  // read the latest counts without adding a state dep that would re-trigger
+  // the mount fetch.
+  const [callCounts, setCallCounts] = useState({ total: 0, today: 0 });
+  const callCountsRef = React.useRef(callCounts);
+  const updateCallCounts = useCallback((next: { total: number; today: number }) => {
+    callCountsRef.current = next;
+    setCallCounts(next);
+  }, []);
+
+  // B-F8: count call_attempts rows for this employee only (user_id = user.id),
+  // all-time and today. Returns null on failure so the caller keeps the
+  // previous counts instead of zeroing the cards.
+  const fetchCallCounts = useCallback(async (): Promise<{ total: number; today: number } | null> => {
+    if (!user) return null;
+    const todayString = new Date().toISOString().split('T')[0];
+    const dayStart = `${todayString}T00:00:00.000Z`;
+    const nextDay = new Date(dayStart);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const nextDayStart = nextDay.toISOString();
+    try {
+      const [totalRes, todayRes] = await Promise.all([
+        supabase.from('call_attempts').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
+        supabase.from('call_attempts').select('id', { count: 'exact', head: true }).eq('user_id', user.id)
+          .gte('call_start_time', dayStart).lt('call_start_time', nextDayStart),
+      ]);
+      if (totalRes.error) throw totalRes.error;
+      if (todayRes.error) throw todayRes.error;
+      const counts = { total: totalRes.count ?? 0, today: todayRes.count ?? 0 };
+      updateCallCounts(counts);
+      return counts;
+    } catch { return callCountsRef.current; }
+  }, [user, updateCallCounts]);
+
   // Recompute the performance cards + today's follow-ups from a leads list.
   // Used by fetchLeads and by the local row updates in endCall /
   // handleUpdateStatus so those never need a full refetch.
-  const applyLeadsStats = useCallback((loadedLeads: Lead[]) => {
+  // callsMade / callsToday / successRate come from call_attempts counts
+  // (B-F8) — passed in, not derived from leads.
+  const applyLeadsStats = useCallback((loadedLeads: Lead[], counts: { total: number; today: number }) => {
     const interested = loadedLeads.filter((l: any) => l.status === 'Interested').length;
     const completed  = loadedLeads.filter((l: any) => l.status === 'Complete').length;
     const todayString = new Date().toISOString().split('T')[0];
     const todayFollowUpsList = loadedLeads.filter((l: any) => l.status === 'Follow-up' && l.follow_up_date === todayString);
     setTodaysFollowUps(todayFollowUpsList);
 
-    const callsToday = loadedLeads.filter((l: any) => l.last_call_date?.startsWith(todayString)).length;
-    const callsMade  = loadedLeads.filter((l: any) => l.last_call_date).length;
-
     setPerformanceStats({
-      assigned: loadedLeads.length, callsMade,
-      interested, completed, callsToday,
-      successRate: callsMade > 0 ? Math.round((completed / callsMade) * 100) : 0
+      assigned: loadedLeads.length, callsMade: counts.total,
+      interested, completed, callsToday: counts.today,
+      successRate: counts.total > 0 ? Math.round((completed / counts.total) * 100) : 0
     });
     return todayFollowUpsList;
   }, []);
@@ -126,11 +169,21 @@ const EmployeeDashboard: React.FC = () => {
       setLeads(data || []);
 
       const loadedLeads = data || [];
-      const todayFollowUpsList = applyLeadsStats(loadedLeads);
+      // B-F8: real call counts from call_attempts (falls back to the previous
+      // counts if the count query fails, so the cards never flash to 0).
+      const counts = (await fetchCallCounts()) ?? callCountsRef.current;
+      const todayFollowUpsList = applyLeadsStats(loadedLeads, counts);
 
+      // B-F12: auto-open at most once per day — the per-day localStorage flag
+      // remembers it across reloads, so Dismiss (or Call Now) is not forgotten.
       if (todayFollowUpsList.length > 0 && !hasShownFollowUpModal.current) {
-        setIsFollowUpModalOpen(true);
-        hasShownFollowUpModal.current = true;
+        let alreadyShownToday = false;
+        try { alreadyShownToday = localStorage.getItem(followUpModalKey(new Date().toISOString().split('T')[0])) === '1'; } catch { /* ignore */ }
+        if (!alreadyShownToday) {
+          setIsFollowUpModalOpen(true);
+          hasShownFollowUpModal.current = true;
+          markFollowUpModalShownToday();
+        }
       }
 
       // ── Recent Activity: real history, not just this session ──────────────
@@ -199,7 +252,7 @@ const EmployeeDashboard: React.FC = () => {
       setRecentActivities(history.slice(0, 10));
     } catch { toast.error('Failed to fetch leads'); }
     finally { setLoading(false); }
-  }, [user, applyLeadsStats]);
+  }, [user, applyLeadsStats, fetchCallCounts]);
 
   useEffect(() => { fetchLeads(); }, [fetchLeads]);
 
@@ -260,7 +313,11 @@ const EmployeeDashboard: React.FC = () => {
         last_call_duration: duration, pending_recall: isFake
       } : l);
       setLeads(nextLeads);
-      applyLeadsStats(nextLeads);
+      // B-F8: the call just logged is a new call_attempts row today — bump
+      // the real counts locally instead of refetching.
+      const nextCounts = { total: callCountsRef.current.total + 1, today: callCountsRef.current.today + 1 };
+      updateCallCounts(nextCounts);
+      applyLeadsStats(nextLeads, nextCounts);
       setRecentActivities(prev => [{
         id: `call-${Date.now()}`,
         message: `${profile?.name || 'You'} called ${activeLead.name} — ${editStatus} • ${duration}s`,
@@ -290,7 +347,8 @@ const EmployeeDashboard: React.FC = () => {
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
       } : l);
       setLeads(nextLeads);
-      applyLeadsStats(nextLeads);
+      // No new call was made here — call counts are unchanged.
+      applyLeadsStats(nextLeads, callCountsRef.current);
     } catch { toast.error('Update failed'); }
   };
 
@@ -565,7 +623,7 @@ const EmployeeDashboard: React.FC = () => {
             ))}
           </div>
           <DialogFooter>
-            <Button onClick={() => setIsFollowUpModalOpen(false)} className="w-full">Dismiss</Button>
+            <Button onClick={() => { markFollowUpModalShownToday(); setIsFollowUpModalOpen(false); }} className="w-full">Dismiss</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

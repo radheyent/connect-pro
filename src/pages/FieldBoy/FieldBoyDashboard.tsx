@@ -37,6 +37,7 @@ const FieldBoyDashboard: React.FC = () => {
   const [empMap, setEmpMap] = useState<Record<string,string>>({});
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const [resubmitReason, setResubmitReason] = useState('Resubmission');
+  const [confirmAction, setConfirmAction] = useState<'complete' | 'cancel' | null>(null);
 
   useEffect(() => {
     fetchLeads();
@@ -95,6 +96,18 @@ const FieldBoyDashboard: React.FC = () => {
       fetchLeads();
     } catch (error) {
       toast.error('Operation failed');
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    if (!activeLead || !confirmAction) return;
+    const leadId = activeLead.id;
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (action === 'complete') {
+      await markAsComplete(leadId);
+    } else {
+      await handleCancel(leadId);
     }
   };
 
@@ -190,7 +203,10 @@ const FieldBoyDashboard: React.FC = () => {
                            <Button 
                              size="sm" 
                              className="bg-emerald-600 hover:bg-emerald-700 h-8 gap-1 px-2 sm:px-3 text-[11px]"
-                             onClick={() => markAsComplete(lead.id)}
+                             onClick={() => {
+                               setActiveLead(lead);
+                               setConfirmAction('complete');
+                             }}
                            >
                              <CheckCircle2 className="h-3.5 w-3.5" />
                              <span className="hidden xs:inline">Done</span>
@@ -212,7 +228,10 @@ const FieldBoyDashboard: React.FC = () => {
                              size="sm" 
                              variant="outline"
                              className="h-8 gap-1 px-2 sm:px-3 text-[11px] border-red-200 text-red-700 hover:bg-red-50"
-                             onClick={() => handleCancel(lead.id)}
+                             onClick={() => {
+                               setActiveLead(lead);
+                               setConfirmAction('cancel');
+                             }}
                            >
                              <XCircle className="h-3.5 w-3.5" />
                            </Button>
@@ -291,6 +310,30 @@ const FieldBoyDashboard: React.FC = () => {
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsResubmitModalOpen(false)}>Cancel</Button>
             <Button onClick={handleResubmit}>Confirm Resubmit</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Done / Cancel Dialog */}
+      <Dialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null); }}>
+        <DialogContent className="sm:max-w-[400px]">
+          <DialogHeader>
+            <DialogTitle>
+              {confirmAction === 'complete' ? 'Mark Lead as Complete?' : 'Cancel Lead?'}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmAction === 'complete'
+                ? `Mark ${activeLead?.name || 'this lead'}${activeLead?.phone ? ` (${activeLead.phone})` : ''} as Complete?`
+                : `Cancel ${activeLead?.name || 'this lead'}${activeLead?.phone ? ` (${activeLead.phone})` : ''}? This lead will be moved to Not Interested.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmAction(null)}>Cancel</Button>
+            {confirmAction === 'complete' ? (
+              <Button className="bg-emerald-600 hover:bg-emerald-700" onClick={handleConfirmAction}>Confirm Done</Button>
+            ) : (
+              <Button variant="destructive" onClick={handleConfirmAction}>Confirm Cancel</Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

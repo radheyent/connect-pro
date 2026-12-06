@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import { supabase } from '@/lib/supabase';
+import type { UserProfile } from '@/lib/supabase';
+import type { User } from '@supabase/supabase-js';
 import { supabaseSales, deriveSaleStatus } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { X, Star, Zap, Trophy } from 'lucide-react';
@@ -9,7 +11,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { showNativeNotification } from '@/lib/pushNotifications';
 
 // ── Types ────────────────────────────────────────────────────────────────────
-interface ActivityItem {
+export interface ActivityItem {
   id: string;
   type: 'sale' | 'announcement' | 'call';
   title: string;
@@ -125,6 +127,158 @@ const saleRecordNotificationUrl = (role: string | undefined, saleId: string, emp
   return `${base}?celebrate=${encodeURIComponent(saleId)}&emp=${encodeURIComponent(empName)}&lead=${encodeURIComponent(customerName)}`;
 };
 
+// ── Shared activity list (A-F12) ─────────────────────────────────────────────
+// The bell dot in DashboardLayout needs the same list RecentActivityPanel
+// shows, even before the dropdown is ever opened — so the fetch, the 30s
+// cache and the realtime invalidation live here at module level, and the
+// layout subscribes to updates. No read/unread state is stored anywhere:
+// an item counts as unread until the user opens the dropdown (the layout
+// tracks seen ids in localStorage), then it is cleared on open.
+type ActivityListener = (items: ActivityItem[]) => void;
+const activityListeners = new Set<ActivityListener>();
+
+export const subscribeActivityItems = (listener: ActivityListener): (() => void) => {
+  activityListeners.add(listener);
+  return () => { activityListeners.delete(listener); };
+};
+
+export const getActivityItems = (): ActivityItem[] => activityCache;
+
+const notifyActivityListeners = (items: ActivityItem[]) => {
+  activityListeners.forEach((l) => l(items));
+};
+
+// Same 3 queries the panel used to run itself (recent Complete sales,
+// announcements, last call), capped at 5 items. Returns the 30s cache
+// when fresh so the layout's login-time load and the bell-open load
+// never double-fetch.
+export const fetchActivityItems = async (user: User, profile: UserProfile): Promise<ActivityItem[]> => {
+  const now = Date.now();
+  if (activityCache.length > 0 && (now - activityCacheTime) < CACHE_TTL) {
+    return activityCache;
+  }
+
+  try {
+    const activityItems: ActivityItem[] = [];
+
+    // Sales, announcements, and my last call — 3 parallel queries
+    const [salesRes, annRes, callRes] = await Promise.all([
+      supabase.from('leads').select('id,name,assigned_to,completed_date,last_call_date')
+        .eq('status', 'Complete').order('last_call_date', { ascending: false }).limit(4),
+      supabase.from('announcements').select('id,title,created_at')
+        .order('created_at', { ascending: false }).limit(3),
+      supabase.from('call_attempts').select('id,lead_id,created_at,duration_seconds')
+        .eq('user_id', user.id).order('created_at', { ascending: false }).limit(1),
+    ]);
+
+    // Enrich sales with employee names (single batch query)
+    if (salesRes.data?.length) {
+      const ids = [...new Set(salesRes.data.map((s: any) => s.assigned_to).filter(Boolean))];
+      const empMap: Record<string, string> = {};
+      if (ids.length) {
+        const { data: emps } = await supabase.from('user_profiles').select('id,name').in('id', ids);
+        (emps || []).forEach((e: any) => { empMap[e.id] = e.name; });
+      }
+      salesRes.data.forEach((s: any) => {
+        const empName = empMap[s.assigned_to] || 'Someone';
+        const isMine  = s.assigned_to === user.id;
+        activityItems.push({
+          id: `s-${s.id}`, type: 'sale',
+          title: isMine
+            ? `🏆 You closed a sale! Well Done ${profile.name}!`
+            : `🏆 ${empName} closed a sale!`,
+          subtitle: `Customer: ${s.name}`,
+          time: s.completed_date || s.last_call_date || '',
+          // Tap → leads page + celebration overlay replays for this sale
+          url: saleNotificationUrl(profile.role, s.id, empName, s.name),
+        });
+      });
+    }
+
+    (annRes.data || []).forEach((a: any) => {
+      activityItems.push({
+        id: `a-${a.id}`, type: 'announcement',
+        title: `📢 Admin made an announcement`,
+        subtitle: a.title, time: a.created_at,
+        url: '/announcements',
+      });
+    });
+
+    // Last call
+    if (callRes.data?.length) {
+      const c = callRes.data[0];
+      const { data: lead } = await supabase.from('leads').select('name,phone').eq('id', c.lead_id).single();
+      if (lead) {
+        const leadsBase = profile.role === 'admin' ? '/admin/leads' : profile.role === 'field_boy' ? '/field-boy' : '/employee/leads';
+        activityItems.push({
+          id: `c-${c.id}`, type: 'call',
+          title: `📞 You last called ${lead.name}`,
+          subtitle: `${lead.phone} • ${c.duration_seconds || 0}s`,
+          time: c.created_at,
+          url: leadsBase,
+        });
+      }
+    }
+
+    const sorted = activityItems
+      .filter(i => i.time)
+      .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+      .slice(0, 5);
+
+    activityCache     = sorted;
+    activityCacheTime = Date.now();
+    notifyActivityListeners(sorted);
+    return sorted;
+  } catch (e) {
+    console.error('Activity panel error:', e);
+    return activityCache;
+  }
+};
+
+// Realtime channel for the activity list. Previously owned by the panel
+// (created on open, removed on close), so nothing refreshed while the
+// dropdown was closed. Now module-level: started by the layout on login
+// and stopped on sign-out, so new sales/announcements refresh the list
+// — and the bell dot — live. Same handlers as the panel had (including
+// the native sale/announcement notifications and dedup sets).
+let activityChannel: ReturnType<typeof supabase.channel> | null = null;
+let activityChannelKey = '';
+
+export const startActivityRealtime = (user: User, profile: UserProfile): void => {
+  const key = `${user.id}:${profile.id}`;
+  if (activityChannel && activityChannelKey === key) return;
+  stopActivityRealtime();
+  activityChannelKey = key;
+
+  activityChannel = supabase.channel(`ra-panel-${user.id}`)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'leads', filter: 'status=eq.Complete' }, (p) => {
+      if (p.new?.status === 'Complete' && p.old?.status !== 'Complete') {
+        activityCacheTime = 0; void fetchActivityItems(user, profile);
+        if (p.new?.assigned_to === user.id && !notifiedSaleIds.has(p.new.id)) {
+          notifiedSaleIds.add(p.new.id);
+          const destUrl = saleNotificationUrl(profile.role, p.new.id, profile.name, p.new?.name || 'a lead');
+          showNativeNotification('🏆 Sale Closed!', `Well done ${profile.name}! You closed "${p.new?.name || 'a lead'}"`, { url: destUrl, tag: `sale-${p.new?.id}`, type: 'sale' });
+        }
+      }
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'announcements' }, (p) => {
+      activityCacheTime = 0; void fetchActivityItems(user, profile);
+      if (notifiedAnnouncementIds.has(p.new?.id)) return;
+      notifiedAnnouncementIds.add(p.new?.id);
+      const annTitle = p.new?.title || 'New Announcement';
+      const annBody = p.new?.content || 'Tap to view the announcement';
+      showNativeNotification(`📢 ${annTitle}`, annBody, { url: '/announcements', tag: `ann-${p.new?.id}`, type: 'announcement' });
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'call_attempts' }, () => { activityCacheTime = 0; void fetchActivityItems(user, profile); })
+    .subscribe();
+};
+
+export const stopActivityRealtime = (): void => {
+  if (activityChannel) supabase.removeChannel(activityChannel);
+  activityChannel = null;
+  activityChannelKey = '';
+};
+
 export const RecentActivityPanel: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
@@ -140,122 +294,20 @@ export const RecentActivityPanel: React.FC<{ onNavigate?: () => void }> = ({ onN
   useEffect(() => {
     if (!user || !profile) { setLoading(false); return; }
 
-    // Use cache if fresh
-    const now = Date.now();
-    if (activityCache.length > 0 && (now - activityCacheTime) < CACHE_TTL) {
-      setItems(activityCache);
-      setLoading(false);
-      return;
+    // Live channel is module-level now (owned by the layout, stopped on
+    // sign-out) so the list — and the bell dot — refresh while closed.
+    startActivityRealtime(user, profile);
+
+    // Shared 30s cache with the layout's login-time load, so opening the
+    // bell right after login costs no extra query.
+    if (activityCache.length === 0 || (Date.now() - activityCacheTime) >= CACHE_TTL) {
+      setLoading(true);
     }
+    fetchActivityItems(user, profile).then((items) => {
+      if (mountedRef.current) { setItems(items); setLoading(false); }
+    });
 
-    const load = async () => {
-      if (!mountedRef.current) return;
-      try {
-        const activityItems: ActivityItem[] = [];
-
-        // Sales, announcements, and my last call — 3 parallel queries
-        const [salesRes, annRes, callRes] = await Promise.all([
-          supabase.from('leads').select('id,name,assigned_to,completed_date,last_call_date')
-            .eq('status', 'Complete').order('last_call_date', { ascending: false }).limit(4),
-          supabase.from('announcements').select('id,title,created_at')
-            .order('created_at', { ascending: false }).limit(3),
-          supabase.from('call_attempts').select('id,lead_id,created_at,duration_seconds')
-            .eq('user_id', user.id).order('created_at', { ascending: false }).limit(1),
-        ]);
-
-        // Enrich sales with employee names (single batch query)
-        if (salesRes.data?.length) {
-          const ids = [...new Set(salesRes.data.map((s: any) => s.assigned_to).filter(Boolean))];
-          const empMap: Record<string, string> = {};
-          if (ids.length) {
-            const { data: emps } = await supabase.from('user_profiles').select('id,name').in('id', ids);
-            (emps || []).forEach((e: any) => { empMap[e.id] = e.name; });
-          }
-          salesRes.data.forEach((s: any) => {
-            const empName = empMap[s.assigned_to] || 'Someone';
-            const isMine  = s.assigned_to === user.id;
-            activityItems.push({
-              id: `s-${s.id}`, type: 'sale',
-              title: isMine
-                ? `🏆 You closed a sale! Well Done ${profile.name}!`
-                : `🏆 ${empName} closed a sale!`,
-              subtitle: `Customer: ${s.name}`,
-              time: s.completed_date || s.last_call_date || '',
-              // Tap → leads page + celebration overlay replays for this sale
-              url: saleNotificationUrl(profile.role, s.id, empName, s.name),
-            });
-          });
-        }
-
-        (annRes.data || []).forEach((a: any) => {
-          activityItems.push({
-            id: `a-${a.id}`, type: 'announcement',
-            title: `📢 Admin made an announcement`,
-            subtitle: a.title, time: a.created_at,
-            url: '/announcements',
-          });
-        });
-
-        // Native notification for brand-new announcements (fires only once via seenAnnouncementIds below)
-
-        // Last call
-        if (callRes.data?.length) {
-          const c = callRes.data[0];
-          const { data: lead } = await supabase.from('leads').select('name,phone').eq('id', c.lead_id).single();
-          if (lead) {
-            const leadsBase = profile.role === 'admin' ? '/admin/leads' : profile.role === 'field_boy' ? '/field-boy' : '/employee/leads';
-            activityItems.push({
-              id: `c-${c.id}`, type: 'call',
-              title: `📞 You last called ${lead.name}`,
-              subtitle: `${lead.phone} • ${c.duration_seconds || 0}s`,
-              time: c.created_at,
-              url: leadsBase,
-            });
-          }
-        }
-
-        const sorted = activityItems
-          .filter(i => i.time)
-          .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
-          .slice(0, 5);
-
-        activityCache     = sorted;
-        activityCacheTime = Date.now();
-
-        if (mountedRef.current) { setItems(sorted); setLoading(false); }
-      } catch (e) {
-        console.error('Activity panel error:', e);
-        if (mountedRef.current) setLoading(false);
-      }
-    };
-
-    setLoading(true);
-    load();
-
-    // Realtime — invalidate cache on new events (no poll to save battery)
-    const ch = supabase.channel(`ra-panel-${user.id}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'leads', filter: 'status=eq.Complete' }, (p) => {
-        if (p.new?.status === 'Complete' && p.old?.status !== 'Complete') {
-          activityCacheTime = 0; load();
-          if (p.new?.assigned_to === user.id && !notifiedSaleIds.has(p.new.id)) {
-            notifiedSaleIds.add(p.new.id);
-            const destUrl = saleNotificationUrl(profile.role, p.new.id, profile.name, p.new?.name || 'a lead');
-            showNativeNotification('🏆 Sale Closed!', `Well done ${profile.name}! You closed "${p.new?.name || 'a lead'}"`, { url: destUrl, tag: `sale-${p.new?.id}`, type: 'sale' });
-          }
-        }
-      })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'announcements' }, (p) => {
-        activityCacheTime = 0; load();
-        if (notifiedAnnouncementIds.has(p.new?.id)) return;
-        notifiedAnnouncementIds.add(p.new?.id);
-        const annTitle = p.new?.title || 'New Announcement';
-        const annBody = p.new?.content || 'Tap to view the announcement';
-        showNativeNotification(`📢 ${annTitle}`, annBody, { url: '/announcements', tag: `ann-${p.new?.id}`, type: 'announcement' });
-      })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'call_attempts' }, () => { activityCacheTime = 0; load(); })
-      .subscribe();
-
-    return () => { supabase.removeChannel(ch); };
+    // No channel cleanup here: DashboardLayout owns the channel lifetime.
   }, [user?.id, profile?.id]); // eslint-disable-line
 
   if (loading) return (

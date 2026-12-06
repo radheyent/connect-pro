@@ -125,9 +125,12 @@ function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={withSuspense(<LoginPage />)} />
-              <Route path="/"      element={<RoleRedirect />} />
 
               {/* ── Shared routes (all roles) ── */}
+              {/* A-F10: single "/" layout route — RoleRedirect is its index
+                  element (was a second, duplicate "/" route before). No
+                  paths, guards or behaviour changed; "announcements" still
+                  renders under "/" via the layout's <Outlet />. */}
               <Route
                 path="/"
                 element={
@@ -136,6 +139,7 @@ function App() {
                   </ProtectedRoute>
                 }
               >
+                <Route index element={<RoleRedirect />} />
                 <Route path="announcements" element={withSuspense(<AnnouncementsPage />)} />
               </Route>
 

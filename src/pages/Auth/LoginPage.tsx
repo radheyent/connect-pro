@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
@@ -11,7 +11,8 @@ import {
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { useAuth } from '@/contexts/AuthContext';
 import { startNetwork, type Signal } from './LoginCanvas';
 import Brand from './LoginBrand';
 import Field from './LoginField';
@@ -37,6 +38,7 @@ type Status = 'idle' | 'loading' | 'success';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const tiltRef = useRef<HTMLDivElement>(null);
@@ -119,6 +121,13 @@ export default function LoginPage() {
     e.preventDefault();
     if (status !== 'idle') return;
 
+    // A-F8: misconfigured deploy — never attempt sign-in against the
+    // placeholder Supabase project; tell the user to contact the admin.
+    if (!isSupabaseConfigured) {
+      setError('App not configured — contact admin');
+      return;
+    }
+
     const trimmed = email.trim();
     if (!trimmed || !password) {
       setError('Enter your email and password to continue.');
@@ -159,6 +168,12 @@ export default function LoginPage() {
     const idx = ((abs % FEED.length) + FEED.length) % FEED.length;
     return { abs, item: FEED[idx], depth: i };
   });
+
+  // A-F5: already signed in → go home instead of showing the form again.
+  // Guarded on status === 'idle' so a fresh sign-in still plays the 1.7s
+  // "Access granted" flow: the auth listener sets `user` while this form
+  // is in 'loading'/'success', and that must not cut the animation short.
+  if (user && status === 'idle') return <Navigate to="/" replace />;
 
   return (
     <div className="cp-root relative min-h-screen w-full overflow-hidden bg-[#0b1433] text-slate-100">
@@ -257,6 +272,18 @@ export default function LoginPage() {
                   </p>
                 </div>
 
+                {/* A-F8: show the misconfiguration up front, before any
+                    sign-in attempt, instead of a generic auth error. */}
+                {!isSupabaseConfigured && (
+                  <p
+                    className="mb-4 flex items-start gap-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-[13px] text-rose-300"
+                    role="alert"
+                  >
+                    <AlertCircle className="mt-[1px] h-4 w-4 shrink-0" />
+                    App not configured — contact admin
+                  </p>
+                )}
+
                 <form onSubmit={handleSubmit} noValidate className="space-y-4">
                   <Field
                     id="email"
@@ -315,7 +342,7 @@ export default function LoginPage() {
 
                   <button
                     type="submit"
-                    disabled={status !== 'idle'}
+                    disabled={status !== 'idle' || !isSupabaseConfigured}
                     className={`cp-btn ${status === 'success' ? 'is-success' : ''}`}
                   >
                     <span className="cp-btn-bg" aria-hidden />

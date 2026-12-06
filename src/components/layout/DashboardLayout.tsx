@@ -1,6 +1,14 @@
 import React from 'react';
 import ErrorBoundary from '@/components/ErrorBoundary';
-import CelebrationSystem, { RecentActivityPanel } from '@/components/CelebrationSystem';
+import CelebrationSystem, {
+  RecentActivityPanel,
+  fetchActivityItems,
+  getActivityItems,
+  startActivityRealtime,
+  stopActivityRealtime,
+  subscribeActivityItems,
+} from '@/components/CelebrationSystem';
+import { supabase } from '@/lib/supabase';
 import PWAInstallButton from '@/components/PWAInstallButton';
 import NotificationPrompt from '@/components/NotificationPrompt';
 import { maybeNotifySalesReminders } from '@/lib/pushNotifications';
@@ -74,6 +82,87 @@ const DashboardLayout: React.FC = () => {
   const navigate  = useNavigate();
   const activityRef = React.useRef<HTMLDivElement>(null);
   const remindedRef = React.useRef(false);
+
+  // ── A-F12: honest "Live" pill ─────────────────────────────────────────────
+  // Green "Live" only when the browser is online AND the Supabase realtime
+  // socket is actually up. The socket is measured with a bare channel
+  // (no DB bindings, no backend query): its SUBSCRIBED status proves the
+  // realtime connection; anything else means it is down / reconnecting.
+  const [isOnline, setIsOnline] = React.useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [realtimeUp, setRealtimeUp] = React.useState(false);
+
+  React.useEffect(() => {
+    const goOnline  = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const ch = supabase.channel('layout-live')
+      .subscribe((status) => setRealtimeUp(status === 'SUBSCRIBED'));
+    return () => { supabase.removeChannel(ch); };
+  }, []);
+
+  const isLive = isOnline && realtimeUp;
+
+  // ── A-F12: bell dot from a real unread count ──────────────────────────────
+  // Unread source = the same Recent Activity list the bell dropdown shows
+  // (shared via CelebrationSystem: same 30s cache, same realtime refresh).
+  // An item is unread until the dropdown is opened; opening marks every
+  // item currently shown as seen (ids persist in localStorage, capped at
+  // 200, so a reload doesn't re-dot old items — only genuinely new ones
+  // do). No backend / read_at column involved.
+  const SEEN_ACTIVITY_KEY = 'cp-activity-seen';
+  const [activityItems, setActivityItems] = React.useState(() => getActivityItems());
+  const [seenActivityIds, setSeenActivityIds] = React.useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(SEEN_ACTIVITY_KEY);
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch { return new Set<string>(); }
+  });
+
+  React.useEffect(() => {
+    if (!user || !profile) {
+      stopActivityRealtime();
+      setActivityItems([]);
+      return;
+    }
+    startActivityRealtime(user, profile);
+    const unsubscribe = subscribeActivityItems(setActivityItems);
+    // Load once per login so the dot reflects real activity even before
+    // the dropdown is ever opened; the panel reuses this same cache, so
+    // opening the bell costs no extra query within 30s.
+    fetchActivityItems(user, profile).then(setActivityItems);
+    return () => { unsubscribe(); };
+  }, [user?.id, profile?.id]); // eslint-disable-line
+
+  const markActivitySeen = React.useCallback(() => {
+    const unseen = activityItems.filter((i) => !seenActivityIds.has(i.id));
+    if (!unseen.length) return;
+    const next = new Set(seenActivityIds);
+    unseen.forEach((i) => next.add(i.id));
+    setSeenActivityIds(next);
+    try {
+      localStorage.setItem(SEEN_ACTIVITY_KEY, JSON.stringify([...next].slice(-200)));
+    } catch { /* storage unavailable — seen state just won't survive reload */ }
+  }, [activityItems, seenActivityIds]);
+
+  // Clear on open — including items that arrive while the dropdown is open,
+  // since the user is looking at the list.
+  React.useEffect(() => {
+    if (showActivity) markActivitySeen();
+  }, [showActivity, activityItems, markActivitySeen]);
+
+  const unreadCount = React.useMemo(
+    () => activityItems.filter((i) => !seenActivityIds.has(i.id)).length,
+    [activityItems, seenActivityIds]
+  );
 
   // Once per login: one native reminder if the user has Pending follow-ups
   // due today (or overdue). Works without a push server. See NOTIFICATIONS.md.
@@ -345,9 +434,18 @@ const DashboardLayout: React.FC = () => {
             <h1 className="text-sm sm:text-lg font-bold truncate dark:text-white">
               {pageTitle}
             </h1>
-            <span className="hidden sm:inline-flex px-2 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-[10px] font-bold rounded uppercase shrink-0">
-              Live
-            </span>
+            {isLive ? (
+              <span className="hidden sm:inline-flex px-2 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-[10px] font-bold rounded uppercase shrink-0">
+                Live
+              </span>
+            ) : (
+              <span
+                className="hidden sm:inline-flex px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 text-[10px] font-bold rounded uppercase shrink-0"
+                title="You're offline or the live connection is down"
+              >
+                Offline
+              </span>
+            )}
           </div>
 
           {/* Right side */}
@@ -373,6 +471,7 @@ const DashboardLayout: React.FC = () => {
             <div className="relative" ref={activityRef}>
               <button
                 onClick={() => setShowActivity(v => !v)}
+                title={unreadCount > 0 ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}` : 'Recent activity'}
                 className={cn(
                   'p-2 rounded-lg border transition-colors relative',
                   'bg-white border-slate-200 text-slate-500 hover:bg-slate-50',
@@ -381,7 +480,9 @@ const DashboardLayout: React.FC = () => {
                 )}
               >
                 <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
-                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-green-500 rounded-full border border-white dark:border-slate-900 animate-pulse" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-green-500 rounded-full border border-white dark:border-slate-900 animate-pulse" />
+                )}
               </button>
 
               {/* Activity dropdown */}
