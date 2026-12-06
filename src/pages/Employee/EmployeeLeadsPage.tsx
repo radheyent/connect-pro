@@ -19,6 +19,7 @@ import { Share2, Phone, History, Users, Clock, Plus, Info, MapPin } from 'lucide
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { FAKE_CALL_THRESHOLD_SECONDS, isFakeCall } from '@/lib/callRules';
 import confetti from 'canvas-confetti';
 import StatusSelect from '@/components/StatusSelect';
 
@@ -149,7 +150,9 @@ const EmployeeLeadsPage: React.FC = () => {
   const endCall = async () => {
     if (!activeLead || !callStartTime) return;
     const duration = Math.floor((Date.now() - callStartTime) / 1000);
-    const isFake = duration < 10;
+    const isFake = isFakeCall(duration);
+    const leadId = activeLead.id;
+    const nowIso = new Date().toISOString();
     try {
       await supabase.from('call_attempts').insert({
         lead_id: activeLead.id, user_id: user?.id,
@@ -161,17 +164,26 @@ const EmployeeLeadsPage: React.FC = () => {
         status: editStatus, notes: editNotes,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
-        last_call_date: new Date().toISOString(),
+        last_call_date: nowIso,
         last_call_duration: duration, pending_recall: isFake
       }).eq('id', activeLead.id);
-      if (isFake) toast.warning('Warning: Call duration < 10s. Logged as potential fake call.');
+      if (isFake) toast.warning(`Warning: Call duration < ${FAKE_CALL_THRESHOLD_SECONDS}s. Logged as potential fake call.`);
       else toast.success('Call attempt logged successfully.');
       if (editStatus === 'Complete' && activeLead.status !== 'Complete') {
         triggerSaleClosed(profile?.name || 'Employee', `Closed lead ${activeLead.name}`);
       }
       setIsCallModalOpen(false);
       setCallStartTime(null);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // list keeps its scroll position and page instead of flashing skeletons.
+      setLeads(prev => prev.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
+        last_call_date: nowIso,
+        last_call_duration: duration, pending_recall: isFake
+      } : l));
     } catch { toast.error('Failed to log call'); }
   };
 
@@ -196,7 +208,16 @@ const EmployeeLeadsPage: React.FC = () => {
       if (error) throw error;
       toast.success('Lead updated successfully');
       setIsEditModalOpen(false);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // list keeps its scroll position and page instead of flashing skeletons.
+      const leadId = activeLead.id;
+      setLeads(prev => prev.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        location_link: editLocationLink.trim() || null,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
+      } : l));
     } catch { toast.error('Update failed'); }
   };
 

@@ -19,6 +19,7 @@ import {
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { FAKE_CALL_THRESHOLD_SECONDS, isFakeCall } from '@/lib/callRules';
 import confetti from 'canvas-confetti';
 import StatusSelect from '@/components/StatusSelect';
 import AttendanceTodayCard from '@/components/attendance/AttendanceTodayCard';
@@ -92,6 +93,27 @@ const EmployeeDashboard: React.FC = () => {
     finally { setLoadingHistory(false); }
   }, []);
 
+  // Recompute the performance cards + today's follow-ups from a leads list.
+  // Used by fetchLeads and by the local row updates in endCall /
+  // handleUpdateStatus so those never need a full refetch.
+  const applyLeadsStats = useCallback((loadedLeads: Lead[]) => {
+    const interested = loadedLeads.filter((l: any) => l.status === 'Interested').length;
+    const completed  = loadedLeads.filter((l: any) => l.status === 'Complete').length;
+    const todayString = new Date().toISOString().split('T')[0];
+    const todayFollowUpsList = loadedLeads.filter((l: any) => l.status === 'Follow-up' && l.follow_up_date === todayString);
+    setTodaysFollowUps(todayFollowUpsList);
+
+    const callsToday = loadedLeads.filter((l: any) => l.last_call_date?.startsWith(todayString)).length;
+    const callsMade  = loadedLeads.filter((l: any) => l.last_call_date).length;
+
+    setPerformanceStats({
+      assigned: loadedLeads.length, callsMade,
+      interested, completed, callsToday,
+      successRate: callsMade > 0 ? Math.round((completed / callsMade) * 100) : 0
+    });
+    return todayFollowUpsList;
+  }, []);
+
   const fetchLeads = useCallback(async () => {
     if (!user) return;
     setLoading(true);
@@ -104,25 +126,12 @@ const EmployeeDashboard: React.FC = () => {
       setLeads(data || []);
 
       const loadedLeads = data || [];
-      const interested = loadedLeads.filter((l: any) => l.status === 'Interested').length;
-      const completed  = loadedLeads.filter((l: any) => l.status === 'Complete').length;
-      const todayString = new Date().toISOString().split('T')[0];
-      const todayFollowUpsList = loadedLeads.filter((l: any) => l.status === 'Follow-up' && l.follow_up_date === todayString);
-      setTodaysFollowUps(todayFollowUpsList);
+      const todayFollowUpsList = applyLeadsStats(loadedLeads);
 
       if (todayFollowUpsList.length > 0 && !hasShownFollowUpModal.current) {
         setIsFollowUpModalOpen(true);
         hasShownFollowUpModal.current = true;
       }
-
-      const callsToday = loadedLeads.filter((l: any) => l.last_call_date?.startsWith(todayString)).length;
-      const callsMade  = loadedLeads.filter((l: any) => l.last_call_date).length;
-
-      setPerformanceStats({
-        assigned: loadedLeads.length, callsMade,
-        interested, completed, callsToday,
-        successRate: callsMade > 0 ? Math.round((completed / callsMade) * 100) : 0
-      });
 
       // ── Recent Activity: real history, not just this session ──────────────
       // Before this, the list was in-memory only, so a fresh login always
@@ -173,6 +182,7 @@ const EmployeeDashboard: React.FC = () => {
       } catch { /* sales history is best-effort */ }
 
       // Follow-ups due (today or overdue) from this employee's own leads
+      const todayString = new Date().toISOString().split('T')[0];
       loadedLeads
         .filter((l: any) => l.status === 'Follow-up' && l.follow_up_date && l.follow_up_date <= todayString)
         .slice(0, 5)
@@ -189,7 +199,7 @@ const EmployeeDashboard: React.FC = () => {
       setRecentActivities(history.slice(0, 10));
     } catch { toast.error('Failed to fetch leads'); }
     finally { setLoading(false); }
-  }, [user]);
+  }, [user, applyLeadsStats]);
 
   useEffect(() => { fetchLeads(); }, [fetchLeads]);
 
@@ -212,7 +222,9 @@ const EmployeeDashboard: React.FC = () => {
   const endCall = async () => {
     if (!activeLead || !callStartTime) return;
     const duration = Math.floor((Date.now() - callStartTime) / 1000);
-    const isFake = duration < 5;
+    const isFake = isFakeCall(duration);
+    const leadId = activeLead.id;
+    const nowIso = new Date().toISOString();
     try {
       await supabase.from('call_attempts').insert({
         lead_id: activeLead.id, user_id: user?.id,
@@ -224,18 +236,36 @@ const EmployeeDashboard: React.FC = () => {
         status: editStatus, notes: editNotes,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
-        last_call_date: new Date().toISOString(),
+        last_call_date: nowIso,
         last_call_duration: duration, pending_recall: isFake
       }).eq('id', activeLead.id);
 
-      if (isFake) toast.warning('Warning: Call < 5s. Logged as potential fake call.');
+      if (isFake) toast.warning(`Warning: Call < ${FAKE_CALL_THRESHOLD_SECONDS}s. Logged as potential fake call.`);
       else toast.success('Call logged successfully.');
       if (editStatus === 'Complete' && activeLead.status !== 'Complete') {
         triggerSaleClosed(profile?.name || 'Employee', `Closed lead ${activeLead.name}`);
       }
       setIsCallModalOpen(false);
       setCallStartTime(null);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // dashboard keeps its scroll position instead of flashing skeletons.
+      // Performance cards + today's follow-ups are recomputed from the same
+      // updated list, and the call is prepended to Recent Activity.
+      const nextLeads = leads.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
+        last_call_date: nowIso,
+        last_call_duration: duration, pending_recall: isFake
+      } : l);
+      setLeads(nextLeads);
+      applyLeadsStats(nextLeads);
+      setRecentActivities(prev => [{
+        id: `call-${Date.now()}`,
+        message: `${profile?.name || 'You'} called ${activeLead.name} — ${editStatus} • ${duration}s`,
+        timestamp: new Date(), type: 'call_made'
+      }, ...prev].slice(0, 10));
     } catch { toast.error('Failed to log call'); }
   };
 
@@ -250,7 +280,17 @@ const EmployeeDashboard: React.FC = () => {
       if (error) throw error;
       toast.success('Lead updated successfully');
       setIsEditModalOpen(false);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // dashboard keeps its scroll position instead of flashing skeletons.
+      const leadId = activeLead.id;
+      const nextLeads = leads.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
+      } : l);
+      setLeads(nextLeads);
+      applyLeadsStats(nextLeads);
     } catch { toast.error('Update failed'); }
   };
 
