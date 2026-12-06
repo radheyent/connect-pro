@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, Lead } from '@/lib/supabase';
+import { supabaseSales, deriveSaleStatus, isSalesConfigured } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -26,7 +27,7 @@ interface RecentActivity {
   id: string;
   message: string;
   timestamp: Date;
-  type: 'sale_closed' | 'call_made';
+  type: 'sale_closed' | 'call_made' | 'sale' | 'follow_up';
 }
 
 const EmployeeDashboard: React.FC = () => {
@@ -122,6 +123,67 @@ const EmployeeDashboard: React.FC = () => {
         interested, completed, callsToday,
         successRate: callsMade > 0 ? Math.round((completed / callsMade) * 100) : 0
       });
+
+      // ── Recent Activity: real history, not just this session ──────────────
+      // Before this, the list was in-memory only, so a fresh login always
+      // showed "No recent activities." Now it loads the employee's own
+      // recent calls + recent sales + follow-ups due, newest first.
+      const history: RecentActivity[] = [];
+      try {
+        const { data: calls } = await supabase
+          .from('call_attempts')
+          .select('id,lead_id,call_start_time,duration_seconds,status_after_call')
+          .eq('user_id', user.id)
+          .order('call_start_time', { ascending: false })
+          .limit(10);
+        const leadById = new Map(loadedLeads.map((l: any) => [l.id, l]));
+        (calls || []).forEach((c: any) => {
+          const lead = leadById.get(c.lead_id);
+          if (!lead || !c.call_start_time) return;
+          history.push({
+            id: `call-${c.id}`,
+            message: `Called ${lead.name} — ${c.status_after_call || 'Not Connected'} • ${c.duration_seconds || 0}s`,
+            timestamp: new Date(c.call_start_time),
+            type: 'call_made',
+          });
+        });
+      } catch { /* calls history is best-effort */ }
+
+      try {
+        if (isSalesConfigured) {
+          const { data: sales } = await supabaseSales
+            .from('sales_records')
+            .select('id,customer_name,activation_type,expense,credit,final_remarks,sale_date,created_at')
+            .eq('employee_id', user.id)
+            .order('sale_date', { ascending: false })
+            .limit(10);
+          (sales || []).forEach((s: any) => {
+            const status = deriveSaleStatus(s.final_remarks);
+            history.push({
+              id: `sale-${s.id}`,
+              message: `Sale — ${s.customer_name || 'Customer'} (${s.activation_type || ''}) • ₹${s.expense || 0} expense, ₹${s.credit || 0} credit — ${status}`,
+              timestamp: new Date(s.created_at || s.sale_date),
+              type: 'sale',
+            });
+          });
+        }
+      } catch { /* sales history is best-effort */ }
+
+      // Follow-ups due (today or overdue) from this employee's own leads
+      loadedLeads
+        .filter((l: any) => l.status === 'Follow-up' && l.follow_up_date && l.follow_up_date <= todayString)
+        .slice(0, 5)
+        .forEach((l: any) => {
+          history.push({
+            id: `fu-${l.id}`,
+            message: `Follow-up due — ${l.name} (${l.follow_up_date}${l.follow_up_time ? `, ${l.follow_up_time}` : ''})`,
+            timestamp: new Date(`${l.follow_up_date}T09:00:00`),
+            type: 'follow_up',
+          });
+        });
+
+      history.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+      setRecentActivities(history.slice(0, 10));
     } catch { toast.error('Failed to fetch leads'); }
     finally { setLoading(false); }
   }, [user]);
@@ -278,27 +340,35 @@ const EmployeeDashboard: React.FC = () => {
             {recentActivities.length === 0 ? (
               <div className="p-8 flex flex-col items-center justify-center text-center text-slate-400">
                 <History className="h-10 w-10 opacity-20 mb-2" />
-                <p className="text-sm">No recent activities.</p>
+                <p className="text-sm">No recent activities yet.</p>
+                <p className="text-xs mt-1">Your calls, sales and follow-ups will show here.</p>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {recentActivities.map(activity => (
-                  <div key={activity.id} className="p-4 hover:bg-slate-50 transition-colors">
-                    <div className="flex gap-3">
-                      <div className={cn("mt-0.5 h-8 w-8 rounded-full flex items-center justify-center shrink-0",
-                        activity.type === 'sale_closed' ? "bg-green-100 text-green-600" : "bg-blue-100 text-blue-600")}>
-                        {activity.type === 'sale_closed' ? <Trophy className="h-4 w-4" /> : <Phone className="h-4 w-4" />}
-                      </div>
-                      <div className="space-y-1">
-                        <p className={cn("text-sm font-medium",
-                          activity.type === 'sale_closed' ? "text-green-700 font-bold" : "text-slate-700")}>
-                          {activity.message}
-                        </p>
-                        <p className="text-xs text-slate-500 font-mono">{format(activity.timestamp, 'HH:mm:ss')}</p>
+                {recentActivities.map(activity => {
+                  const style =
+                    activity.type === 'sale_closed' || activity.type === 'sale'
+                      ? { chip: 'bg-green-100 text-green-600', text: 'text-green-700 font-bold', Icon: Trophy }
+                      : activity.type === 'follow_up'
+                      ? { chip: 'bg-amber-100 text-amber-600', text: 'text-slate-700', Icon: Clock }
+                      : { chip: 'bg-blue-100 text-blue-600', text: 'text-slate-700', Icon: Phone };
+                  const { Icon } = style;
+                  return (
+                    <div key={activity.id} className="p-4 hover:bg-slate-50 transition-colors">
+                      <div className="flex gap-3">
+                        <div className={cn("mt-0.5 h-8 w-8 rounded-full flex items-center justify-center shrink-0", style.chip)}>
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <p className={cn("text-sm font-medium", style.text)}>
+                            {activity.message}
+                          </p>
+                          <p className="text-xs text-slate-500 font-mono">{format(activity.timestamp, 'dd MMM, HH:mm')}</p>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </CardContent>

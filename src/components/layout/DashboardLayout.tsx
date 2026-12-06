@@ -2,6 +2,7 @@ import React from 'react';
 import CelebrationSystem, { RecentActivityPanel } from '@/components/CelebrationSystem';
 import PWAInstallButton from '@/components/PWAInstallButton';
 import NotificationPrompt from '@/components/NotificationPrompt';
+import { maybeNotifySalesReminders } from '@/lib/pushNotifications';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -67,10 +68,27 @@ const DashboardLayout: React.FC = () => {
       document.documentElement.classList.contains('dark')
     )
   );
-  const { profile, signOut } = useAuth();
+  const { user, profile, signOut } = useAuth();
   const location  = useLocation();
   const navigate  = useNavigate();
   const activityRef = React.useRef<HTMLDivElement>(null);
+  const remindedRef = React.useRef(false);
+
+  // Once per login: one native reminder if the user has Pending follow-ups
+  // due today (or overdue). Works without a push server. See NOTIFICATIONS.md.
+  React.useEffect(() => {
+    if (!user || !profile || remindedRef.current) return;
+    remindedRef.current = true;
+    const names = profile.name ? [profile.name, profile.name.split(' ')[0]] : undefined;
+    maybeNotifySalesReminders({
+      userId: user.id,
+      isAdmin: profile.role === 'admin',
+      closedByNames: profile.role === 'field_boy' ? names : undefined,
+      followUpsUrl:
+        profile.role === 'admin' ? '/admin/sales/follow-ups' :
+        profile.role === 'field_boy' ? '/field-boy/sales' : '/employee/sales',
+    });
+  }, [user, profile]);
 
   const pageTitle = React.useMemo(() => getPageTitle(location.pathname), [location.pathname]);
 
