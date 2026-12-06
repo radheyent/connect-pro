@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { format, parseISO } from 'date-fns';
+import { format, parseISO, endOfMonth } from 'date-fns';
 import * as XLSX from 'xlsx';
 
 interface FieldExpense {
@@ -87,16 +87,44 @@ const FieldExpensesPage: React.FC = () => {
   const userMap = useMemo(() => Object.fromEntries(users.map(u => [u.id, u.name])), [users]);
   const nameToIdMap = useMemo(() => Object.fromEntries(users.map(u => [u.name.trim().toLowerCase(), u.id])), [users]);
 
+  // ── D-E3: Supabase caps a single select at 1000 rows. Fetch the
+  // selected month server-side (gte/lte on expense_date) in
+  // 1000-row pages, so totals never silently lose older rows once
+  // a table grows past 1000. Re-runs when `month` changes.
+  // user_profiles is a small lookup table, not an expense table,
+  // so it keeps its plain select.
+  const monthRange = (m: string): [string, string] => {
+    const [y, mo] = m.split('-').map(Number);
+    return [`${m}-01`, format(endOfMonth(new Date(y, mo - 1, 1)), 'yyyy-MM-dd')];
+  };
+
+  const fetchPaged = async <T,>(table: string, from: string, to: string): Promise<T[]> => {
+    const all: T[] = [];
+    let start = 0;
+    for (;;) {
+      const { data, error } = await supabase.from(table).select('*')
+        .gte('expense_date', from).lte('expense_date', to)
+        .order('expense_date', { ascending: false })
+        .range(start, start + 999);
+      if (error) throw error;
+      all.push(...((data || []) as T[]));
+      if ((data || []).length < 1000) break;
+      start += 1000;
+    }
+    return all;
+  };
+
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [fieldRes, empRes, userRes] = await Promise.all([
-        supabase.from('field_expenses').select('*').order('expense_date', { ascending: false }),
-        supabase.from('employee_expenses').select('*').order('expense_date', { ascending: false }),
+      const [from, to] = monthRange(month);
+      const [fieldRows, empRows, userRes] = await Promise.all([
+        fetchPaged<any>('field_expenses', from, to),
+        fetchPaged<any>('employee_expenses', from, to),
         supabase.from('user_profiles').select('id,name').eq('is_active', true),
       ]);
-      setFieldExpenses((fieldRes.data || []).map((f: any) => ({ ...f, source: 'field' })));
-      setEmployeeExpenses((empRes.data || []).map((e: any) => ({ ...e, source: 'employee' })));
+      setFieldExpenses(fieldRows.map((f: any) => ({ ...f, source: 'field' })));
+      setEmployeeExpenses(empRows.map((e: any) => ({ ...e, source: 'employee' })));
       setUsers(userRes.data || []);
     } catch (e: any) {
       toast.error('Failed to load field expenses');
@@ -105,7 +133,7 @@ const FieldExpensesPage: React.FC = () => {
     }
   };
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { fetchAll(); }, [month]);
 
   const shiftMonth = (delta: number) => {
     const [y, m] = month.split('-').map(Number);
@@ -605,6 +633,7 @@ const FieldExpensesPage: React.FC = () => {
           )}
         </div>
         <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-400">{combined.length} entries shown</span>
           {selectMode && selectedKeys.size > 0 && (
             <Button variant="outline" size="sm" className="text-red-600 border-red-200 hover:bg-red-50" onClick={() => setBulkDeleteOpen(true)}>
               <Trash2 className="h-4 w-4 mr-1" /> Delete {selectedKeys.size}

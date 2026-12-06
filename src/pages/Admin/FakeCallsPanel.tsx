@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CheckCircle2, RefreshCcw, UserPlus, PhoneOff, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+import { FAKE_CALL_THRESHOLD_SECONDS } from '@/lib/callRules';
 
 // ─── What this panel does ─────────────────────────────────────────────────────
 // This is a VALIDATION GATE — not a delete gate.
@@ -156,7 +157,7 @@ const FakeCallsPanel: React.FC = () => {
               <div>
                 <CardTitle>Fake Call Validation Gate</CardTitle>
                 <CardDescription className="mt-0.5">
-                  Leads flagged for calls under 10s — review and decide next action.
+                  Leads flagged for calls under {FAKE_CALL_THRESHOLD_SECONDS}s — review and decide next action.
                   No lead is deleted from here.
                 </CardDescription>
               </div>

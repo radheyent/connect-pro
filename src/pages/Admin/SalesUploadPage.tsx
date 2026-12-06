@@ -30,7 +30,10 @@ import {
      the file has no Credit column, every uploaded row gets
      credit = 0 (see sheetRowToExpenseCredit in
      src/lib/supabaseSales.ts) and it is entered later in
-     Add Sale / Edit.
+     Add Sale / Edit. Rows with a blank customer name or a
+     phone that isn't exactly 10 digits are skipped, like
+     unmatched employees — the phone is stored digits-only,
+     the same as Add Sale.
      1. Export ONE month tab to .xlsx / .csv (one month at a time)
      2. Pick that month (YYYY-MM) + the sheet/tab name
      3. Choose the file — parsed in the browser with xlsx
@@ -310,10 +313,26 @@ const SalesUploadPage: React.FC = () => {
         skipNote = `ActivationType not recognised: ${activation}`;
       }
 
+      // ── C-S6: same rule as the Add Sale form (SalesRecordForm) —
+      // a sale needs a customer name and a 10-digit phone. The
+      // phone is normalised to digits only (spaces / dashes /
+      // country-code formatting stripped), so "98765 43210"
+      // uploads as 9876543210, matching what Add Sale stores —
+      // which also keeps the duplicate guard below comparing
+      // like with like. Blank name / bad phone rows are skipped,
+      // never guessed, like the other skip reasons above.
+      const customerName = String(get('customer_name') ?? '').trim();
+      const phoneDigits = String(get('customer_phone') ?? '').replace(/\D/g, '');
+      if (!skipNote && !customerName) skipNote = 'Customer name is blank';
+      else if (!skipNote && phoneDigits.length !== 10) {
+        skipNote = phoneDigits.length === 0
+          ? 'Customer phone is blank'
+          : `Customer phone must be 10 digits (found ${phoneDigits.length})`;
+      }
+
       const rowMonth = saleDate.slice(0, 7);
       // Feature 4 — duplicate phone (any month): warning only, the
       // row still uploads unless the identical-row guard skips it.
-      const phoneDigits = String(get('customer_phone') ?? '').replace(/\D/g, '');
       const duplicateOf = phoneDigits.length === 10 ? existingPhones.get(phoneDigits) : undefined;
       return {
         sale_date: saleDate,
@@ -323,8 +342,8 @@ const SalesUploadPage: React.FC = () => {
         employee_name: emp ? emp.name : empName,
         employee_code: emp ? (emp.employee_code || '') : '',
         closed_by: String(get('closed_by') ?? '').trim(),
-        customer_name: String(get('customer_name') ?? '').trim(),
-        customer_phone: String(get('customer_phone') ?? '').trim(),
+        customer_name: customerName,
+        customer_phone: phoneDigits, // normalised to 10 digits (C-S6)
         activation_type: activationNorm,
         remarks: String(get('remarks') ?? '').trim(),
         final_remarks: String(get('final_remarks') ?? '').trim(),
@@ -653,7 +672,7 @@ const SalesUploadPage: React.FC = () => {
             {previewCounts.skipped > 0 && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {previewCounts.skipped} rows will be skipped (unmatched employee / bad date / bad ActivationType / duplicate).
+                {previewCounts.skipped} rows will be skipped (unmatched employee / bad date / bad ActivationType / blank customer name / bad phone).
                 Fix the sheet or the mapping and re-upload — skipped rows are never guessed.
               </p>
             )}

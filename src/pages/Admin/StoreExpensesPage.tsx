@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { format, parseISO } from 'date-fns';
+import { format, parseISO, endOfMonth } from 'date-fns';
 import * as XLSX from 'xlsx';
 
 interface OfficeExpense {
@@ -84,15 +84,41 @@ const StoreExpensesPage: React.FC = () => {
   const [bulkErrors, setBulkErrors] = useState<string[]>([]);
   const [bulkUploading, setBulkUploading] = useState(false);
 
+  // ── D-E3: Supabase caps a single select at 1000 rows. Fetch the
+  // selected month server-side (gte/lte on the date column) in
+  // 1000-row pages, so totals never silently lose older rows once
+  // a table grows past 1000. Re-runs when `month` changes.
+  const monthRange = (m: string): [string, string] => {
+    const [y, mo] = m.split('-').map(Number);
+    return [`${m}-01`, format(endOfMonth(new Date(y, mo - 1, 1)), 'yyyy-MM-dd')];
+  };
+
+  const fetchPaged = async <T,>(table: string, dateCol: string, from: string, to: string): Promise<T[]> => {
+    const all: T[] = [];
+    let start = 0;
+    for (;;) {
+      const { data, error } = await supabase.from(table).select('*')
+        .gte(dateCol, from).lte(dateCol, to)
+        .order(dateCol, { ascending: false })
+        .range(start, start + 999);
+      if (error) throw error;
+      all.push(...((data || []) as T[]));
+      if ((data || []).length < 1000) break;
+      start += 1000;
+    }
+    return all;
+  };
+
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [expRes, credRes] = await Promise.all([
-        supabase.from('office_expenses').select('*').order('expense_date', { ascending: false }),
-        supabase.from('admin_credits').select('*').order('credit_date', { ascending: false }),
+      const [from, to] = monthRange(month);
+      const [expRows, credRows] = await Promise.all([
+        fetchPaged<OfficeExpense>('office_expenses', 'expense_date', from, to),
+        fetchPaged<AdminCredit>('admin_credits', 'credit_date', from, to),
       ]);
-      setExpenses(expRes.data || []);
-      setCredits(credRes.data || []);
+      setExpenses(expRows);
+      setCredits(credRows);
     } catch (e: any) {
       toast.error('Failed to load store expenses');
     } finally {
@@ -100,7 +126,7 @@ const StoreExpensesPage: React.FC = () => {
     }
   };
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { fetchAll(); }, [month]);
 
   const monthExpenses = useMemo(
     () => expenses.filter(e => e.expense_date?.startsWith(month) && (!specificDate || e.expense_date === specificDate)),
