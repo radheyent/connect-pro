@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, Lead } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { 
@@ -21,16 +21,22 @@ import {
   DialogTitle, 
   DialogFooter
 } from '@/components/ui/dialog';
-import { Phone, CheckCircle2, Search, History, RefreshCw, XCircle, MapPin, Navigation } from 'lucide-react';
+import { Phone, CheckCircle2, Search, History, RefreshCw, XCircle, MapPin, Navigation, ChevronLeft, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+
+const PAGE_SIZE = 20;
 
 const FieldBoyDashboard: React.FC = () => {
   const { user } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  
+  const [searchRaw, setSearchRaw] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const searchTimer = useRef<any>(null);
+
   const [isResubmitModalOpen, setIsResubmitModalOpen] = useState(false);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [detailLead, setDetailLead] = useState<any>(null);
@@ -39,16 +45,31 @@ const FieldBoyDashboard: React.FC = () => {
   const [resubmitReason, setResubmitReason] = useState('Resubmission');
   const [confirmAction, setConfirmAction] = useState<'complete' | 'cancel' | null>(null);
 
-  useEffect(() => {
-    fetchLeads();
-  }, [user]);
+  // Debounced search — resets to page 1, then the fetch effect runs.
+  const handleSearchChange = useCallback((v: string) => {
+    setSearchRaw(v);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => { setSearch(v); setPage(1); }, 300);
+  }, []);
 
-  const fetchLeads = async () => {
+  // B-F13: server-side pagination — only one page of Interested leads is
+  // fetched, with an exact count. NOTE on scoping: this desk is intentionally
+  // shared — there is no per-field-boy assignment column on `leads`
+  // (only `assigned_to`, the owning employee), so the list cannot be scoped
+  // to "my leads" without a new assignment column + workflow. That needs
+  // Ricky's decision; pagination is the safe half of this point.
+  const fetchLeads = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('leads').select('*').eq('status', 'Interested')
-        .order('important', { ascending: false });
+      const from = (page - 1) * PAGE_SIZE;
+      let query = supabase
+        .from('leads').select('*', { count: 'exact' }).eq('status', 'Interested');
+      const q = search.trim();
+      if (q) query = query.or(`name.ilike.%${q}%,phone.ilike.%${q}%`);
+      const { data, error, count } = await query
+        .order('important', { ascending: false })
+        .order('created_date', { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
       if (error) throw error;
 
       // Fetch employee names
@@ -57,11 +78,24 @@ const FieldBoyDashboard: React.FC = () => {
       (emps||[]).forEach((e:any) => { map[e.id] = e.name; });
       setEmpMap(map);
       setLeads(data || []);
+      setTotalCount(count ?? 0);
     } catch (error: any) {
       toast.error('Fetch failed');
     } finally {
       setLoading(false);
     }
+  }, [page, search]);
+
+  useEffect(() => {
+    fetchLeads();
+  }, [fetchLeads]);
+
+  // After a lead leaves the Interested list (Done / Cancel / Resubmit), go
+  // back a page if this page just became empty instead of showing "All leads
+  // are closed" while other pages still have leads.
+  const refreshAfterRemoval = () => {
+    if (leads.length <= 1 && page > 1) setPage(page - 1);
+    else fetchLeads();
   };
 
   const markAsComplete = async (leadId: string) => {
@@ -76,7 +110,7 @@ const FieldBoyDashboard: React.FC = () => {
 
       if (error) throw error;
       toast.success('Lead marked as Complete!');
-      fetchLeads();
+      refreshAfterRemoval();
     } catch (error) {
       toast.error('Operation failed');
     }
@@ -93,7 +127,7 @@ const FieldBoyDashboard: React.FC = () => {
 
       if (error) throw error;
       toast.info('Lead canceled and moved to Not Interested');
-      fetchLeads();
+      refreshAfterRemoval();
     } catch (error) {
       toast.error('Operation failed');
     }
@@ -129,27 +163,25 @@ const FieldBoyDashboard: React.FC = () => {
       if (error) throw error;
       toast.success('Lead successfully resubmitted to employee followup.');
       setIsResubmitModalOpen(false);
-      fetchLeads();
+      refreshAfterRemoval();
     } catch (error) {
       toast.error('Operation failed');
     }
   };
 
-  const filteredLeads = leads.filter(l => 
-    l.name.toLowerCase().includes(search.toLowerCase()) || 
-    l.phone.includes(search)
-  );
+  // Search is server-side now (B-F13) — `leads` is already the filtered page.
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
         <h1 className="text-2xl font-bold">Field Closure Desk</h1>
         <div className="flex w-full md:w-auto items-center gap-2">
-          <Input 
-            placeholder="Find lead to close..." 
+          <Input
+            placeholder="Find lead to close..."
             className="flex-1 md:w-80"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={searchRaw}
+            onChange={(e) => handleSearchChange(e.target.value)}
           />
           <Button variant="outline" size="icon" onClick={fetchLeads} className="shrink-0">
             <History className="h-4 w-4" />
@@ -174,10 +206,10 @@ const FieldBoyDashboard: React.FC = () => {
               <TableBody>
                 {loading ? (
                   <TableRow><TableCell colSpan={6} className="text-center py-10">Syncing sales data...</TableCell></TableRow>
-                ) : filteredLeads.length === 0 ? (
+                ) : leads.length === 0 ? (
                   <TableRow><TableCell colSpan={6} className="text-center py-10 text-muted-foreground">All leads are closed.</TableCell></TableRow>
                 ) : (
-                  filteredLeads.map((lead) => (
+                  leads.map((lead) => (
                     <TableRow key={lead.id}>
                       <TableCell className="font-medium">
                         <button className="flex items-center gap-2 hover:underline text-left" onClick={() => { setDetailLead({...lead, assigned_user_name: empMap[lead.assigned_to] || 'Unassigned'}); setIsDetailOpen(true); }}>
@@ -245,6 +277,22 @@ const FieldBoyDashboard: React.FC = () => {
           </div>
         </CardContent>
       </Card>
+
+      {/* B-F13: pagination — count + Prev/Next */}
+      <div className="flex items-center justify-between text-xs text-slate-400">
+        <span>Showing <strong className="text-slate-600">{totalCount}</strong> open leads</span>
+        {totalPages > 1 && (
+          <span className="flex items-center gap-2">
+            <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
+              <ChevronLeft className="h-3.5 w-3.5 mr-1" />Prev
+            </Button>
+            <span>Page {page} of {totalPages}</span>
+            <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
+              Next<ChevronRight className="h-3.5 w-3.5 ml-1" />
+            </Button>
+          </span>
+        )}
+      </div>
 
       {/* Lead Detail Modal */}
       <Dialog open={isDetailOpen} onOpenChange={setIsDetailOpen}>

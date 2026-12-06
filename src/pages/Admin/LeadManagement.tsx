@@ -11,8 +11,23 @@ import { Plus, Upload, Download, Search, UserPlus, Trash2, Edit, Info, Clock, X,
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import StatusSelect from '@/components/StatusSelect';
 
 const PAGE_SIZE = 50;
+
+// B-F25: phones are stored as plain 10-digit numbers. Normalise user input
+// (strip spaces/dashes, drop a leading 91 country code) before validating.
+const normalizePhone = (raw: string): string => {
+  const digits = (raw || '').replace(/\D/g, '');
+  return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+};
+
+// B-F25: duplicate check — matches stored phones even if they were saved
+// with a country code or separators, by comparing normalised last-10 digits.
+const findDuplicatePhone = async (digits: string, excludeId?: string) => {
+  const { data } = await supabase.from('leads').select('id,name,phone,status').ilike('phone', `%${digits}%`).limit(5);
+  return (data || []).find((r: any) => r.id !== excludeId && normalizePhone(r.phone || '') === digits) || null;
+};
 
 const STATUS_COLORS: Record<string, string> = {
   'Fresh':          'bg-sky-100 text-sky-700',
@@ -24,22 +39,32 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const TABS = ['All','Fresh','Not Connected','Interested','Not Interested','Follow-up','Complete'] as const;
-const ALL_STATUSES = ['Fresh','Not Connected','Not Interested','Interested','Follow-up','Complete'];
 
 // ── Isolated Add Lead Form (no re-render of parent table) ────────────────────
 const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: () => void }> = ({ employees, onClose, onSuccess }) => {
   const [form, setForm] = useState({ name:'', phone:'', matching_number:'', current_operator:'', important: false, assigned_to: '' });
   const [saving, setSaving] = useState(false);
+  // B-F25: duplicate-phone warning (not a block) — the admin can still save
+  // after ticking "Save anyway".
+  const [dupWarning, setDupWarning] = useState<any>(null);
+  const [saveAnyway, setSaveAnyway] = useState(false);
 
   const set = (k: string, v: any) => setForm(p => ({ ...p, [k]: v }));
 
   const handleAdd = async () => {
     if (!form.name.trim() || !form.phone.trim()) { toast.error('Name and Phone required'); return; }
+    // B-F25: 10-digit validation on the normalised number.
+    const digits = normalizePhone(form.phone);
+    if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
+    if (!saveAnyway) {
+      const dup = await findDuplicatePhone(digits);
+      if (dup) { setDupWarning(dup); return; }
+    }
     setSaving(true);
     try {
       const { error } = await supabase.from('leads').insert([{
         name: form.name.trim(),
-        phone: form.phone.trim(),
+        phone: digits,
         matching_number: form.matching_number || null,
         current_operator: form.current_operator || null,
         important: form.important,
@@ -62,7 +87,7 @@ const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: 
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Name *</label>
           <Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Customer name" autoFocus /></div>
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Phone *</label>
-          <Input value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="Phone number" /></div>
+          <Input value={form.phone} onChange={e => { set('phone', e.target.value); setDupWarning(null); setSaveAnyway(false); }} placeholder="10-digit mobile number" /></div>
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Matching Number</label>
           <Input value={form.matching_number} onChange={e => set('matching_number', e.target.value)} /></div>
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Operator</label>
@@ -80,6 +105,15 @@ const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: 
           <label htmlFor="imp" className="text-sm text-slate-700">Mark as Important</label>
         </div>
       </div>
+      {dupWarning && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-2">
+          <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" /> This phone already exists: {dupWarning.name} ({dupWarning.phone}) — {dupWarning.status || 'Fresh'}</p>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <Checkbox checked={saveAnyway} onCheckedChange={v => setSaveAnyway(!!v)} />
+            <span>Save anyway — create a duplicate lead</span>
+          </label>
+        </div>
+      )}
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
         <Button onClick={handleAdd} disabled={saving}>{saving ? 'Adding...' : 'Add Lead'}</Button>
@@ -266,6 +300,8 @@ const LeadManagement: React.FC = () => {
   const [filterTab, setFilterTab] = useState('All');
   const [empFilter, setEmpFilter] = useState('all');
   const [page, setPage]           = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
   const searchTimer = useRef<any>(null);
 
@@ -281,6 +317,10 @@ const LeadManagement: React.FC = () => {
 
   const [activeLead,       setActiveLead]       = useState<any>(null);
   const [editStatus,       setEditStatus]       = useState('');
+  const [editPhone,        setEditPhone]        = useState('');
+  // B-F25: duplicate-phone warning (not a block) for the Edit dialog.
+  const [editDupWarning,   setEditDupWarning]   = useState<any>(null);
+  const [editSaveAnyway,   setEditSaveAnyway]   = useState(false);
   const [editFollowUpDate, setEditFollowUpDate] = useState('');
   const [editFollowUpTime, setEditFollowUpTime] = useState('');
   const [editNotes,        setEditNotes]        = useState('');
@@ -302,63 +342,71 @@ const LeadManagement: React.FC = () => {
     searchTimer.current = setTimeout(() => { setSearch(v); setPage(1); }, 300);
   }, []);
 
-  useEffect(() => { fetchData(); }, []);
-
+  // B-F22: server-side filtering + pagination — only the current page of
+  // leads is fetched (with an exact count), plus one cheap head-count query
+  // per status tab. The old select('*') loaded all ~10,000 leads into the
+  // browser on every visit.
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [{ data: leadsData }, { data: empData }] = await Promise.all([
-        supabase.from('leads').select('*').order('created_date', { ascending: false }),
+      const applyLeadFilters = (q: any) => {
+        let qq = q;
+        if (empFilter === 'unassigned') qq = qq.is('assigned_to', null);
+        else if (empFilter !== 'all') qq = qq.eq('assigned_to', empFilter);
+        if (filterTab === 'Not Connected') qq = qq.or('status.eq.Not Connected,status.is.null');
+        else if (filterTab !== 'All') qq = qq.eq('status', filterTab);
+        const sl = search.trim();
+        if (sl) qq = qq.or(`name.ilike.%${sl}%,phone.ilike.%${sl}%`);
+        return qq;
+      };
+      const from = (page - 1) * PAGE_SIZE;
+      const dataQuery = applyLeadFilters(
+        supabase.from('leads').select('*', { count: 'exact' })
+      ).order('created_date', { ascending: false }).range(from, from + PAGE_SIZE - 1);
+      // Tab counts use the same employee filter but no status/search filter,
+      // exactly like the old in-memory counts.
+      const countQueries = TABS.map(t => {
+        let cq: any = supabase.from('leads').select('id', { count: 'exact', head: true });
+        if (empFilter === 'unassigned') cq = cq.is('assigned_to', null);
+        else if (empFilter !== 'all') cq = cq.eq('assigned_to', empFilter);
+        if (t === 'Not Connected') cq = cq.or('status.eq.Not Connected,status.is.null');
+        else if (t !== 'All') cq = cq.eq('status', t);
+        return cq;
+      });
+      const [leadRes, empRes, ...countRes] = await Promise.all([
+        dataQuery,
         supabase.from('user_profiles').select('id,name,role').eq('is_active', true),
+        ...countQueries,
       ]);
+      if (leadRes.error) throw leadRes.error;
       const empMap: Record<string,string> = {};
-      (empData||[]).forEach((e:any) => { empMap[e.id] = e.name; });
-      setLeads((leadsData||[]).map((l:any) => ({ ...l, _empName: empMap[l.assigned_to] || '' })));
-      setEmployees(empData || []);
+      (empRes.data||[]).forEach((e:any) => { empMap[e.id] = e.name; });
+      setLeads((leadRes.data||[]).map((l:any) => ({ ...l, _empName: empMap[l.assigned_to] || '' })));
+      setTotalCount(leadRes.count ?? 0);
+      const counts: Record<string, number> = {};
+      TABS.forEach((t, i) => { counts[t] = countRes[i]?.count ?? 0; });
+      setTabCounts(counts);
+      setEmployees(empRes.data || []);
     } catch { toast.error('Failed to fetch'); }
     finally { setLoading(false); }
-  }, []);
+  }, [page, search, filterTab, empFilter]);
 
-  // ── Memoized filtered + paginated ─────────────────────────────────────────
-  const filteredLeads = useMemo(() => {
-    const sl = search.toLowerCase();
-    return leads.filter(l => {
-      if (sl && !l.name.toLowerCase().includes(sl) && !l.phone.includes(search)) return false;
-      if (empFilter === 'unassigned' && l.assigned_to) return false;
-      if (empFilter !== 'all' && empFilter !== 'unassigned' && l.assigned_to !== empFilter) return false;
-      if (filterTab === 'All') return true;
-      if (filterTab === 'Not Connected') return l.status === 'Not Connected' || !l.status;
-      return l.status === filterTab;
-    });
-  }, [leads, search, filterTab, empFilter]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE));
-  const pagedLeads = useMemo(() =>
-    filteredLeads.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
-    [filteredLeads, page]
-  );
+  // Server-side paging (B-F22): `leads` is already the current filtered page.
+  const pagedLeads = leads;
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   // Reset page when filter changes
   useEffect(() => { setPage(1); setSelectedLeads([]); }, [filterTab, empFilter, search]);
 
-  // Tab counts
-  const tabCount = useMemo(() => {
-    const base = empFilter === 'all' ? leads :
-                 empFilter === 'unassigned' ? leads.filter(l => !l.assigned_to) :
-                 leads.filter(l => l.assigned_to === empFilter);
-    const out: Record<string, number> = { All: base.length };
-    TABS.forEach(t => {
-      if (t === 'All') return;
-      out[t] = t === 'Not Connected' ? base.filter(l => l.status === 'Not Connected' || !l.status).length
-             : base.filter(l => l.status === t).length;
-    });
-    return out;
-  }, [leads, empFilter]);
-
-  // ── Selection (always scoped to filteredLeads) ────────────────────────────
+  // ── Selection ────────────────────────────────────────────────────────────
+  // B-F22: selection is cleared whenever the filter/search/tab changes (see
+  // the reset effect above), so every selected id belongs to the current
+  // filter set — selectedInView is just the selection, now spanning pages.
   const visibleIds = useMemo(() => pagedLeads.map(l => l.id), [pagedLeads]);
   const allPageSelected = visibleIds.length > 0 && visibleIds.every(id => selectedLeads.includes(id));
-  const selectedInView = useMemo(() => selectedLeads.filter(id => filteredLeads.some(l => l.id === id)), [selectedLeads, filteredLeads]);
+  const selectedInView = selectedLeads;
 
   const toggleSelectAll = useCallback(() => {
     if (allPageSelected) setSelectedLeads(p => p.filter(id => !visibleIds.includes(id)));
@@ -381,6 +429,9 @@ const LeadManagement: React.FC = () => {
   const openEdit = useCallback((lead: any) => {
     setActiveLead(lead);
     setEditStatus(lead.status || 'Fresh');
+    setEditPhone(lead.phone || '');
+    setEditDupWarning(null);
+    setEditSaveAnyway(false);
     setEditAssigneeId(lead.assigned_to || '');
     setEditFollowUpDate(lead.follow_up_date || '');
     setEditFollowUpTime(lead.follow_up_time || '');
@@ -397,12 +448,21 @@ const LeadManagement: React.FC = () => {
   const handleUpdateLead = async () => {
     if (!activeLead) return;
     if (editStatus === 'Follow-up' && !editFollowUpDate) { toast.error('Follow-up date zaroori hai'); return; }
+    // B-F25: 10-digit validation on the normalised number + duplicate warning
+    // (not a block — the admin can still save after ticking "Save anyway").
+    const digits = normalizePhone(editPhone);
+    if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
+    if (!editSaveAnyway) {
+      const dup = await findDuplicatePhone(digits, activeLead.id);
+      if (dup) { setEditDupWarning(dup); return; }
+    }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }
     try {
       const { error } = await supabase.from('leads').update({
         status: editStatus,
+        phone: digits,
         assigned_to: editAssigneeId === '_unassigned' || !editAssigneeId ? null : editAssigneeId,
         notes: editNotes.trim() || null,
         location_link: editLocationLink.trim() || null,
@@ -443,14 +503,38 @@ const LeadManagement: React.FC = () => {
   };
 
   // ── Bulk Delete ──────────────────────────────────────────────────────────
-  const bulkDeleteCount = bulkDeleteType === 'selection' ? selectedInView.length : filteredLeads.length;
+  const bulkDeleteCount = bulkDeleteType === 'selection' ? selectedInView.length : totalCount;
+
+  // B-F22: "Delete All (filtered)" must still delete the whole filtered set,
+  // not just the current page — fetch all matching ids (id-only, in chunks)
+  // with the same server-side filters as the list.
+  const fetchFilteredIds = async (): Promise<string[]> => {
+    const ids: string[] = [];
+    const CHUNK = 1000;
+    let from = 0;
+    for (;;) {
+      let q: any = supabase.from('leads').select('id');
+      if (empFilter === 'unassigned') q = q.is('assigned_to', null);
+      else if (empFilter !== 'all') q = q.eq('assigned_to', empFilter);
+      if (filterTab === 'Not Connected') q = q.or('status.eq.Not Connected,status.is.null');
+      else if (filterTab !== 'All') q = q.eq('status', filterTab);
+      const sl = search.trim();
+      if (sl) q = q.or(`name.ilike.%${sl}%,phone.ilike.%${sl}%`);
+      const { data, error } = await q.range(from, from + CHUNK - 1);
+      if (error) throw error;
+      (data || []).forEach((r: any) => ids.push(r.id));
+      if (!data || data.length < CHUNK) break;
+      from += CHUNK;
+    }
+    return ids;
+  };
 
   const handleBulkDelete = async () => {
     if (bulkStep === 1) { setBulkStep(2); return; }
     if (bulkInput.trim().toUpperCase() !== 'DELETE') { toast.error('Type DELETE to confirm'); return; }
     setIsDeleting(true);
     try {
-      const ids = bulkDeleteType === 'selection' ? selectedInView : filteredLeads.map(l => l.id);
+      const ids = bulkDeleteType === 'selection' ? selectedInView : await fetchFilteredIds();
       const { error } = await supabase.from('leads').delete().in('id', ids);
       if (error) throw error;
       toast.success(`${ids.length} leads deleted`);
@@ -550,20 +634,20 @@ const LeadManagement: React.FC = () => {
             className={cn("text-xs h-7 px-3 rounded-full font-medium border transition-colors",
               filterTab === tab ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-600 border-slate-200 hover:border-slate-400"
             )}>
-            {tab} ({tabCount[tab] ?? 0})
+            {tab} ({tabCounts[tab] ?? 0})
           </button>
         ))}
-        {(filterTab !== 'All' || empFilter !== 'all') && filteredLeads.length > 0 && (
+        {(filterTab !== 'All' || empFilter !== 'all') && totalCount > 0 && (
           <button onClick={() => { setBulkDeleteType('filter'); setBulkStep(1); setBulkInput(''); setIsBulkDeleteOpen(true); }}
             className="text-xs h-7 px-3 rounded-full border border-red-200 text-red-600 hover:bg-red-50 ml-auto transition-colors">
-            <Trash2 className="h-3 w-3 inline mr-1" />Delete All ({filteredLeads.length})
+            <Trash2 className="h-3 w-3 inline mr-1" />Delete All ({totalCount})
           </button>
         )}
       </div>
 
       {/* Count + pagination info */}
       <div className="flex items-center justify-between text-xs text-slate-400">
-        <span>Showing <strong className="text-slate-600">{filteredLeads.length}</strong> leads{scopeLabel}</span>
+        <span>Showing <strong className="text-slate-600">{totalCount}</strong> leads{scopeLabel}</span>
         {totalPages > 1 && <span>Page {page} of {totalPages}</span>}
       </div>
 
@@ -799,11 +883,23 @@ const LeadManagement: React.FC = () => {
             <DialogDescription className="font-mono text-xs">{activeLead?.phone}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-3">
+            {/* B-F25: the richer StatusSelect (same as employees get) instead
+                of the plain status dropdown. */}
             <div><label className="text-xs font-medium text-slate-600 mb-1 block">Status</label>
-              <Select value={editStatus} onValueChange={setEditStatus}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{ALL_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
-              </Select></div>
+              <StatusSelect value={editStatus} onChange={setEditStatus} allowComplete /></div>
+
+            <div><label className="text-xs font-medium text-slate-600 mb-1 block">Phone</label>
+              <Input value={editPhone} onChange={e => { setEditPhone(e.target.value); setEditDupWarning(null); setEditSaveAnyway(false); }} placeholder="10-digit mobile number" /></div>
+
+            {editDupWarning && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-2">
+                <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" /> This phone already exists: {editDupWarning.name} ({editDupWarning.phone}) — {editDupWarning.status || 'Fresh'}</p>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox checked={editSaveAnyway} onCheckedChange={v => setEditSaveAnyway(!!v)} />
+                  <span>Save anyway — keep the duplicate phone</span>
+                </label>
+              </div>
+            )}
 
             {editStatus === 'Follow-up' && (
               <div className="grid grid-cols-2 gap-3">

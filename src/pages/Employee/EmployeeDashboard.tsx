@@ -28,7 +28,11 @@ interface RecentActivity {
   id: string;
   message: string;
   timestamp: Date;
-  type: 'sale_closed' | 'call_made' | 'sale' | 'follow_up';
+  type: 'sale_closed' | 'call_made' | 'sale' | 'follow_up' | 'shared';
+  // B-F9: lead the row refers to, so the row can open that lead.
+  // Sales rows have no lead id (sales_records has no lead link) and stay
+  // non-clickable.
+  leadId?: string;
 }
 
 // B-F12: per-day localStorage flag so the Today's Follow-ups modal auto-opens
@@ -208,6 +212,7 @@ const EmployeeDashboard: React.FC = () => {
             message: `${empName} called ${lead.name} — ${c.status_after_call || 'Not Connected'} • ${c.duration_seconds || 0}s`,
             timestamp: new Date(c.call_start_time),
             type: 'call_made',
+            leadId: c.lead_id,
           });
         });
       } catch { /* calls history is best-effort */ }
@@ -234,7 +239,9 @@ const EmployeeDashboard: React.FC = () => {
         }
       } catch { /* sales history is best-effort */ }
 
-      // Follow-ups due (today or overdue) from this employee's own leads
+      // B-F9: follow-ups sort by a REAL timestamp — the lead's last call
+      // (or creation) — never an invented 9:00 AM. The due date + time slot
+      // are still shown in the message text.
       const todayString = new Date().toISOString().split('T')[0];
       loadedLeads
         .filter((l: any) => l.status === 'Follow-up' && l.follow_up_date && l.follow_up_date <= todayString)
@@ -243,8 +250,9 @@ const EmployeeDashboard: React.FC = () => {
           history.push({
             id: `fu-${l.id}`,
             message: `Follow-up due — ${l.name} (${l.follow_up_date}${l.follow_up_time ? `, ${l.follow_up_time}` : ''}) • ${profile?.name || 'You'}`,
-            timestamp: new Date(`${l.follow_up_date}T09:00:00`),
+            timestamp: new Date(l.last_call_date || l.created_date),
             type: 'follow_up',
+            leadId: l.id,
           });
         });
 
@@ -267,7 +275,7 @@ const EmployeeDashboard: React.FC = () => {
     setRecentActivities(prev => [{
       id: Math.random().toString(),
       message: `Started call with ${lead.name}`,
-      timestamp: new Date(), type: 'call_made'
+      timestamp: new Date(), type: 'call_made', leadId: lead.id
     }, ...prev].slice(0, 10));
     window.location.href = `tel:${lead.phone}`;
   }, []);
@@ -321,7 +329,7 @@ const EmployeeDashboard: React.FC = () => {
       setRecentActivities(prev => [{
         id: `call-${Date.now()}`,
         message: `${profile?.name || 'You'} called ${activeLead.name} — ${editStatus} • ${duration}s`,
-        timestamp: new Date(), type: 'call_made'
+        timestamp: new Date(), type: 'call_made', leadId
       }, ...prev].slice(0, 10));
     } catch { toast.error('Failed to log call'); }
   };
@@ -352,20 +360,48 @@ const EmployeeDashboard: React.FC = () => {
     } catch { toast.error('Update failed'); }
   };
 
+  // B-F10: sharing a lead for field closure is NOT a closed sale — no
+  // confetti, no "Hurray!! Closed the Lead!". The share is logged only
+  // AFTER navigator.share resolves, so a cancelled share is never recorded
+  // as shared. The activity entry is a neutral "Shared for closure".
   const handleWAShare = async () => {
     if (!activeLead || !profile) return;
     const message = `Please close My sale\nCustomer Name: ${activeLead.name}\nCustomer No: ${activeLead.phone}\nTotal Numbers: ${waData.totalNumbers}\nAny Charge: ${waData.anyCharge}\nNote: ${waData.note}\nPickup Time: ${waData.pickupTime}\nEmployee: ${profile.name}`;
     try {
+      if (navigator.share) {
+        try { await navigator.share({ text: message }); }
+        catch { toast.info('Share cancelled — not logged'); return; }
+      } else {
+        await navigator.clipboard.writeText(message);
+        toast.info('Message copied to clipboard!');
+      }
       await supabase.from('whatsapp_messages').insert({
         lead_id: activeLead.id, user_id: user?.id,
         total_numbers: waData.totalNumbers, any_charge: waData.anyCharge,
         note: waData.note, pickup_time: waData.pickupTime, employee_name: profile.name
       });
-      if (navigator.share) await navigator.share({ text: message });
-      else { await navigator.clipboard.writeText(message); toast.info('Message copied to clipboard!'); }
-      triggerSaleClosed(profile.name, `Shared via WhatsApp: ${activeLead.name}`);
+      toast.success('Shared for closure');
+      setRecentActivities(prev => [{
+        id: Math.random().toString(),
+        message: `Shared via WhatsApp for closure — ${activeLead.name} • ${profile.name}`,
+        timestamp: new Date(), type: 'shared', leadId: activeLead.id
+      }, ...prev].slice(0, 10));
       setIsWAModalOpen(false);
-    } catch (e) { console.error('Share error:', e); }
+    } catch (e) { console.error('Share error:', e); toast.error('Could not share — please try again'); }
+  };
+
+  // B-F9: open the lead behind a Recent Activity row in the Edit modal
+  // (view / change status, notes, follow-up) — never dials the number.
+  const openActivityLead = (activity: RecentActivity) => {
+    if (!activity.leadId) return;
+    const lead = leads.find(l => l.id === activity.leadId);
+    if (!lead) { toast.info('Lead is no longer in your list'); return; }
+    setActiveLead(lead);
+    setEditStatus(lead.status || 'Not Connected');
+    setEditNotes(lead.notes || '');
+    setEditFollowUpDate(lead.follow_up_date || '');
+    setEditFollowUpTime(lead.follow_up_time || '');
+    setIsEditModalOpen(true);
   };
 
   // Shared follow-up fields
@@ -452,10 +488,19 @@ const EmployeeDashboard: React.FC = () => {
                       ? { chip: 'bg-green-100 text-green-600', text: 'text-green-700 font-bold', Icon: Trophy }
                       : activity.type === 'follow_up'
                       ? { chip: 'bg-amber-100 text-amber-600', text: 'text-slate-700', Icon: Clock }
+                      : activity.type === 'shared'
+                      ? { chip: 'bg-teal-100 text-teal-600', text: 'text-slate-700', Icon: Share2 }
                       : { chip: 'bg-blue-100 text-blue-600', text: 'text-slate-700', Icon: Phone };
                   const { Icon } = style;
+                  // B-F9: rows that refer to a lead open that lead; sale rows
+                  // have no lead link and stay plain.
                   return (
-                    <div key={activity.id} className="p-4 hover:bg-slate-50 transition-colors">
+                    <div
+                      key={activity.id}
+                      onClick={() => openActivityLead(activity)}
+                      title={activity.leadId ? 'Open lead' : undefined}
+                      className={cn("p-4 transition-colors", activity.leadId && "cursor-pointer hover:bg-slate-50")}
+                    >
                       <div className="flex gap-3">
                         <div className={cn("mt-0.5 h-8 w-8 rounded-full flex items-center justify-center shrink-0", style.chip)}>
                           <Icon className="h-4 w-4" />
