@@ -446,12 +446,12 @@ const DashboardLayout: React.FC = () => {
 
   return (
     <div className={cn(
-      'flex h-screen overflow-hidden font-sans transition-colors duration-200',
+      'flex h-screen overflow-hidden font-sans transition-colors duration-200 dark-ambient',
       'bg-slate-50 text-slate-900',
       'dark:bg-slate-950 dark:text-slate-100'
     )}>
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 bg-slate-900 shrink-0">
+      <aside className="hidden lg:block w-64 bg-slate-900 dark:bg-slate-900/70 dark:backdrop-blur-xl shrink-0">
         <SidebarContent />
       </aside>
 
@@ -462,7 +462,7 @@ const DashboardLayout: React.FC = () => {
         <header className={cn(
           'h-14 sm:h-16 shrink-0 flex items-center justify-between px-3 sm:px-6 z-20 shadow-sm border-b transition-colors',
           'bg-white border-slate-200',
-          'dark:bg-slate-900 dark:border-slate-800'
+          'dark:bg-slate-900/75 dark:backdrop-blur-xl dark:border-slate-800'
         )}>
           {/* Left side */}
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -474,7 +474,7 @@ const DashboardLayout: React.FC = () => {
                   <Menu className="h-5 w-5" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="p-0 w-64 bg-slate-900 border-none">
+              <SheetContent side="left" className="p-0 w-64 bg-slate-900 dark:bg-slate-900/85 dark:backdrop-blur-xl border-none">
                 <SidebarContent onNavClick={() => setIsMobileOpen(false)} />
               </SheetContent>
             </Sheet>
@@ -554,7 +554,7 @@ const DashboardLayout: React.FC = () => {
                     'absolute top-11 w-80 rounded-2xl shadow-2xl z-50 overflow-hidden border',
                     'right-0',
                     'bg-white border-slate-200',
-                    'dark:bg-slate-900 dark:border-slate-700'
+                    'dark:bg-slate-900/85 dark:backdrop-blur-xl dark:border-slate-700'
                   )}
                   style={{ maxWidth: 'calc(100vw - 24px)' }}
                 >
@@ -584,7 +584,7 @@ const DashboardLayout: React.FC = () => {
         <main className={cn(
           'flex-1 overflow-y-auto p-3 sm:p-6 transition-colors',
           'bg-slate-50/50',
-          'dark:bg-slate-950'
+          'dark:bg-slate-950/70'
         )}>
           <ErrorBoundary>
             <Outlet />
@@ -596,7 +596,7 @@ const DashboardLayout: React.FC = () => {
       {isPaletteOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4" onClick={() => setIsPaletteOpen(false)}>
           <div className="absolute inset-0 bg-black/50" />
-          <div className="relative w-full max-w-md rounded-2xl shadow-2xl border bg-white border-slate-200 dark:bg-slate-900 dark:border-slate-700 overflow-hidden" onClick={e => e.stopPropagation()}>
+          <div className="relative w-full max-w-md rounded-2xl shadow-2xl border bg-white border-slate-200 dark:bg-slate-900/85 dark:backdrop-blur-xl dark:border-slate-700 overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-700">
               <Search className="h-4 w-4 text-slate-400 shrink-0" />
               <input
