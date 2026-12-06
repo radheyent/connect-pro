@@ -161,9 +161,7 @@ const DashboardLayout: React.FC = () => {
       <div className="flex flex-col h-full bg-slate-900 text-white">
         {/* Logo */}
         <div className="p-6 flex items-center gap-3 border-b border-slate-800">
-          <div className="w-8 h-8 bg-blue-600 rounded flex items-center justify-center font-bold text-lg text-white">
-            C+
-          </div>
+          <img src="/icon-192.png" alt="Connect Pro" className="w-10 h-10 rounded-lg object-cover" />
           <span className="text-xl font-bold tracking-tight">Connect Pro</span>
         </div>
 
