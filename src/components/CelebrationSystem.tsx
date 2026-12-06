@@ -14,6 +14,9 @@ interface ActivityItem {
   title: string;
   subtitle: string;
   time: string;
+  // Where tapping this notification should go. Sale items point at the leads
+  // page with ?celebrate=… so the pre-existing celebration overlay replays.
+  url: string;
 }
 interface CelebrationData {
   uid: string;
@@ -113,8 +116,9 @@ const saleNotificationUrl = (role: string | undefined, leadId: string, empName: 
   return `${base}?celebrate=${encodeURIComponent(leadId)}&emp=${encodeURIComponent(empName)}&lead=${encodeURIComponent(leadName)}`;
 };
 
-export const RecentActivityPanel: React.FC = () => {
+export const RecentActivityPanel: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { user, profile } = useAuth();
+  const navigate = useNavigate();
   const [items, setItems]   = useState<ActivityItem[]>(activityCache);
   const [loading, setLoading] = useState(activityCache.length === 0);
   const mountedRef = useRef(true);
@@ -168,6 +172,8 @@ export const RecentActivityPanel: React.FC = () => {
                 : `🏆 ${empName} closed a sale!`,
               subtitle: `Customer: ${s.name}`,
               time: s.completed_date || s.last_call_date || '',
+              // Tap → leads page + celebration overlay replays for this sale
+              url: saleNotificationUrl(profile.role, s.id, empName, s.name),
             });
           });
         }
@@ -177,6 +183,7 @@ export const RecentActivityPanel: React.FC = () => {
             id: `a-${a.id}`, type: 'announcement',
             title: `📢 Admin made an announcement`,
             subtitle: a.title, time: a.created_at,
+            url: '/announcements',
           });
         });
 
@@ -187,11 +194,13 @@ export const RecentActivityPanel: React.FC = () => {
           const c = callRes.data[0];
           const { data: lead } = await supabase.from('leads').select('name,phone').eq('id', c.lead_id).single();
           if (lead) {
+            const leadsBase = profile.role === 'admin' ? '/admin/leads' : profile.role === 'field_boy' ? '/field-boy' : '/employee/leads';
             activityItems.push({
               id: `c-${c.id}`, type: 'call',
               title: `📞 You last called ${lead.name}`,
               subtitle: `${lead.phone} • ${c.duration_seconds || 0}s`,
               time: c.created_at,
+              url: leadsBase,
             });
           }
         }
@@ -222,7 +231,7 @@ export const RecentActivityPanel: React.FC = () => {
           if (p.new?.assigned_to === user.id && !notifiedSaleIds.has(p.new.id)) {
             notifiedSaleIds.add(p.new.id);
             const destUrl = saleNotificationUrl(profile.role, p.new.id, profile.name, p.new?.name || 'a lead');
-            showNativeNotification('🏆 Sale Closed!', `Well done ${profile.name}! You closed "${p.new?.name || 'a lead'}"`, { url: destUrl, tag: `sale-${p.new?.id}` });
+            showNativeNotification('🏆 Sale Closed!', `Well done ${profile.name}! You closed "${p.new?.name || 'a lead'}"`, { url: destUrl, tag: `sale-${p.new?.id}`, type: 'sale' });
           }
         }
       })
@@ -232,7 +241,7 @@ export const RecentActivityPanel: React.FC = () => {
         notifiedAnnouncementIds.add(p.new?.id);
         const annTitle = p.new?.title || 'New Announcement';
         const annBody = p.new?.content || 'Tap to view the announcement';
-        showNativeNotification(`📢 ${annTitle}`, annBody, { url: '/announcements', tag: `ann-${p.new?.id}` });
+        showNativeNotification(`📢 ${annTitle}`, annBody, { url: '/announcements', tag: `ann-${p.new?.id}`, type: 'announcement' });
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'call_attempts' }, () => { activityCacheTime = 0; load(); })
       .subscribe();
@@ -258,7 +267,12 @@ export const RecentActivityPanel: React.FC = () => {
   return (
     <div className="space-y-2 max-h-80 overflow-y-auto">
       {items.map(item => (
-        <div key={item.id} className={`flex items-start gap-3 p-3 rounded-xl border ${
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => { onNavigate?.(); navigate(item.url); }}
+          title="Tap to open"
+          className={`w-full text-left flex items-start gap-3 p-3 rounded-xl border cursor-pointer hover:shadow-sm transition-shadow ${
           item.type === 'sale'         ? 'bg-gradient-to-r from-green-50 to-emerald-50 border-green-100'
           : item.type === 'announcement' ? 'bg-gradient-to-r from-blue-50 to-sky-50 border-blue-100'
           : 'bg-gradient-to-r from-slate-50 to-gray-50 border-slate-100'
@@ -274,7 +288,7 @@ export const RecentActivityPanel: React.FC = () => {
           <span className="text-[10px] text-slate-400 shrink-0 mt-0.5 whitespace-nowrap">
             {item.time ? formatDistanceToNow(new Date(item.time), { addSuffix: true }) : ''}
           </span>
-        </div>
+        </button>
       ))}
     </div>
   );
@@ -334,7 +348,7 @@ const CelebrationSystem: React.FC = () => {
           setCelebration({ uid: newLead.id, employeeName: empName, leadName: newLead.name });
           if (newLead.assigned_to !== profile.id) {
             const destUrl = saleNotificationUrl(profile.role, newLead.id, empName, newLead.name);
-            showNativeNotification('🏆 Team Update', `${empName} closed a sale: "${newLead.name}"`, { url: destUrl, tag: `team-sale-${newLead.id}` });
+            showNativeNotification('🏆 Team Update', `${empName} closed a sale: "${newLead.name}"`, { url: destUrl, tag: `team-sale-${newLead.id}`, type: 'sale' });
           }
         }
       ).subscribe();

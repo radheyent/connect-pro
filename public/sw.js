@@ -1,4 +1,4 @@
-const CACHE = 'connect-pro-v2';
+const CACHE = 'connect-pro-v3';
 const ASSETS = [
   '/',
   '/index.html',
@@ -32,7 +32,9 @@ self.addEventListener('push', e => {
     body: data.body || '',
     icon: data.icon || '/icon.svg',
     badge: '/icon.svg',
-    data: { url: data.url || '/' },
+    // `type` tells the click handler what this is about: 'sale' notifications
+    // carry a ?celebrate=… url, so tapping one replays the celebration overlay.
+    data: { url: data.url || '/', type: data.type || 'general' },
     vibrate: [200, 100, 200],
     tag: data.tag || undefined,
     renotify: !!data.tag,

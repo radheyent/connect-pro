@@ -91,7 +91,7 @@ export function getNotificationPermissionState(): NotificationPermission | 'unsu
 export async function showNativeNotification(
   title: string,
   body: string,
-  opts?: { url?: string; tag?: string; icon?: string }
+  opts?: { url?: string; tag?: string; icon?: string; type?: 'sale' | 'follow_up' | 'announcement' | 'general' }
 ) {
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
@@ -101,7 +101,10 @@ export async function showNativeNotification(
       body,
       icon: opts?.icon || '/icon.svg',
       badge: '/icon.svg',
-      data: { url: opts?.url || '/' },
+      // `type` tells the click handler what this notification is about:
+      // 'sale' → opens the leads page with ?celebrate=… (celebration replays),
+      // anything else → opens its `url`.
+      data: { url: opts?.url || '/', type: opts?.type || 'general' },
       tag: opts?.tag,
       renotify: !!opts?.tag,
       vibrate: [200, 100, 200],
@@ -155,6 +158,7 @@ export async function maybeNotifySalesReminders(opts: {
     await showNativeNotification('Connect Pro — Follow-ups due', body, {
       url: opts.followUpsUrl || (opts.isAdmin ? '/admin/sales/follow-ups' : '/employee/sales'),
       tag: `followups-${today}`,
+      type: 'follow_up',
     });
   } catch (e) {
     console.warn('maybeNotifySalesReminders failed:', e);

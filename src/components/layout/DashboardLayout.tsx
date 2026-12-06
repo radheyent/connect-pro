@@ -408,7 +408,7 @@ const DashboardLayout: React.FC = () => {
                     </button>
                   </div>
                   <div className="p-3 dark:bg-slate-900">
-                    <RecentActivityPanel />
+                    <RecentActivityPanel onNavigate={() => setShowActivity(false)} />
                   </div>
                 </div>
               )}
