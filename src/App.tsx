@@ -59,6 +59,34 @@ const withSuspense = (el: React.ReactNode) => (
   <Suspense fallback={<RouteLoading />}>{el}</Suspense>
 );
 
+// ── AccountNotSetUp (A-F6) ─────────────────────────────────────────────────
+// Shown to a signed-in user whose account has no user_profiles row.
+// Rendered by the route guard itself — NOT inside DashboardLayout — so the
+// user never sees the layout's empty nav or a blank name, and "/" no longer
+// bounces them to /login forever. One screen, used everywhere below.
+const AccountNotSetUp = React.memo(() => {
+  const { signOut } = useAuth();
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-900 px-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-800/80 p-8 text-center shadow-xl">
+        <h1 className="text-xl font-semibold text-white">Account not set up</h1>
+        <p className="mt-3 text-sm leading-relaxed text-slate-400">
+          Your account isn&apos;t set up in Connect Pro yet, so there&apos;s nothing to show here.
+          Please contact your admin to set up your profile.
+        </p>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="mt-6 inline-flex items-center justify-center rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+        >
+          Sign out
+        </button>
+      </div>
+    </div>
+  );
+});
+AccountNotSetUp.displayName = 'AccountNotSetUp';
+
 // ── ProtectedRoute ─────────────────────────────────────────────────────────
 const ProtectedRoute = React.memo(({
   children,
@@ -67,7 +95,7 @@ const ProtectedRoute = React.memo(({
   children: React.ReactNode;
   allowedRoles?: string[];
 }) => {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, profileMissing } = useAuth();
 
   if (loading) {
     return (
@@ -82,6 +110,12 @@ const ProtectedRoute = React.memo(({
 
   if (!user) return <Navigate to="/login" replace />;
 
+  // A-F6: signed in but no user_profiles row — show the explicit screen
+  // instead of letting the route render (empty nav) or bouncing to /login.
+  // profileMissing is false on a transient fetch error, so that case keeps
+  // the old behaviour and a user who DOES have a profile is unaffected.
+  if (!profile && profileMissing) return <AccountNotSetUp />;
+
   if (allowedRoles && profile && !allowedRoles.includes(profile.role)) {
     return <Navigate to="/" replace />;
   }
@@ -92,7 +126,7 @@ ProtectedRoute.displayName = 'ProtectedRoute';
 
 // ── RoleRedirect ───────────────────────────────────────────────────────────
 const RoleRedirect = React.memo(() => {
-  const { profile, loading } = useAuth();
+  const { user, profile, loading, profileMissing } = useAuth();
 
   if (loading) {
     return (
@@ -105,7 +139,12 @@ const RoleRedirect = React.memo(() => {
     );
   }
 
-  if (!profile) return <Navigate to="/login" replace />;
+  // A-F6: same screen as ProtectedRoute (which normally catches this first)
+  // — a signed-in user with no profile row is told so, not sent to /login.
+  if (!profile) {
+    if (user && profileMissing) return <AccountNotSetUp />;
+    return <Navigate to="/login" replace />;
+  }
 
   switch (profile.role) {
     case 'admin':     return <Navigate to="/admin"     replace />;

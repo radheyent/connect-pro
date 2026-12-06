@@ -10,6 +10,15 @@ interface AuthContextType {
   profile: UserProfile | null;
   loading: boolean;
   signOut: () => Promise<void>;
+  // A-F4: true when the last profile fetch found is_active === false and
+  // the user was signed out because of it. Survives the sign-out so the
+  // login screen can show the reason; cleared on the next sign-in attempt.
+  accountDisabled: boolean;
+  clearAccountDisabled: () => void;
+  // A-F6: true when the profile query completed with NO user_profiles row
+  // (PostgREST PGRST116). A transient fetch error leaves this false, so a
+  // user who DOES have a profile never sees the "not set up" screen.
+  profileMissing: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -44,6 +53,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user,    _setUser]    = useState<User | null>(null);
   const [profile, _setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading]  = useState(true);
+  const [accountDisabled, setAccountDisabled] = useState(false);
+  const [profileMissing,  setProfileMissing]  = useState(false);
 
   const mountedRef    = useRef(true);
   const fetchingRef   = useRef(false);
@@ -67,6 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (profileCache.has(userId)) {
       if (mountedRef.current) {
         setProfile(profileCache.get(userId)!);
+        setProfileMissing(false);
         setLoading(false);
       }
       return;
@@ -85,13 +97,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!mountedRef.current) return;
 
       if (!error && data) {
+        // ── A-F4: disabled account ──────────────────────────────────────
+        // Block ONLY on an explicit false. A missing/null/undefined flag
+        // never blocks anyone (older rows may not carry the column).
+        // Disabled profiles are never cached and never stored. Signing out
+        // here cannot loop: SIGNED_OUT clears the session and triggers no
+        // new fetch, and the flag is only re-set by a fresh profile fetch.
+        if (data.is_active === false) {
+          setAccountDisabled(true);
+          setProfile(null);
+          setProfileMissing(false);
+          supabase.auth.signOut().catch(() => undefined);
+          return;
+        }
         profileCache.set(userId, data);
         setProfile(data);
+        setProfileMissing(false);
       } else {
         setProfile(null);
+        // A-F6: no row at all (PGRST116) vs a transient error — only the
+        // former means "account not set up".
+        setProfileMissing(!error || error.code === 'PGRST116');
       }
     } catch {
-      if (mountedRef.current) setProfile(null);
+      if (mountedRef.current) {
+        setProfile(null);
+        setProfileMissing(false);
+      }
     } finally {
       if (mountedRef.current) setLoading(false);
       fetchingRef.current = false;
@@ -130,6 +162,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (event === 'SIGNED_IN' && session?.user) {
           // Only update if user actually changed (e.g. different account login)
           setUser(session.user);
+          // A-F4: a fresh sign-in clears a stale disabled banner; the
+          // profile fetch below re-sets it if this account is still disabled.
+          setAccountDisabled(false);
           if (!profileCache.has(session.user.id)) {
             // Fresh login — show loading only if not yet initialized
             if (initializedRef.current) setLoading(true);
@@ -141,6 +176,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(null);
           setProfile(null);
           setLoading(false);
+          setProfileMissing(false);
+          // NOTE: accountDisabled is deliberately NOT cleared here — the
+          // A-F4 sign-out must survive long enough for /login to show why.
           fetchingRef.current = false;
           profileCache.clear();
           cachedUserId = '';
@@ -183,11 +221,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await supabase.auth.signOut();
   }, []);
 
+  const clearAccountDisabled = useCallback(() => {
+    setAccountDisabled(false);
+  }, []);
+
   // ── Memoize context value — prevents ALL consumers from re-rendering
   //    unless user, profile, or loading actually changed ───────────────────
   const value = useMemo(
-    () => ({ user, profile, loading, signOut }),
-    [user, profile, loading, signOut]
+    () => ({ user, profile, loading, signOut, accountDisabled, clearAccountDisabled, profileMissing }),
+    [user, profile, loading, signOut, accountDisabled, clearAccountDisabled, profileMissing]
   );
 
   return (

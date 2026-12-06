@@ -38,7 +38,7 @@ type Status = 'idle' | 'loading' | 'success';
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, accountDisabled, clearAccountDisabled } = useAuth();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const tiltRef = useRef<HTMLDivElement>(null);
@@ -119,6 +119,9 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    // A-F4: a fresh sign-in attempt clears a stale disabled banner; if
+    // this account is still disabled, AuthContext re-sets it after fetch.
+    clearAccountDisabled();
     if (status !== 'idle') return;
 
     // A-F8: misconfigured deploy — never attempt sign-in against the
@@ -161,7 +164,12 @@ export default function LoginPage() {
     redirectTimer.current = window.setTimeout(() => navigate('/', { replace: true }), 1700);
   };
 
-  const hasError = Boolean(error);
+  // A-F4: a disabled account is signed out by AuthContext; surface the
+  // reason here instead of a generic auth error. Shown until the next
+  // sign-in attempt (handleSubmit clears it).
+  const disabledMessage = accountDisabled ? 'Your account is disabled — contact admin.' : '';
+  const shownError = disabledMessage || error;
+  const hasError = Boolean(shownError);
 
   const visibleFeed = [0, 1, 2, 3].map((i) => {
     const abs = tick - i;
@@ -332,7 +340,7 @@ export default function LoginPage() {
                       {hasError ? (
                         <p className="flex items-start gap-2 pt-1 text-[13px] text-rose-300">
                           <AlertCircle className="mt-[1px] h-4 w-4 shrink-0" />
-                          {error}
+                          {shownError}
                         </p>
                       ) : capsOn ? (
                         <p className="pt-1 text-[13px] text-amber-300/90">Caps Lock is on.</p>
