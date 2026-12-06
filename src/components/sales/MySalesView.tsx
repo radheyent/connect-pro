@@ -10,7 +10,7 @@ import { format } from 'date-fns';
 import {
   ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, FileDown, X,
-  BellRing, Target,
+  BellRing, Target, Wallet, Banknote,
 } from 'lucide-react';
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats,
@@ -204,9 +204,9 @@ const MySalesView: React.FC = () => {
   }, [user, isAdmin]);
 
   // ── Feature 2 — my daily target (today) ────────────────────
-  // Target comes from sales_targets (set by Admin); achieved = ALL
-  // of MY sales with sale_date = today (every status counts —
-  // same rule as the Admin dashboard, shown in the UI).
+  // Target comes from sales_targets (set by Admin); achieved =
+  // MY sales with sale_date = today whose status is Confirm or
+  // Pending — Cancelled sales do NOT count (C-S4).
   const fetchMyTarget = useCallback(async () => {
     if (!isSalesConfigured || !user) { setTargetLoading(false); return; }
     setTargetLoading(true);
@@ -216,14 +216,17 @@ const MySalesView: React.FC = () => {
         supabaseSales.from('sales_targets').select('target_count')
           .eq('employee_id', user.id).eq('target_date', today).maybeSingle(),
         salesEmployeeFilter(
-          supabaseSales.from('sales_records').select('employee_id'),
+          supabaseSales.from('sales_records').select('employee_id,final_remarks,remarks'),
           user.id, isAdmin,
         ).eq('sale_date', today).limit(5000),
       ]);
       if (tRes.error && (tRes.error as any).code !== 'PGRST116') throw tRes.error;
       if (aRes.error) throw aRes.error;
       setTargetToday(tRes.data ? Number((tRes.data as any).target_count) || 0 : null);
-      setAchievedToday((aRes.data || []).length);
+      // Achieved = Confirm + Pending only (C-S4) — a Cancelled
+      // sale must not move the progress bar or show "Target reached!".
+      setAchievedToday(((aRes.data || []) as Array<{ final_remarks?: string | null; remarks?: string | null }>).filter(
+        (r) => deriveSaleStatus(r.final_remarks, r.remarks) !== 'Cancel').length);
     } catch (e: any) {
       toast.error("Failed to load today's target: " + e.message);
     } finally {
@@ -349,6 +352,10 @@ const MySalesView: React.FC = () => {
           { label: 'MNP', value: String(summary.mnp), subtext: pct(summary.mnp), icon: ArrowLeftRight, tone: 'purple' },
           { label: 'New', value: String(summary.newCount), subtext: pct(summary.newCount), icon: Sparkles, tone: 'orange' },
           { label: 'P2P', value: String(summary.p2p), subtext: 'Prepaid to postpaid', icon: Repeat, tone: 'teal' },
+          // Expense / Credit totals for the same period (C-M1) —
+          // the values were already computed in `summary`.
+          { label: 'Expense', value: `₹${summary.expense.toFixed(0)}`, subtext: 'visit charges', icon: Wallet, tone: 'orange' },
+          { label: 'Credit', value: `₹${summary.credit.toFixed(0)}`, subtext: 'amount collected', icon: Banknote, tone: 'green' },
         ]}
       />
 
@@ -380,7 +387,7 @@ const MySalesView: React.FC = () => {
               </span>
             </>
           )}
-          <span className="text-[11px] text-slate-400 ml-auto">Achieved = all of today's sales (every status counts).</span>
+          <span className="text-[11px] text-slate-400 ml-auto">Achieved = today's Confirm + Pending sales — Cancelled sales don't count.</span>
         </CardContent>
       </Card>
 
@@ -538,6 +545,7 @@ const MySalesView: React.FC = () => {
                   <th className="py-2 px-2.5">Customer</th>
                   <th className="py-2 px-2.5">Closed By</th>
                   <th className="py-2 px-2.5">Activation</th>
+                  <th className="py-2 px-2.5">Status</th>
                   <th className="py-2 px-2.5 text-right">Expense</th>
                   <th className="py-2 px-2.5 text-right">Credit</th>
                   <th className="py-2 px-2.5">Remarks</th>
@@ -550,6 +558,7 @@ const MySalesView: React.FC = () => {
                     <td className="py-2 px-2.5">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-[11px] text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                     <td className="py-2 px-2.5">{r.closed_by || '—'}</td>
                     <td className="py-2 px-2.5"><ActivationBadge type={r.activation_type} /></td>
+                    <td className="py-2 px-2.5"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
                     <td className="py-2 px-2.5 text-right"><MoneyCell value={r.expense} /></td>
                     <td className="py-2 px-2.5 text-right"><MoneyCell value={r.credit} /></td>
                     <td className="py-2 px-2.5 text-[11px] max-w-[200px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>

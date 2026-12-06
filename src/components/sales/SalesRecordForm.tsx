@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { ACTIVATION_TYPES, supabaseSales } from '@/lib/supabaseSales';
+import { ACTIVATION_TYPES, deriveSaleStatus, supabaseSales, todayLocal } from '@/lib/supabaseSales';
 
 /* ─────────────────────────────────────────────────────────────
    Shared sales-record form — used by Add Sale (SalesEntryPage)
@@ -26,6 +26,10 @@ import { ACTIVATION_TYPES, supabaseSales } from '@/lib/supabaseSales';
    so past entries (e.g. Tara's) can still be added / edited —
    nobody is reactivated here. Closed By is a plain name string.
    Validation lives here so Add and Edit behave the same.
+   - Sale date: a FUTURE date is BLOCKED (C-S10) — today is allowed.
+   - Follow-up date: only applies to Pending sales (C-S9) — on a
+     Confirm / Cancel sale it is stripped (saved as null) with a
+     toast, never blocking the save.
    ───────────────────────────────────────────────────────────── */
 
 export interface SalesFormEmp {
@@ -178,9 +182,16 @@ const SalesRecordForm: React.FC<Props> = ({
     ? (closedByOther || initial?.closed_by || '')
     : closedByValue;
 
+  // Status derived from Final Remarks, live as the user types
+  // (C-S9): a follow-up date only applies to Pending sales.
+  const derivedStatus = deriveSaleStatus(finalRemarks);
+
   const handleSubmit = async () => {
     const phone = customerPhone.replace(/\D/g, '');
     if (!saleDate) { toast.error('Date is required'); return; }
+    // Future dates are BLOCKED (C-S10) — a typo like 2027 would
+    // land the sale in the wrong month's reports. Today is allowed.
+    if (saleDate > todayLocal()) { toast.error('Sale date cannot be in the future — pick today or an earlier date'); return; }
     if (!employeeId) { toast.error('Select an employee'); return; }
     if (!customerName.trim()) { toast.error('Customer Name is required'); return; }
     if (phone.length !== 10) { toast.error('Customer No must be 10 digits'); return; }
@@ -194,6 +205,14 @@ const SalesRecordForm: React.FC<Props> = ({
     // Duplicate phone: admin may still save, but only after ticking
     // the "Save anyway" checkbox under the warning.
     if (duplicate && !dupConfirmed) { toast.error('This customer already exists — tick "Save anyway" to save'); return; }
+    // Follow-up date only applies to Pending sales (C-S9): a date
+    // set on a Confirm / Cancel sale is STRIPPED (saved as null),
+    // not blocked — the sale still saves, with a toast explaining why.
+    let followUpToSave = followUpDate || '';
+    if (followUpToSave && derivedStatus !== 'Pending') {
+      followUpToSave = '';
+      toast.info(`Follow-up date removed — this sale is ${derivedStatus}, and follow-up dates only apply to Pending sales`);
+    }
     const closedByName = effectiveClosedBy;
     await onSubmit({
       sale_date: saleDate,
@@ -207,7 +226,7 @@ const SalesRecordForm: React.FC<Props> = ({
       expense: expenseNum,
       credit: creditNum,
       revenue_remarks: expenseRemarks.trim(),
-      follow_up_date: followUpDate || '',
+      follow_up_date: followUpToSave,
     });
   };
 
@@ -223,7 +242,8 @@ const SalesRecordForm: React.FC<Props> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Date *</label>
-            <Input type="date" value={saleDate} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className="text-sm" />
+            <Input type="date" value={saleDate} max={todayLocal()} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className="text-sm" />
+            <p className="text-[11px] text-slate-400 mt-1">Future dates are not allowed.</p>
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee *</label>
@@ -364,7 +384,13 @@ const SalesRecordForm: React.FC<Props> = ({
             <div>
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Follow-up Date (optional)</label>
               <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className="text-sm" />
-              <p className="text-[11px] text-slate-400 mt-1">Shown in Pending Follow-ups.</p>
+              {followUpDate && derivedStatus !== 'Pending' ? (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                  This sale is {derivedStatus} — the follow-up date will not be saved (follow-ups only apply to Pending sales).
+                </p>
+              ) : (
+                <p className="text-[11px] text-slate-400 mt-1">Shown in Pending Follow-ups.</p>
+              )}
             </div>
           </div>
         </div>

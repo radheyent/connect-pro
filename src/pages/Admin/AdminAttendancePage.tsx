@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -1140,12 +1140,18 @@ const RecordsTab: React.FC<{
 
   useEffect(() => { load(); }, [load, refreshKey]);
 
-  const remove = async (r: AttRow) => {
-    const who = empName(empMap.get(r.emp_id));
-    if (!window.confirm(`Delete ${who}'s record for ${shortDay(r.date)}? This cannot be undone.`)) return;
-    const { error } = await supabase.from('attendance').delete().eq('id', r.id);
+  // Delete confirm (B-F40) — replaces the native window.confirm
+  const [deleteTarget, setDeleteTarget] = useState<AttRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const remove = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    const { error } = await supabase.from('attendance').delete().eq('id', deleteTarget.id);
+    setDeleting(false);
     if (error) { toast.error(error.message); return; }
     toast.success('Record deleted');
+    setDeleteTarget(null);
     onChanged();
   };
 
@@ -1208,7 +1214,7 @@ const RecordsTab: React.FC<{
                         <Button size="sm" variant="outline" className="mr-1 gap-1" onClick={() => onOpen({ row: r })} aria-label="Edit record">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button size="sm" variant="outline" className="gap-1 text-red-600" onClick={() => remove(r)} aria-label="Delete record">
+                        <Button size="sm" variant="outline" className="gap-1 text-red-600" onClick={() => setDeleteTarget(r)} aria-label="Delete record">
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </TableCell>
@@ -1220,6 +1226,27 @@ const RecordsTab: React.FC<{
           </div>
         </CardContent>
       </Card>
+
+      {/* Delete record confirm (B-F40) */}
+      <Dialog open={!!deleteTarget} onOpenChange={(v) => { if (!v && !deleting) setDeleteTarget(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600">
+              <Trash2 className="h-5 w-5" /> Delete attendance record
+            </DialogTitle>
+            <DialogDescription>
+              Delete {deleteTarget ? empName(empMap.get(deleteTarget.emp_id)) : ''}&rsquo;s record for {deleteTarget ? shortDay(deleteTarget.date) : ''}?
+              This permanently deletes the attendance record for that day. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button className="bg-red-600 hover:bg-red-700" onClick={remove} disabled={deleting}>
+              {deleting ? 'Deleting…' : 'Yes, Delete Record'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

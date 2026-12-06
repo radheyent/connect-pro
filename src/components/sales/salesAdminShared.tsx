@@ -135,6 +135,35 @@ export interface SummaryFilters {
   activationFilter?: string;
   closedByFilter?: string;
   search?: string;
+  /** Derived-status filter (Confirm / Cancel / Pending). 'all' = no filter. */
+  statusFilter?: StatusFilter;
+}
+
+/** Derived-status filter value — 'all' means no status filter. */
+export type StatusFilter = 'all' | SaleStatus;
+
+/* ── Derived-status filter (C-S2) ─────────────────────────────
+   Status is DERIVED from Final Remarks (deriveSaleStatus) —
+   there is NO status column in sales_records — so the filter
+   is expressed on final_remarks with the SAME keyword order
+   as the derivation: "cancel" wins over "pending", blank /
+   anything else = Confirm.
+     Cancel  -> final_remarks contains "cancel" (covers Cancelled)
+     Pending -> contains "pending" but NOT "cancel"
+     Confirm -> null / empty, or contains neither keyword
+   Used by the admin Sales tab list, export and summary so all
+   three can never disagree. */
+export function applyStatusFilter<T>(query: T, status: StatusFilter): T {
+  if (status === 'Cancel') return (query as any).ilike('final_remarks', '%cancel%');
+  if (status === 'Pending') {
+    return (query as any).ilike('final_remarks', '%pending%').not('final_remarks', 'ilike', '%cancel%');
+  }
+  if (status === 'Confirm') {
+    // NULL final_remarks, or text containing neither keyword.
+    // (Empty string '' matches the neither-keyword branch.)
+    return (query as any).or('final_remarks.is.null,and(final_remarks.not.ilike.%cancel%,final_remarks.not.ilike.%pending%)');
+  }
+  return query;
 }
 
 export async function fetchSummaryRows(
@@ -149,6 +178,7 @@ export async function fetchSummaryRows(
     if (filters.empFilter && filters.empFilter !== 'all') s = s.eq('employee_id', filters.empFilter);
     if (filters.activationFilter && filters.activationFilter !== 'all') s = s.eq('activation_type', filters.activationFilter);
     if (filters.closedByFilter && filters.closedByFilter !== 'all') s = s.eq('closed_by', filters.closedByFilter);
+    if (filters.statusFilter && filters.statusFilter !== 'all') s = applyStatusFilter(s, filters.statusFilter);
     const q = (filters.search || '').trim();
     if (q) {
       const safe = escapeLike(q);
