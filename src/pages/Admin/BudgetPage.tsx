@@ -7,6 +7,7 @@ import { IndianRupee, AlertTriangle, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { format, endOfMonth } from 'date-fns';
+import { totalBudgetUsage } from '@/lib/budgetUsage';
 
 interface BudgetEntry {
   id?: string;
@@ -72,17 +73,29 @@ const BudgetPage: React.FC = () => {
       setBudgets(bm);
       setForm(fm);
 
+      // D-E5: ONE budget definition everywhere — conveyance +
+      // employee-expenses, pending + approved, EXCLUDING collected
+      // credit (money in, not spend). See src/lib/budgetUsage.ts.
       const usageMap: Record<string, number> = {};
+      const fieldByUser = new Map<string, any[]>();
+      const empByUser = new Map<string, any[]>();
       (fieldRows || [])
-        .filter((e: any) => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth))
+        .filter((e: any) => e.expense_date?.startsWith(thisMonth))
         .forEach((e: any) => {
-          usageMap[e.field_boy_id] = (usageMap[e.field_boy_id] || 0) + Number(e.conveyance_amount || 0) + Number(e.credit_total || 0);
+          const list = fieldByUser.get(e.field_boy_id) || [];
+          list.push(e);
+          fieldByUser.set(e.field_boy_id, list);
         });
       (empExpRows || [])
-        .filter((e: any) => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth))
+        .filter((e: any) => e.expense_date?.startsWith(thisMonth))
         .forEach((e: any) => {
-          usageMap[e.user_id] = (usageMap[e.user_id] || 0) + Number(e.amount || 0);
+          const list = empByUser.get(e.user_id) || [];
+          list.push(e);
+          empByUser.set(e.user_id, list);
         });
+      new Set([...fieldByUser.keys(), ...empByUser.keys()]).forEach((id) => {
+        usageMap[id] = totalBudgetUsage(fieldByUser.get(id) || [], empByUser.get(id) || []);
+      });
       setUsage(usageMap);
       setExpenseRows((fieldRows || []).length + (empExpRows || []).length);
     } catch (e: any) {

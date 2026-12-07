@@ -156,7 +156,40 @@ const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: 
 interface DraftLead {
   name: string; phone: string; current_operator: string; matching_number: string;
   notes: string; assigned_to: string; matched: boolean;
+  // B-F24: phoneValid = 10 digits after normalisation; matchNote explains
+  // how the employee was found ("fuzzy") so the admin can double-check it.
+  phoneValid: boolean; matchNote: string;
 }
+
+// Name matching that tolerates spaces/punctuation differences:
+// "Manisha 1" == "Manisha1", "manisha josrotia" finds "Manisha Josrotia".
+const normName = (s: string) => (s || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Exact match first; then a contains match — but ONLY when exactly one
+// candidate matches, so "Manisha" never silently picks Manisha 1 over
+// Manisha 2 (ambiguous names stay unmatched for the admin to pick).
+const findEmployee = (typed: string, employees: any[]): { emp: any | null; fuzzy: boolean } => {
+  const t = normName(typed);
+  if (!t) return { emp: null, fuzzy: false };
+  const exact = employees.find(e => normName(e.name || '') === t);
+  if (exact) return { emp: exact, fuzzy: false };
+  if (t.length < 3) return { emp: null, fuzzy: false };
+  const contains = employees.filter(e => {
+    const n = normName(e.name || '');
+    return n.includes(t) || t.includes(n);
+  });
+  if (contains.length === 1) return { emp: contains[0], fuzzy: true };
+  return { emp: null, fuzzy: false };
+};
+
+// Strip country code / trunk prefix so "919876543210" and "09876543210"
+// both become the 10-digit number. Valid only when exactly 10 digits remain.
+const normPhone = (raw: string) => {
+  let d = raw.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return d;
+};
 
 const parsePasteBlock = (text: string, employees: any[]): { drafts: DraftLead[]; leftover: number } => {
   const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
@@ -169,7 +202,8 @@ const parsePasteBlock = (text: string, employees: any[]): { drafts: DraftLead[];
     const name = nameLine.replace(/^(customer\s*name|cust\s*name|full\s*name|name)\s*[:\-]?\s*/i, '').trim();
 
     // Phone: any label (PH, Phone, Mobile, No.) is just letters — stripping all non-digits handles it either way
-    const phone = phoneLine.replace(/\D/g, '');
+    const phone = normPhone(phoneLine);
+    const phoneValid = /^\d{10}$/.test(phone);
 
     // Operator line: first word is the operator; the LAST run of 6+ digits is the matching number.
     // Filler words in between (port / ported / priped / any typo) are ignored automatically.
@@ -178,10 +212,12 @@ const parsePasteBlock = (text: string, employees: any[]): { drafts: DraftLead[];
     const numMatches = opLine.match(/\d{6,}/g);
     const matchingNumber = numMatches ? numMatches[numMatches.length - 1] : '';
 
-    const emp = employees.find(e => e.name?.trim().toLowerCase() === empLine.trim().toLowerCase());
+    const { emp, fuzzy } = findEmployee(empLine, employees);
     drafts.push({
       name, phone, current_operator: operator, matching_number: matchingNumber,
       notes: notesLine, assigned_to: emp?.id || '', matched: !!emp,
+      phoneValid,
+      matchNote: emp && fuzzy ? `Matched "${emp.name}" (fuzzy — please check)` : '',
     });
   }
   return { drafts, leftover: lines.length - i };
@@ -211,11 +247,14 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
   const handleSubmitAll = async () => {
     const invalid = drafts.some(d => !d.name.trim() || !d.phone.trim());
     if (invalid) { toast.error('Har lead ka Name aur Phone zaroori hai'); return; }
+    // B-F24: 10-digit phone check — block submit and point at the bad rows.
+    const badPhone = drafts.findIndex(d => !d.phoneValid);
+    if (badPhone >= 0) { toast.error(`Lead #${badPhone + 1}: phone must be 10 digits (found ${drafts[badPhone].phone.length || 0})`); return; }
     setSubmitting(true);
     try {
       const rows = drafts.map(d => ({
         name: d.name.trim(),
-        phone: d.phone.trim(),
+        phone: normPhone(d.phone),
         current_operator: d.current_operator.trim() || null,
         matching_number: d.matching_number.trim() || null,
         notes: d.notes.trim() || null,
@@ -240,7 +279,8 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
           <p className="text-xs text-slate-500 leading-relaxed">
             Har lead ke liye <strong>5 lines</strong>, is order me:<br />
             1) Customer Name &nbsp; 2) Mobile Number &nbsp; 3) Operator + Matching Number (e.g. "Jio 9012345678")<br />
-            4) Notes &nbsp; 5) Employee ka naam jisko assign karna hai
+            4) Notes &nbsp; 5) Employee ka naam jisko assign karna hai<br />
+            <span className="text-slate-400">Employee naam thoda alag bhi ho to match ho jayega (jaise "Manisha 1" / "Manisha1"); phone 10 digit ka hona chahiye.</span>
           </p>
           <textarea
             className="w-full h-64 rounded-md border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -274,7 +314,9 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
       )}
       <div className="max-h-[55vh] overflow-y-auto space-y-3 py-2 pr-1">
         {drafts.map((d, idx) => (
-          <div key={idx} className={cn("border rounded-lg p-3 space-y-2", !d.matched && !d.assigned_to ? "border-amber-300 bg-amber-50/40" : "border-slate-200")}>
+          <div key={idx} className={cn("border rounded-lg p-3 space-y-2",
+            !d.phoneValid ? "border-red-300 bg-red-50/40" :
+            !d.matched && !d.assigned_to ? "border-amber-300 bg-amber-50/40" : "border-slate-200")}>
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Lead #{idx + 1}</span>
               <button onClick={() => removeDraft(idx)} className="text-slate-400 hover:text-red-500"><X className="h-3.5 w-3.5" /></button>
@@ -282,8 +324,8 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
             <div className="grid grid-cols-2 gap-2">
               <div><label className="text-[10px] font-medium text-slate-500">Name *</label>
                 <Input className="h-8 text-sm" value={d.name} onChange={e => updateDraft(idx, { name: e.target.value })} /></div>
-              <div><label className="text-[10px] font-medium text-slate-500">Phone *</label>
-                <Input className="h-8 text-sm" value={d.phone} onChange={e => updateDraft(idx, { phone: e.target.value })} /></div>
+              <div><label className="text-[10px] font-medium text-slate-500">Phone * {!d.phoneValid && <span className="text-red-600">— must be 10 digits</span>}</label>
+                <Input className={cn("h-8 text-sm", !d.phoneValid && "border-red-400 focus-visible:ring-red-400")} value={d.phone} onChange={e => updateDraft(idx, { phone: e.target.value, phoneValid: /^\d{10}$/.test(normPhone(e.target.value)) })} /></div>
               <div><label className="text-[10px] font-medium text-slate-500">Operator</label>
                 <Input className="h-8 text-sm" value={d.current_operator} onChange={e => updateDraft(idx, { current_operator: e.target.value })} /></div>
               <div><label className="text-[10px] font-medium text-slate-500">Matching Number</label>
@@ -292,7 +334,7 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
             <div><label className="text-[10px] font-medium text-slate-500">Notes</label>
               <Input className="h-8 text-sm" value={d.notes} onChange={e => updateDraft(idx, { notes: e.target.value })} /></div>
             <div>
-              <label className="text-[10px] font-medium text-slate-500">Assign To {!d.matched && !d.assigned_to && <span className="text-amber-600">— name match nahi hua, select karo</span>}</label>
+              <label className="text-[10px] font-medium text-slate-500">Assign To {!d.matched && !d.assigned_to && <span className="text-amber-600">— name match nahi hua, select karo</span>}{d.matchNote && <span className="text-blue-600"> — {d.matchNote}</span>}</label>
               <Select value={d.assigned_to || '_none'} onValueChange={v => updateDraft(idx, { assigned_to: v === '_none' ? '' : v })}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="— Unassigned" /></SelectTrigger>
                 <SelectContent>
