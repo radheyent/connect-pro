@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabaseSales, isSalesConfigured, deriveSaleStatus, type SalesRecord } from '@/lib/supabaseSales';
+import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,7 +22,7 @@ import {
 } from '@/components/sales/SalesUi';
 import {
   currentMonth, monthRange, escapeLike, emptyStatus, applyStatusFilter,
-  fetchSummaryRows, aggregateSummary, useSalesEmployees,
+  fetchPeriodSummary, useSalesEmployees,
   type SortKey, type StatusFilter,
 } from '@/components/sales/salesAdminShared';
 
@@ -66,6 +67,7 @@ const PAGE_SIZE = 20;
 
 
 const SalesDashboardPage: React.FC = () => {
+  const { user, profile } = useAuth();
   const [rows, setRows] = useState<SalesRecord[]>([]);
   // Bulk selection (admin only, current page only): a Set of row ids.
   // Cleared on every data load (page / filter change), so selection
@@ -145,11 +147,21 @@ const SalesDashboardPage: React.FC = () => {
   }, [empFilter, activationFilter, closedByFilter, statusFilter, fromDate, toDate, allMonths, month, search]);
 
   // ── Distinct Closed By names (once, for the filter) ───────
+  // C-S12: page through ALL rows (1000-row pages) instead of
+  // .limit(1000) — a Closed By name past the first 1000 rows
+  // must still appear in the filter.
   useEffect(() => {
     if (!isSalesConfigured) return;
     (async () => {
-      const { data } = await supabaseSales.from('sales_records').select('closed_by').not('closed_by', 'is', null).limit(1000);
-      setClosedByNames(Array.from(new Set((data || []).map((d: any) => String(d.closed_by).trim()).filter(Boolean))).sort());
+      const names = new Set<string>();
+      let from = 0;
+      for (;;) {
+        const { data } = await supabaseSales.from('sales_records').select('closed_by').not('closed_by', 'is', null).range(from, from + 999);
+        (data || []).forEach((d: any) => { const n = String(d.closed_by).trim(); if (n) names.add(n); });
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+      setClosedByNames([...names].sort());
     })();
   }, []);
 
@@ -181,11 +193,11 @@ const SalesDashboardPage: React.FC = () => {
       else query = query.order('sale_date', { ascending: false });
       query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
-      const [listRes, summaryRows] = await Promise.all([query, fetchSummaryRows(range, { empFilter, activationFilter, closedByFilter, search, statusFilter })]);
+      const [listRes, period] = await Promise.all([query, fetchPeriodSummary(range, { empFilter, activationFilter, closedByFilter, search, statusFilter })]);
       setRows((listRes.data as SalesRecord[]) || []);
       setTotal(listRes.count ?? 0);
       // Status totals for the selected period (derived, see deriveSaleStatus).
-      setSummary(aggregateSummary(summaryRows).summary);
+      setSummary(period.summary);
 
     } catch (e: any) {
       toast.error('Failed to load sales: ' + e.message);
@@ -197,35 +209,59 @@ const SalesDashboardPage: React.FC = () => {
   useEffect(() => { fetchData(); }, [fetchData]);
 
   // ── Edit / Delete (admin only — My Sales has no edit/delete) ──
+  /** C-S13 — best-effort audit log (sales_audit, see sales-audit.sql).
+      Soft-fail: if the table does not exist yet (SQL file not run),
+      the insert errors and is ignored — the Edit/Delete itself
+      already succeeded and is never blocked or rolled back. */
+  const logSalesAudit = async (action: 'edit' | 'delete', saleId: string, oldData: unknown, newData: unknown) => {
+    try {
+      const { error } = await supabaseSales.from('sales_audit').insert({
+        sale_id: saleId,
+        action,
+        actor_id: user?.id || null,
+        actor_name: profile?.name || null,
+        actor_role: profile?.role || null,
+        old_data: oldData ?? null,
+        new_data: newData ?? null,
+      });
+      if (error) throw error;
+    } catch {
+      // Audit is a record, not a gate — never break the sale itself.
+    }
+  };
+
   const handleSaveEdit = async (v: SalesFormValues) => {
     if (!editingRow) return;
     const emp = employees.find((e) => e.id === v.employee_id);
     if (!emp) { toast.error('Select an employee'); return; }
     setSavingEdit(true);
     try {
+      const updates = {
+        sale_date: v.sale_date,
+        month: v.sale_date.slice(0, 7), // month re-derived from the new date
+        employee_id: emp.id,
+        employee_name: emp.name,
+        employee_code: emp.employee_code,
+        role: emp.role,
+        closed_by: v.closed_by || null,
+        customer_name: v.customer_name,
+        customer_phone: v.customer_phone,
+        activation_type: v.activation_type,
+        remarks: v.remarks || null,
+        final_remarks: v.final_remarks || null,
+        expense: v.expense,
+        credit: v.credit,
+        revenue: v.expense, // legacy column kept for old rows — never shown in the UI
+        revenue_remarks: v.revenue_remarks || null,
+        follow_up_date: v.follow_up_date || null,
+      };
       const { error } = await supabaseSales
         .from('sales_records')
-        .update({
-          sale_date: v.sale_date,
-          month: v.sale_date.slice(0, 7), // month re-derived from the new date
-          employee_id: emp.id,
-          employee_name: emp.name,
-          employee_code: emp.employee_code,
-          role: emp.role,
-          closed_by: v.closed_by || null,
-          customer_name: v.customer_name,
-          customer_phone: v.customer_phone,
-          activation_type: v.activation_type,
-          remarks: v.remarks || null,
-          final_remarks: v.final_remarks || null,
-          expense: v.expense,
-          credit: v.credit,
-          revenue: v.expense, // legacy column kept for old rows — never shown in the UI
-          revenue_remarks: v.revenue_remarks || null,
-          follow_up_date: v.follow_up_date || null,
-        })
+        .update(updates)
         .eq('id', editingRow.id);
       if (error) throw error;
+      // Audit the edit (old row vs new values) — best-effort, never blocks.
+      await logSalesAudit('edit', editingRow.id, editingRow, updates);
       toast.success('Sale updated');
       setEditingRow(null);
       fetchData();
@@ -238,10 +274,15 @@ const SalesDashboardPage: React.FC = () => {
 
   const handleDelete = async (r: SalesRecord) => {
     // Same confirm pattern as AdminAttendancePage delete.
-    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${formatSaleDate(r.sale_date)}, expense ₹${Number(r.expense || 0)} / credit ₹${Number(r.credit || 0)}? This cannot be undone.`)) return;
+    // C-S13: the confirm names the sale's period, so a delete from
+    // an old month cannot be mistaken for today's.
+    const saleMonth = r.sale_date ? format(new Date(`${r.sale_date.slice(0, 7)}-01T00:00:00`), 'MMMM yyyy') : periodLabel;
+    if (!window.confirm(`Delete this sale — ${r.customer_name || 'customer'} (${r.customer_phone || ''}), ${formatSaleDate(r.sale_date)}, expense ₹${Number(r.expense || 0)} / credit ₹${Number(r.credit || 0)}, from ${saleMonth}? This cannot be undone.`)) return;
     try {
       const { error } = await supabaseSales.from('sales_records').delete().eq('id', r.id);
       if (error) throw error;
+      // Audit the delete (old row kept) — best-effort, never blocks.
+      await logSalesAudit('delete', r.id, r, null);
       toast.success('Sale deleted');
       fetchData();
     } catch (e: any) {
@@ -265,10 +306,15 @@ const SalesDashboardPage: React.FC = () => {
   const handleDeleteSelected = async () => {
     if (selectedIds.size === 0) return;
     // Same confirm pattern as the per-row Delete above.
-    if (!window.confirm(`Delete ${selectedIds.size} selected sale${selectedIds.size > 1 ? 's' : ''}? This cannot be undone.`)) return;
+    // C-S13: the confirm names the count AND the period, so a bulk
+    // delete from an old month cannot be mistaken for today's.
+    if (!window.confirm(`Delete ${selectedIds.size} selected sale${selectedIds.size > 1 ? 's' : ''} from ${periodLabel}? This cannot be undone.`)) return;
     try {
+      const doomed = rows.filter((r) => selectedIds.has(r.id));
       const { error } = await supabaseSales.from('sales_records').delete().in('id', [...selectedIds]);
       if (error) throw error;
+      // Audit each deleted row (old rows kept) — best-effort, never blocks.
+      await Promise.all(doomed.map((r) => logSalesAudit('delete', r.id, r, null)));
       toast.success(`${selectedIds.size} sale${selectedIds.size > 1 ? 's' : ''} deleted`);
       setSelectedIds(new Set());
       fetchData();

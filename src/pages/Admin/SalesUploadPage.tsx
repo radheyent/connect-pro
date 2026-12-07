@@ -186,37 +186,59 @@ const SalesUploadPage: React.FC = () => {
   // day, regardless of employee or expense — NEVER the customer
   // name. Best-effort: a failed lookup only hides the warning,
   // never blocks upload.
+  // C-S7: only the phones + dates that are actually IN THE FILE
+  // are looked up (batched .in('customer_phone', …)) — the whole
+  // sales table is never downloaded for this any more.
   const [existingSameDay, setExistingSameDay] = useState<Map<string, Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>>>(new Map());
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
 
   useEffect(() => {
-    if (rows.length === 0) { setExistingSameDay(new Map()); return; }
+    if (rows.length === 0) { setExistingSameDay(new Map()); setCheckingDuplicates(false); return; }
+    let cancelled = false;
     (async () => {
+      setCheckingDuplicates(true);
       try {
+        // Derive the (phone, date) pairs from the file itself, using
+        // the current column mapping — same parse rules as the preview.
+        const get = (row: Record<string, unknown>, field: FieldKey): unknown => {
+          const header = headers.find((h) => mapping[h] === field);
+          return header === undefined ? '' : row[header];
+        };
+        const pairs = new Set<string>();
+        const phones = new Set<string>();
+        rows.forEach((row) => {
+          const ph = String(get(row, 'customer_phone') ?? '').replace(/\D/g, '');
+          const d = parseDate(get(row, 'sale_date'));
+          if (ph.length === 10 && d) { pairs.add(`${ph}|${d}`); phones.add(ph); }
+        });
         const map = new Map<string, Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>>();
-        let from = 0;
-        for (;;) {
+        const phoneList = [...phones];
+        for (let i = 0; i < phoneList.length; i += 200) {
+          const chunk = phoneList.slice(i, i + 200);
           const { data, error } = await supabaseSales
             .from('sales_records')
             .select('customer_phone,sale_date,employee_name,activation_type')
-            .range(from, from + 999);
+            .in('customer_phone', chunk);
           if (error) throw error;
           (data || []).forEach((r: any) => {
             const ph = String(r.customer_phone || '').replace(/\D/g, '');
             if (!ph || !r.sale_date) return;
             const key = `${ph}|${r.sale_date}`;
+            if (!pairs.has(key)) return; // only same-day pairs in this file
             const list = map.get(key) || [];
             list.push({ sale_date: r.sale_date, employee_name: r.employee_name ?? null, activation_type: r.activation_type ?? null });
             map.set(key, list);
           });
-          if ((data || []).length < 1000) break;
-          from += 1000;
         }
-        setExistingSameDay(map);
+        if (!cancelled) setExistingSameDay(map);
       } catch {
         // Warning is best-effort — never block the upload.
+      } finally {
+        if (!cancelled) setCheckingDuplicates(false);
       }
     })();
-  }, [rows.length]);
+    return () => { cancelled = true; };
+  }, [rows, headers, mapping]);
 
   useEffect(() => {
     (async () => {
@@ -399,20 +421,21 @@ const SalesUploadPage: React.FC = () => {
       // ── Duplicate protection: existing keys, scoped by sale_date
       // (not by the picker month — a row's month comes from its own
       // date, so the same sale uploaded under another picked month
-      // must still be caught as a duplicate). ──
+      // must still be caught as a duplicate). C-S7: only the phones
+      // in this file are looked up (batched .in()), never the whole
+      // table. ──
+      const candidatePhones = [...new Set(preview.filter((r) => !r.skipNote).map((r) => r.customer_phone))];
       const existing = new Set<string>();
-      let from = 0;
-      for (;;) {
+      for (let i = 0; i < candidatePhones.length; i += 200) {
+        const chunk = candidatePhones.slice(i, i + 200);
         const { data, error } = await supabaseSales
           .from('sales_records')
           .select('employee_id,sale_date,customer_phone,expense')
-          .range(from, from + 999);
+          .in('customer_phone', chunk);
         if (error) throw error;
         (data || []).forEach((r: any) => {
           existing.add(`${r.employee_id}|${r.sale_date}|${r.customer_phone || ''}|${Number(r.expense) || 0}`);
         });
-        if ((data || []).length < 1000) break;
-        from += 1000;
       }
 
       const toInsert: any[] = [];
@@ -632,6 +655,12 @@ const SalesUploadPage: React.FC = () => {
                 <AlertTriangle className="h-3.5 w-3.5" />
                 Some rows have a different month than the picked month ({month}) — each row is saved
                 under its own date's month. Check the dates before uploading.
+              </p>
+            )}
+            {checkingDuplicates && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <span className="inline-block h-3 w-3 rounded-full border-2 border-slate-300 border-t-blue-600 animate-spin" />
+                Checking existing sales for duplicates…
               </p>
             )}
             {preview.some((r) => r.duplicates?.length && !r.skipNote) && (

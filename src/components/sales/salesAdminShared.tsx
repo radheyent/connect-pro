@@ -197,8 +197,7 @@ export async function fetchSummaryRows(
 export function aggregateSummary(rows: SummaryRow[]): {
   summary: { count: number; expense: number; credit: number; mnp: number; newCount: number; p2p: number } & typeof emptyStatus;
   perEmp: PerEmpRow[];
-} {
-  const statusOf = (r: SummaryRow) => deriveSaleStatus(r.final_remarks, r.remarks);
+} {  const statusOf = (r: SummaryRow) => deriveSaleStatus(r.final_remarks, r.remarks);
   const countStatus = (status: string) => rows.filter((r) => statusOf(r) === status).length;
   const summary = {
     count: rows.length,
@@ -230,6 +229,86 @@ export function aggregateSummary(rows: SummaryRow[]): {
     byEmp.set(r.employee_id, cur);
   });
   return { summary, perEmp: [...byEmp.values()].sort((a, b) => b.expense - a.expense) };
+}
+
+/* ── RPC-first aggregation (C-S11) ─────────────────────────────
+   sales-aggregates.sql (repo root) defines Postgres RPCs that
+   return the same aggregates the client computes above, without
+   downloading every row. The app tries the RPC first; when the
+   SQL file has not been run yet the RPC call fails and the
+   caller falls back to the existing client aggregation — same
+   numbers either way, nothing breaks. Run sales-aggregates.sql
+   once in the 2nd project to stop the full-row downloads. */
+async function tryRpc<T>(fn: string, args: Record<string, unknown>): Promise<T | null> {
+  try {
+    const { data, error } = await supabaseSales.rpc(fn, args);
+    if (error) throw error;
+    return data as T;
+  } catch {
+    return null; // RPC not installed yet — caller falls back.
+  }
+}
+
+interface PeriodSummaryRpcRow {
+  employee_id: string;
+  count: number | string;
+  expense: number | string;
+  credit: number | string;
+  mnp: number | string;
+  new_count: number | string;
+  p2p: number | string;
+  confirm_mnp: number | string;
+  confirm_new: number | string;
+  confirm_p2p: number | string;
+  confirm: number | string;
+  cancel: number | string;
+  pending: number | string;
+}
+
+/** Period summary + per-employee totals: RPC first (sales_period_summary),
+    client aggregation as fallback. Returns exactly what
+    aggregateSummary(fetchSummaryRows(...)) returns. */
+export async function fetchPeriodSummary(
+  range: [string, string] | null,
+  filters: SummaryFilters = {},
+): Promise<ReturnType<typeof aggregateSummary>> {
+  const rpcRows = await tryRpc<PeriodSummaryRpcRow[]>('sales_period_summary', {
+    p_from: range ? range[0] : null,
+    p_to: range ? range[1] : null,
+    p_employee_id: filters.empFilter && filters.empFilter !== 'all' ? filters.empFilter : null,
+    p_activation: filters.activationFilter && filters.activationFilter !== 'all' ? filters.activationFilter : null,
+    p_closed_by: filters.closedByFilter && filters.closedByFilter !== 'all' ? filters.closedByFilter : null,
+    p_search: (filters.search || '').trim() || null,
+    p_status: filters.statusFilter && filters.statusFilter !== 'all' ? filters.statusFilter : null,
+  });
+  if (rpcRows) {
+    const num = (v: number | string) => Number(v) || 0;
+    const perEmp: PerEmpRow[] = rpcRows.map((r) => ({
+      id: r.employee_id,
+      count: num(r.count),
+      expense: num(r.expense),
+      credit: num(r.credit),
+      confirmMnp: num(r.confirm_mnp),
+      confirmNew: num(r.confirm_new),
+      confirmP2p: num(r.confirm_p2p),
+      confirm: num(r.confirm),
+      cancel: num(r.cancel),
+      pending: num(r.pending),
+    }));
+    const summary = {
+      count: perEmp.reduce((a, e) => a + e.count, 0),
+      expense: perEmp.reduce((a, e) => a + e.expense, 0),
+      credit: perEmp.reduce((a, e) => a + e.credit, 0),
+      mnp: rpcRows.reduce((a, r) => a + num(r.mnp), 0),
+      newCount: rpcRows.reduce((a, r) => a + num(r.new_count), 0),
+      p2p: rpcRows.reduce((a, r) => a + num(r.p2p), 0),
+      confirm: perEmp.reduce((a, e) => a + e.confirm, 0),
+      cancel: perEmp.reduce((a, e) => a + e.cancel, 0),
+      pending: perEmp.reduce((a, e) => a + e.pending, 0),
+    };
+    return { summary, perEmp };
+  }
+  return aggregateSummary(await fetchSummaryRows(range, filters));
 }
 
 /* ── Field Boy Collection (grouped by Closed By) ──────────────
@@ -290,6 +369,44 @@ export function groupCollectionByFb(rows: CollectionRow[]): FbGroup[] {
     }
   }
   return [...map.values()].sort((a, b) => b.pendingAmount - a.pendingAmount);
+}
+
+interface CollectionRpcRow {
+  closed_by: string;
+  total: number | string;
+  expense: number | string;
+  credit: number | string;
+  pending_count: number | string;
+  pending_amount: number | string;
+  pending_customers: Array<{ customer_name: string | null; customer_phone: string | null; expense: number | string; status: SaleStatus }> | null;
+}
+
+/** Field Boy Collection groups: RPC first (sales_collection_summary),
+    client aggregation as fallback. Returns exactly what
+    groupCollectionByFb(fetchCollectionRows(...)) returns. */
+export async function fetchCollectionGroups(range: [string, string] | null): Promise<FbGroup[]> {
+  const rpcRows = await tryRpc<CollectionRpcRow[]>('sales_collection_summary', {
+    p_from: range ? range[0] : null,
+    p_to: range ? range[1] : null,
+  });
+  if (rpcRows) {
+    const num = (v: number | string) => Number(v) || 0;
+    return rpcRows.map((g) => ({
+      name: g.closed_by,
+      total: num(g.total),
+      expense: num(g.expense),
+      credit: num(g.credit),
+      pendingCount: num(g.pending_count),
+      pendingAmount: num(g.pending_amount),
+      pending: (g.pending_customers || []).map((p) => ({
+        customer_name: p.customer_name,
+        customer_phone: p.customer_phone,
+        expense: num(p.expense),
+        status: p.status,
+      })),
+    }));
+  }
+  return groupCollectionByFb(await fetchCollectionRows(range));
 }
 
 /* ── Incentive Rates ──────────────────────────────────────────
@@ -514,6 +631,29 @@ export function useMonthStats() {
     if (!isSalesConfigured) { setMonthStatsLoading(false); return; }
     setMonthStatsLoading(true);
     try {
+      // ── C-S11: RPC first (sales_month_summary, see
+      // sales-aggregates.sql). Falls back to the client loop
+      // below when the SQL file has not been run yet.
+      const rpcStats = await tryRpc<Array<{
+        month: string; count: number | string; expense: number | string; credit: number | string;
+        mnp: number | string; new_count: number | string; p2p: number | string;
+        confirm: number | string; cancel: number | string; pending: number | string;
+        incentive: number | string; top_employee_id: string | null;
+        top_employee_name: string | null; top_employee_expense: number | string;
+      }>>('sales_month_summary', {});
+      if (rpcStats) {
+        const num = (v: number | string) => Number(v) || 0;
+        setMonthStats(rpcStats.map((s) => ({
+          month: s.month, count: num(s.count), expense: num(s.expense), credit: num(s.credit),
+          mnp: num(s.mnp), newCount: num(s.new_count), p2p: num(s.p2p),
+          confirm: num(s.confirm), cancel: num(s.cancel), pending: num(s.pending),
+          incentive: num(s.incentive),
+          topEmployeeId: s.top_employee_id || '',
+          topEmployeeName: s.top_employee_name || '',
+          topEmployeeExpense: num(s.top_employee_expense),
+        })));
+        return;
+      }
       // Incentive rates first — the month-wise Incentive column is
       // Confirm sales × their type's rate (only Confirm counts).
       const { data: rateRows } = await supabaseSales.from('sales_incentive_rates').select('activation_type,rate');
