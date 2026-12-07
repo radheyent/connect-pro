@@ -58,7 +58,7 @@ const EmployeeLeadsPage: React.FC = () => {
   const [isWAModalOpen, setIsWAModalOpen] = useState(false);
   const [waData, setWAData] = useState({
     totalNumbers: '1', anyCharge: 'Zero', note: '',
-    number2: '', number3: ''
+    number2: '', number3: '', pickupTime: ''
   });
 
   // Add Lead Modal State
@@ -243,10 +243,27 @@ const EmployeeLeadsPage: React.FC = () => {
 
     const totalNum = parseInt(waData.totalNumbers, 10);
 
+    // B-F29: extra numbers must be valid 10-digit numbers when present
+    // (same normalisation as elsewhere: strip 91 / leading 0).
+    const normPhone = (raw: string) => {
+      let d = raw.replace(/\D/g, '');
+      if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+      else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+      return d;
+    };
+    if (totalNum >= 2) {
+      const n2 = normPhone(waData.number2);
+      if (!/^\d{10}$/.test(n2)) { toast.error('2nd number must be 10 digits'); return; }
+    }
+    if (totalNum >= 3) {
+      const n3 = normPhone(waData.number3);
+      if (!/^\d{10}$/.test(n3)) { toast.error('3rd number must be 10 digits'); return; }
+    }
+
     // Build number lines: matching number = 1st, then extra numbers
     let numberLines = `1st Number: ${activeLead.matching_number || activeLead.phone}`;
-    if (totalNum >= 2) numberLines += `\n2nd Number: ${waData.number2 || '—'}`;
-    if (totalNum >= 3) numberLines += `\n3rd Number: ${waData.number3 || '—'}`;
+    if (totalNum >= 2) numberLines += `\n2nd Number: ${normPhone(waData.number2)}`;
+    if (totalNum >= 3) numberLines += `\n3rd Number: ${normPhone(waData.number3)}`;
 
     const message =
       `🔔 Please Close My Sale\n` +
@@ -260,15 +277,18 @@ const EmployeeLeadsPage: React.FC = () => {
       `${numberLines}\n` +
       `💰 Any Charge: ${waData.anyCharge}\n` +
       (waData.note ? `📝 Notes: ${waData.note}\n` : '') +
+      (waData.pickupTime ? `🕐 Pickup Time: ${waData.pickupTime}\n` : '') +
       (activeLead.location_link ? `📍 Location: ${activeLead.location_link}\n` : '') +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `👨‍💼 Employee: ${profile.name}`;
 
     try {
+      // B-F29: store pickup_time too, matching the dashboard version —
+      // the admin/field view of a share is now the same from both pages.
       await supabase.from('whatsapp_messages').insert({
         lead_id: activeLead.id, user_id: user?.id,
         total_numbers: waData.totalNumbers, any_charge: waData.anyCharge,
-        note: waData.note, employee_name: profile.name
+        note: waData.note, pickup_time: waData.pickupTime || null, employee_name: profile.name
       });
       if (navigator.share) await navigator.share({ text: message });
       else { await navigator.clipboard.writeText(message); toast.info('Message copied to clipboard!'); }
@@ -735,6 +755,17 @@ const EmployeeLeadsPage: React.FC = () => {
                 />
               </div>
             )}
+
+            {/* Pickup Time — stored with the share, same as the dashboard version */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pickup Time</label>
+              <Input
+                type="time"
+                value={waData.pickupTime}
+                onChange={e => setWAData({ ...waData, pickupTime: e.target.value })}
+                className="h-9 text-sm"
+              />
+            </div>
 
             {/* Notes — Textarea (paragraph) */}
             <div className="space-y-1">
