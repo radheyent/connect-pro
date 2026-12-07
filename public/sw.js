@@ -1,15 +1,18 @@
-const CACHE = 'connect-pro-v4';
+const CACHE = 'connect-pro-v5';
 // Runtime cache holds JS/CSS and other same-origin responses fetched while
 // online. It is capped (see trimRuntimeCache) so it cannot grow forever.
 // NOTE: CACHE is still bumped by hand on releases — a forgotten bump ships
 // stale precached assets. Keep this in step with the app version.
-const RUNTIME_CACHE = 'connect-pro-v4-runtime';
+const RUNTIME_CACHE = 'connect-pro-v5-runtime';
 const MAX_RUNTIME_ENTRIES = 60;
 const ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/favicon.png',
 ];
 
 // Same-origin built assets referenced by index.html (hashed /assets/*.js|css).
