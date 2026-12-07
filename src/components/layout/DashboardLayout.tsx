@@ -551,12 +551,11 @@ const DashboardLayout: React.FC = () => {
               {showActivity && (
                 <div
                   className={cn(
-                    'absolute top-11 w-80 rounded-2xl shadow-2xl z-50 overflow-hidden border',
-                    'right-0',
+                    // A-F33: proper responsive width — no inline maxWidth patch.
+                    'absolute top-11 right-0 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl shadow-2xl z-50 overflow-hidden border',
                     'bg-white border-slate-200',
                     'dark:bg-slate-900/85 dark:backdrop-blur-xl dark:border-slate-700'
                   )}
-                  style={{ maxWidth: 'calc(100vw - 24px)' }}
                 >
                   <div className={cn(
                     'flex items-center justify-between px-4 py-3 border-b',
