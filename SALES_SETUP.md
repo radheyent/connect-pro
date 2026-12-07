@@ -394,3 +394,28 @@ more than once). New projects get everything from the main script.
   **month-wise summary** shows total incentive per month.
   Changing a rate re-computes both (the month-wise summary reads
   the current rates when it loads).
+
+## 9. Optional SQL files — run in the 2nd project ONLY, when approved
+
+These three files were added in the Dec 2026 review batch. None of
+them is required for the app to work — the app falls back safely
+when they have not been run. Run them in the **connect-pro-sales**
+project (never in the Calling project), in this order:
+
+- `sales-aggregates.sql` — server-side aggregates: `sales_month_summary()`,
+  `sales_period_summary(...)`, `sales_collection_summary(...)`.
+  The dashboard tries these RPCs first and falls back to the
+  browser aggregation with identical numbers if they are not there.
+  Run it to stop downloading all rows for the summary cards.
+- `sales-audit.sql` — `sales_audit` table (who edited / deleted which
+  sale, when, with the old and new values). The app writes audit rows
+  on Edit/Delete and silently skips the write if the table does not
+  exist, so Edit/Delete never break. Run it to start keeping history.
+- `sales-closed-by-id.sql` — adds `closed_by_id uuid` to
+  `sales_records` and backfills it from `user_profiles` by name.
+  **Needs Ricky's go-ahead before running** (schema change), and the
+  app is NOT wired to it yet — after running it, the app still scopes
+  field boys by name until the switch is verified and approved.
+  The backfill cannot run inside the Sales project alone because
+  `user_profiles` lives in the Calling project — see the notes inside
+  the file.
