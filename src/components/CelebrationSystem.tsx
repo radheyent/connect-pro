@@ -39,29 +39,37 @@ const fireCelebration = () => {
 };
 
 // ── Celebration Overlay ──────────────────────────────────────────────────────
+// Reduced-motion users get the same card with no confetti, no entrance
+// animation and no 6s auto-close — it stays until they tap the close button.
+// (There is no sound in the celebration, so there is nothing to mute.)
 const CelebrationOverlay: React.FC<{ data: CelebrationData; onClose: () => void }> = ({ data, onClose }) => {
+  const [reducedMotion] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+
   useEffect(() => {
+    if (reducedMotion) return; // static card, no confetti, no auto-close
     fireCelebration();
     const t = setTimeout(onClose, 6000);
     return () => clearTimeout(t);
-  }, [onClose]);
+  }, [onClose, reducedMotion]);
 
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/20 backdrop-blur-sm"
-      style={{ animation: 'fadeInOut 6s ease forwards' }}>
+      style={reducedMotion ? undefined : { animation: 'fadeInOut 6s ease forwards' }}>
       <div className="bg-white rounded-3xl shadow-2xl border-2 border-yellow-300 p-8 max-w-sm w-full mx-4 text-center relative"
-        style={{ animation: 'bounceIn 0.6s cubic-bezier(0.36,0.07,0.19,0.97) both' }}>
-        <button onClick={onClose}
+        style={reducedMotion ? undefined : { animation: 'bounceIn 0.6s cubic-bezier(0.36,0.07,0.19,0.97) both' }}>
+        <button onClick={onClose} aria-label="Close celebration"
           className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 transition-colors">
           <X className="h-5 w-5" />
         </button>
         <div className="flex justify-center gap-1 mb-3">
           {[0,1,2,3,4].map(i => (
             <Star key={i} className="h-5 w-5 text-yellow-400 fill-yellow-400"
-              style={{ animation: `starPop 0.4s ${i * 0.08}s ease both` }} />
+              style={reducedMotion ? undefined : { animation: `starPop 0.4s ${i * 0.08}s ease both` }} />
           ))}
         </div>
-        <div className="text-6xl mb-3" style={{ animation: 'pulse 1s infinite' }}>🏆</div>
+        <div className="text-6xl mb-3" style={reducedMotion ? undefined : { animation: 'pulse 1s infinite' }}>🏆</div>
         <h2 className="text-3xl font-black text-slate-900 tracking-tight mb-1">SALE CLOSED!</h2>
         <p className="text-blue-600 font-bold text-xl mb-1">{data.employeeName}</p>
         <p className="text-slate-500 text-sm mb-4">
@@ -71,9 +79,11 @@ const CelebrationOverlay: React.FC<{ data: CelebrationData; onClose: () => void 
           <Zap className="h-4 w-4 text-green-500 shrink-0" />
           <span className="text-green-700 text-sm font-semibold">Keep the momentum going! 🚀</span>
         </div>
-        <div className="mt-4 h-1 bg-slate-100 rounded-full overflow-hidden">
-          <div className="h-full bg-blue-400 rounded-full" style={{ animation: 'shrink 6s linear forwards' }} />
-        </div>
+        {!reducedMotion && (
+          <div className="mt-4 h-1 bg-slate-100 rounded-full overflow-hidden">
+            <div className="h-full bg-blue-400 rounded-full" style={{ animation: 'shrink 6s linear forwards' }} />
+          </div>
+        )}
       </div>
       <style>{`
         @keyframes bounceIn {

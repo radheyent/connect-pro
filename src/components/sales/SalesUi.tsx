@@ -73,17 +73,29 @@ export const StatusBadge: React.FC<{ status: 'Confirm' | 'Cancel' | 'Pending' }>
 /** Money cell — right aligned, tabular numbers.
     Expense and Credit are always >= 0 (Dr/Cr are separate, no
     negative amounts in Sales), so there is no red-negative
-    styling — old -100 rows are converted to 100 on upload /
-    in the migration (see SALES_SETUP.md). The value is still
-    clamped with Math.abs as a safety net. */
+    styling for normal values — old -100 rows are converted to
+    100 on upload / in the migration (see SALES_SETUP.md).
+    C-S14: but a negative must never be silently shown as
+    positive. If one ever reaches the UI (old row, direct SQL),
+    it is flagged in red with a warning instead of absoluting it. */
 export const MoneyCell: React.FC<{ value: number | null | undefined; className?: string }> = ({
   value,
   className = '',
 }) => {
-  const n = Math.abs(Number(value || 0));
+  const raw = Number(value || 0);
+  if (raw < 0) {
+    return (
+      <span
+        className={`tabular-nums font-bold text-red-600 dark:text-red-400 ${className}`}
+        title="⚠️ Negative amount in the data — this should not happen. Please check this row."
+      >
+        ⚠️ -₹{Math.abs(raw).toFixed(0)}
+      </span>
+    );
+  }
   return (
     <span className={`tabular-nums font-bold ${className}`}>
-      ₹{n.toFixed(0)}
+      ₹{raw.toFixed(0)}
     </span>
   );
 };
