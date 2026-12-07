@@ -202,6 +202,12 @@ const EmployeeLeadsPage: React.FC = () => {
 
   const handleUpdateStatus = async () => {
     if (!activeLead) return;
+    // B-F30: the "call first" gate lived only in the button handlers — enforce
+    // it here too, so a Fresh lead can never be saved without a call, however
+    // this function is reached.
+    if (!canUpdateStatus(activeLead)) {
+      toast.error('📞 Please make a call first to update the status'); return;
+    }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }

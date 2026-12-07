@@ -110,7 +110,7 @@ const MyConveyancePage: React.FC = () => {
   const [showFilters, setShowFilters] = useState(false);
 
   // ── Summary for the SELECTED period ─────────────────────
-  const [summary, setSummary] = useState({ totalKm: 0, totalConv: 0, totalCred: 0, usedBudget: 0 });
+  const [summary, setSummary] = useState({ totalKm: 0, totalConv: 0, totalCred: 0, pendingConv: 0, rejectedConv: 0, usedBudget: 0 });
   // ── Budget usage for the CURRENT month (submit validation) ──
   const [currentMonthUsed, setCurrentMonthUsed] = useState(0);
 
@@ -207,10 +207,17 @@ const MyConveyancePage: React.FC = () => {
         const [{ data }, { data: empData }] = await Promise.all([s, e]);
         const rows = data || [];
         const approved = rows.filter((e: any) => e.status === 'approved');
+        // B-F21: pending/rejected money was invisible in the summary — expose
+        // it alongside the approved totals (conveyance only; credit is money
+        // in, not spend, so it is not part of pending/rejected here).
+        const pending = rows.filter((e: any) => e.status === 'pending');
+        const rejected = rows.filter((e: any) => e.status === 'rejected');
         return {
           totalKm: approved.reduce((a: number, e: any) => a + (Number(e.kilometres) || 0), 0),
           totalConv: approved.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
           totalCred: approved.reduce((a: number, e: any) => a + (Number(e.credit_total) || 0), 0),
+          pendingConv: pending.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
+          rejectedConv: rejected.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
           usedBudget: totalBudgetUsage(rows, empData || []),
         };
       };
@@ -487,6 +494,12 @@ const MyConveyancePage: React.FC = () => {
         ))}
       </div>
 
+      {/* B-F21: pending / rejected money for the selected period — the
+          summary cards above count approved rows only. */}
+      <p className="text-xs text-slate-500 -mt-1">
+        Pending ₹{summary.pendingConv.toFixed(0)} · Rejected ₹{summary.rejectedConv.toFixed(0)} ({periodLabel})
+      </p>
+
       {/* Search + Filters toggle */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
@@ -517,6 +530,11 @@ const MyConveyancePage: React.FC = () => {
         </Button>
         <span className="text-xs text-slate-400 ml-auto">{total} entries · Page {page} of {totalPages}</span>
       </div>
+      {/* B-F21: the lead-name part of search only checks the latest 100
+          matching leads, so a very old lead may not be found this way. */}
+      <p className="text-[11px] text-slate-400 -mt-1">
+        Lead name search checks the latest 100 matching leads.
+      </p>
 
       {/* Filters panel */}
       {showFilters && (
