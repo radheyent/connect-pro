@@ -22,6 +22,30 @@ const normalizePhone = (raw: string): string => {
   return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
 };
 
+// B-F23: a real CSV parser — quoted fields may contain commas,
+// "" inside a quoted field is one quote, \r\n line endings.
+const parseCsvText = (text: string): string[][] => {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { cur += '"'; i++; }
+        else inQuotes = false;
+      } else cur += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ',') { row.push(cur); cur = ''; }
+    else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (c === '\r') { /* skip — \r\n line ending */ }
+    else cur += c;
+  }
+  if (cur !== '' || row.length > 0) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+};
+
 // B-F25: duplicate check — matches stored phones even if they were saved
 // with a country code or separators, by comparing normalised last-10 digits.
 const findDuplicatePhone = async (digits: string, excludeId?: string) => {
@@ -333,6 +357,27 @@ const LeadManagement: React.FC = () => {
   const [bulkInput,        setBulkInput]        = useState('');
   const [uploadFile,       setUploadFile]       = useState<File|null>(null);
   const [isUploading,      setIsUploading]      = useState(false);
+  // B-F23: upload preview — parsed rows with per-row issues, shown
+  // BEFORE anything is inserted, so duplicates / bad phones are
+  // seen first. Only rows with no issues are uploaded.
+  interface UploadPreviewRow {
+    name: string;
+    phone: string; // digits-normalised (10 digits when valid)
+    matching_number: string | null;
+    current_operator: string | null;
+    status: string;
+    notes: string | null;
+    important: boolean;
+    assigned_to: string | null;
+    issues: string[];
+    isDuplicate: boolean;
+  }
+  const [uploadPreview, setUploadPreview] = useState<UploadPreviewRow[] | null>(null);
+  const [uploadParsing, setUploadParsing] = useState(false);
+  const [uploadHeaderNote, setUploadHeaderNote] = useState('');
+  const uploadValidCount = useMemo(
+    () => (uploadPreview || []).filter((r) => r.name && r.phone.length === 10 && !r.isDuplicate).length,
+    [uploadPreview]);
   const [isDeleting,       setIsDeleting]       = useState(false);
 
   // Debounced search
@@ -545,41 +590,116 @@ const LeadManagement: React.FC = () => {
     finally { setIsDeleting(false); setBulkInput(''); setBulkStep(1); }
   };
 
-  // ── Upload ───────────────────────────────────────────────────────────────
+  // ── Upload (B-F23) ───────────────────────────────────────────────
+  // Two steps: 1) parse + preview — headers validated first, rows
+  // shown with duplicate-phone / bad-phone warnings; 2) insert
+  // ONLY the valid, non-duplicate rows. A name containing a comma
+  // no longer corrupts the row (quoted fields are parsed properly),
+  // and a wrong-header file fails loudly instead of producing
+  // empty rows that vanish silently.
+  const prepareUpload = async (file: File) => {
+    setUploadFile(file);
+    setUploadPreview(null);
+    setUploadHeaderNote('');
+    setUploadParsing(true);
+    try {
+      const text = await file.text();
+      const parsed = parseCsvText(text);
+      if (parsed.length < 2) { toast.error('File has no data rows'); return; }
+      const headers = parsed[0].map((h) => h.trim());
+      const lower = headers.map((h) => h.toLowerCase().replace(/\s+/g, ''));
+      const col = (name: string) => lower.indexOf(name.toLowerCase().replace(/\s+/g, ''));
+      const nameCol = col('Name');
+      const phoneCol = col('Phone');
+      if (nameCol === -1 || phoneCol === -1) {
+        const missing = [nameCol === -1 ? 'Name' : '', phoneCol === -1 ? 'Phone' : ''].filter(Boolean).join(' and ');
+        toast.error(`CSV must have Name and Phone columns (missing: ${missing})`);
+        setUploadHeaderNote(`Missing required column(s): ${missing}`);
+        return;
+      }
+      const known = ['name', 'phone', 'matchingnumber', 'currentoperator', 'status', 'notes', 'important', 'assignedto'];
+      const unknown = headers.filter((h) => !known.includes(h.toLowerCase().replace(/\s+/g, '')));
+      if (unknown.length) setUploadHeaderNote(`Ignored columns: ${unknown.join(', ')}`);
+      const empNameMap: Record<string, string> = {};
+      employees.forEach((e: any) => { if (e.name) empNameMap[e.name.trim().toLowerCase()] = e.id; });
+
+      const built: UploadPreviewRow[] = parsed.slice(1).map((vals) => {
+        const v = (c: number) => (c === -1 ? '' : (vals[c] || '').trim());
+        const phone = normalizePhone(v(phoneCol));
+        const issues: string[] = [];
+        if (!v(nameCol)) issues.push('Name is blank');
+        if (phone.length !== 10) issues.push(phone ? `Phone must be 10 digits (found ${phone.length})` : 'Phone is blank');
+        const assignedRaw = v(col('AssignedTo'));
+        if (assignedRaw && !empNameMap[assignedRaw.toLowerCase()]) issues.push(`AssignedTo "${assignedRaw}" not found — will upload unassigned`);
+        return {
+          name: v(nameCol),
+          phone,
+          matching_number: v(col('MatchingNumber')) || null,
+          current_operator: v(col('CurrentOperator')) || null,
+          status: v(col('Status')) || 'Fresh',
+          notes: v(col('Notes')) || null,
+          important: v(col('Important')).toLowerCase() === 'true',
+          assigned_to: assignedRaw ? (empNameMap[assignedRaw.toLowerCase()] || null) : null,
+          issues,
+          isDuplicate: false,
+        };
+      });
+
+      // Duplicates: same phone twice in the file, or already in leads.
+      // The DB check matches phones stored as plain 10 digits (the
+      // standard since B-F25) — batched .in(), never a full download.
+      const seen = new Set<string>();
+      built.forEach((r) => {
+        if (r.phone.length !== 10) return;
+        if (seen.has(r.phone)) { r.isDuplicate = true; r.issues.push('Duplicate phone in this file'); }
+        seen.add(r.phone);
+      });
+      const phones = [...new Set(built.filter((r) => r.phone.length === 10).map((r) => r.phone))];
+      const existingPhones = new Set<string>();
+      for (let i = 0; i < phones.length; i += 200) {
+        const chunk = phones.slice(i, i + 200);
+        const { data } = await supabase.from('leads').select('phone').in('phone', chunk);
+        (data || []).forEach((d: any) => existingPhones.add(normalizePhone(d.phone || '')));
+      }
+      built.forEach((r) => {
+        if (r.phone.length === 10 && existingPhones.has(r.phone) && !r.isDuplicate) {
+          r.isDuplicate = true;
+          r.issues.push('Phone already exists in leads');
+        }
+      });
+      setUploadPreview(built);
+    } catch (e: any) {
+      toast.error('Could not read file: ' + e.message);
+    } finally {
+      setUploadParsing(false);
+    }
+  };
+
   const handleUpload = async () => {
-    if (!uploadFile) return;
+    if (!uploadPreview) return;
+    const valid = uploadPreview.filter((r) => r.name && r.phone.length === 10 && !r.isDuplicate);
+    if (!valid.length) { toast.error('No valid rows to upload'); return; }
     setIsUploading(true);
     try {
-      const text = await uploadFile.text();
-      const lines = text.split('\n').filter(l => l.trim());
-      const headers = lines[0].split(',').map(h => h.trim());
-      const empNameMap: Record<string,string> = {};
-      employees.forEach((e:any) => { if (e.name) empNameMap[e.name.trim().toLowerCase()] = e.id; });
-
-      const rows = lines.slice(1).map(line => {
-        const vals = line.split(',').map(v => v.trim());
-        const row: any = {};
-        headers.forEach((h, i) => { row[h] = vals[i] || ''; });
-        const assignedRaw = (row['AssignedTo'] || row['Assigned To'] || '').trim().toLowerCase();
-        return {
-          name: row['Name'] || '',
-          phone: String(row['Phone'] || ''),
-          matching_number: row['MatchingNumber'] || null,
-          current_operator: row['CurrentOperator'] || null,
-          status: row['Status'] || 'Fresh',
-          notes: row['Notes'] || null,
-          important: row['Important']?.toLowerCase() === 'true',
-          created_date: new Date().toISOString(),
-          assigned_to: assignedRaw ? (empNameMap[assignedRaw] || null) : null,
-        };
-      }).filter(l => l.name && l.phone);
-
-      if (!rows.length) { toast.error('No valid leads found'); return; }
+      const rows = valid.map((r) => ({
+        name: r.name,
+        phone: r.phone,
+        matching_number: r.matching_number,
+        current_operator: r.current_operator,
+        status: r.status || 'Fresh',
+        notes: r.notes,
+        important: r.important,
+        created_date: new Date().toISOString(),
+        assigned_to: r.assigned_to,
+      }));
       const { error } = await supabase.from('leads').insert(rows);
       if (error) throw error;
-      toast.success(`${rows.length} leads uploaded`);
+      const skipped = uploadPreview.length - valid.length;
+      toast.success(`${rows.length} leads uploaded${skipped ? `, ${skipped} skipped (duplicate / invalid)` : ''}`);
       setIsUploadOpen(false);
       setUploadFile(null);
+      setUploadPreview(null);
+      setUploadHeaderNote('');
       fetchData();
     } catch (e: any) { toast.error('Upload failed: ' + e.message); }
     finally { setIsUploading(false); }
@@ -969,9 +1089,11 @@ const LeadManagement: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Upload */}
-      <Dialog open={isUploadOpen} onOpenChange={setIsUploadOpen}>
-        <DialogContent className="sm:max-w-[440px]">
+      {/* Upload — B-F23: file is parsed + previewed first (headers
+          validated, duplicate-phone / bad-phone rows flagged);
+          only the valid, non-duplicate rows are inserted. */}
+      <Dialog open={isUploadOpen} onOpenChange={(open) => { setIsUploadOpen(open); if (!open) { setUploadFile(null); setUploadPreview(null); setUploadHeaderNote(''); } }}>
+        <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle>Bulk Upload CSV</DialogTitle>
             <DialogDescription>Columns: Name, Phone, MatchingNumber, CurrentOperator, Status, Notes, Important, AssignedTo</DialogDescription>
@@ -981,16 +1103,51 @@ const LeadManagement: React.FC = () => {
               onClick={() => document.getElementById('csv-upload')?.click()}>
               <Upload className="h-8 w-8 text-slate-300 mx-auto mb-2" />
               <p className="text-sm text-slate-500">{uploadFile ? uploadFile.name : 'Click to select CSV'}</p>
-              <input id="csv-upload" type="file" className="hidden" accept=".csv" onChange={e => setUploadFile(e.target.files?.[0] || null)} />
+              <input id="csv-upload" type="file" className="hidden" accept=".csv" onChange={e => { const f = e.target.files?.[0]; if (f) prepareUpload(f); }} />
             </div>
             <button className="w-full text-xs text-blue-600 hover:underline flex items-center justify-center gap-1"
               onClick={() => { const b = new Blob(["Name,Phone,MatchingNumber,CurrentOperator,Status,Notes,Important,AssignedTo\n"],{type:'text/csv'}); const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='template.csv';a.click(); }}>
               <Download className="h-3 w-3" />Download Template
             </button>
+            {uploadParsing && <p className="text-xs text-slate-500 text-center">Checking file…</p>}
+            {uploadHeaderNote && <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{uploadHeaderNote}</p>}
+            {uploadPreview && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium">
+                  {uploadPreview.length} rows found — {uploadValidCount} will be uploaded
+                  {uploadPreview.length - uploadValidCount > 0 ? `, ${uploadPreview.length - uploadValidCount} will be skipped (duplicate / invalid)` : ''}
+                </p>
+                <div className="max-h-64 overflow-y-auto rounded-lg border">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-slate-50">
+                      <tr className="text-left text-slate-500 border-b">
+                        <th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Phone</th><th className="px-2 py-1.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {uploadPreview.slice(0, 10).map((r, i) => (
+                        <tr key={i} className={`border-b last:border-0 ${r.isDuplicate || r.issues.length ? 'bg-amber-50/60' : ''}`}>
+                          <td className="px-2 py-1.5">{r.name || '—'}</td>
+                          <td className="px-2 py-1.5 tabular-nums">{r.phone || '—'}</td>
+                          <td className="px-2 py-1.5">
+                            {r.issues.length === 0
+                              ? <span className="text-green-600">OK</span>
+                              : <span className="text-amber-700">{r.issues.join('; ')}</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {uploadPreview.length > 10 && <p className="text-[11px] text-slate-400 px-2 py-1">Showing first 10 of {uploadPreview.length} rows.</p>}
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setIsUploadOpen(false)}>Cancel</Button>
-            <Button onClick={handleUpload} disabled={!uploadFile || isUploading}>{isUploading ? 'Uploading...' : 'Upload'}</Button>
+            <Button onClick={handleUpload} disabled={!uploadPreview || uploadParsing || isUploading || uploadValidCount === 0}>
+              {isUploading ? 'Uploading...' : `Upload ${uploadPreview ? `${uploadValidCount} leads` : ''}`}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

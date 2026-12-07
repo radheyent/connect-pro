@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabaseSales, isSalesConfigured, deriveSaleStatus, todayLocal, type SalesRecord } from '@/lib/supabaseSales';
+import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,7 @@ import { format } from 'date-fns';
 import {
   ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, ArrowLeftRight, Sparkles, Repeat, RefreshCw, FileDown, X,
-  BellRing, Target, Wallet, Banknote,
+  BellRing, Target, Wallet, Banknote, AlertTriangle,
 } from 'lucide-react';
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats,
@@ -129,7 +130,10 @@ const FieldBoyClosedSalesView: React.FC = () => {
   // admin -> no filter (sees all — though admin never opens
   //   this view; kept so an admin testing the page sees all).
   // field boy -> closed_by IN my own names only. Nothing else
-  //   ever matches: no employee_id scoping lives in this file.
+  //   matches BY FULL NAME — but a shared FIRST name with
+  //   another field boy can match too (see the ambiguity warning
+  //   below); the real fix is closed_by_id (sales-closed-by-id.sql).
+  //   No employee_id scoping lives in this file.
   const scopeSalesQuery = useCallback(<T,>(query: T): T => {
     if (isAdmin) return query;
     return (query as any).in('closed_by', closedByNamesForMe);
@@ -137,15 +141,45 @@ const FieldBoyClosedSalesView: React.FC = () => {
 
   // Distinct Closed By names from MY rows only (scoped query —
   // in this view these are all my own names anyway).
+  // C-S12: page through ALL rows instead of .limit(1000).
   useEffect(() => {
     if (!isSalesConfigured || !user) return;
     (async () => {
-      const { data } = await scopeSalesQuery(
-        supabaseSales.from('sales_records').select('closed_by'),
-      ).not('closed_by', 'is', null).limit(1000);
-      setClosedByNames(Array.from(new Set((data || []).map((d: any) => String(d.closed_by).trim()).filter(Boolean))).sort());
+      const names = new Set<string>();
+      let from = 0;
+      for (;;) {
+        const { data } = await scopeSalesQuery(
+          supabaseSales.from('sales_records').select('closed_by'),
+        ).not('closed_by', 'is', null).range(from, from + 999);
+        (data || []).forEach((d: any) => { const n = String(d.closed_by).trim(); if (n) names.add(n); });
+        if ((data || []).length < 1000) break;
+        from += 1000;
+      }
+      setClosedByNames([...names].sort());
     })();
   }, [user, scopeSalesQuery]);
+
+  // ── C-S16 — first-name ambiguity warning ────────────────
+  // Closed By is matched BY NAME (full name + first name), so if
+  // another field boy shares my first name, his closed sales
+  // would match my first name too. Warn instead of silently
+  // mixing them. The real fix is closed_by_id (see
+  // sales-closed-by-id.sql — needs Ricky's go-ahead).
+  const [ambiguousFirstName, setAmbiguousFirstName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!profile?.name) return;
+    (async () => {
+      const { data } = await supabase.from('user_profiles').select('name').eq('role', 'field_boy');
+      const myFirst = profile.name.trim().split(/\s+/)[0]?.toLowerCase();
+      if (!myFirst) return;
+      const clash = (data || []).some((p: any) => {
+        const n = String(p.name || '').trim();
+        return n.toLowerCase() !== profile.name.trim().toLowerCase()
+          && n.split(/\s+/)[0]?.toLowerCase() === myFirst;
+      });
+      setAmbiguousFirstName(clash ? profile.name.trim().split(/\s+/)[0] : null);
+    })();
+  }, [profile?.name]);
 
   const fetchData = useCallback(async () => {
     if (!isSalesConfigured || !user) { setLoading(false); return; }
@@ -379,6 +413,17 @@ const FieldBoyClosedSalesView: React.FC = () => {
           </Button>
         }
       />
+      {/* C-S16 — another field boy shares my first name: the
+          first-name match above may include their closed sales. */}
+      {ambiguousFirstName && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-px" />
+          <span>
+            Another field boy shares your first name ("{ambiguousFirstName}") — sales closed by that first name may include their sales too.
+            Ask Admin to record full names in Closed By until the Closed By ID fix is done.
+          </span>
+        </div>
+      )}
 
       <SalesStats
         items={[

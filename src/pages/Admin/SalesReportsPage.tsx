@@ -13,7 +13,7 @@ import {
 import {
   currentMonth, monthRange, monthLabel,
   useSalesEmployees, useMonthStats, useIncentiveRates, MonthWiseSection,
-  fetchSummaryRows, aggregateSummary, fetchCollectionRows, groupCollectionByFb,
+  fetchPeriodSummary, fetchCollectionGroups,
   type PerEmpRow, type FbGroup,
 } from '@/components/sales/salesAdminShared';
 
@@ -77,8 +77,8 @@ const SalesReportsPage: React.FC = () => {
   useEffect(() => {
     if (!isSalesConfigured) { setPerEmpLoading(false); return; }
     setPerEmpLoading(true);
-    fetchSummaryRows(range)
-      .then((rows) => setPerEmp(aggregateSummary(rows).perEmp))
+    fetchPeriodSummary(range)
+      .then((period) => setPerEmp(period.perEmp))
       .catch((e: any) => toast.error('Failed to load per-employee totals: ' + e.message))
       .finally(() => setPerEmpLoading(false));
   }, [range]);
@@ -106,8 +106,8 @@ const SalesReportsPage: React.FC = () => {
   useEffect(() => {
     if (!isSalesConfigured) { setCollectionLoading(false); return; }
     setCollectionLoading(true);
-    fetchCollectionRows(range)
-      .then((rows) => setCollectionRows(groupCollectionByFb(rows)))
+    fetchCollectionGroups(range)
+      .then((groups) => setCollectionRows(groups))
       .catch((e: any) => toast.error('Failed to load Field Boy Collection: ' + e.message))
       .finally(() => setCollectionLoading(false));
   }, [range]);

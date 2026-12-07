@@ -111,9 +111,16 @@ const EmployeeLeadsPage: React.FC = () => {
       if (error) throw error;
       setLeads(data || []);
 
-      // Load called lead IDs from DB for this user (scoped to today for freshness)
+      // B-F28: the Called set was loading EVERY call ever (no date
+      // filter at all) despite the old comment claiming "scoped to
+      // today". Now it really is today's calls only — call_start_time
+      // from local midnight. Leads called on earlier days still show
+      // as called via lead.last_call_date (see the helper below).
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
       const { data: callData } = await supabase
-        .from('call_attempts').select('lead_id').eq('user_id', user.id);
+        .from('call_attempts').select('lead_id').eq('user_id', user.id)
+        .gte('call_start_time', todayStart.toISOString());
       if (callData) {
         setCalledLeadIds(new Set(callData.map((c: any) => c.lead_id)));
       }
