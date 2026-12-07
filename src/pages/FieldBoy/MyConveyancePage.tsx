@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+import { totalBudgetUsage } from '@/lib/budgetUsage';
 import {
   MapPin, IndianRupee, Plus, ChevronDown, ChevronUp, ChevronLeft, ChevronRight,
   Calculator, Car, AlertTriangle, Filter, Calendar, Search,
@@ -109,7 +110,7 @@ const MyConveyancePage: React.FC = () => {
   const [showFilters, setShowFilters] = useState(false);
 
   // ── Summary for the SELECTED period ─────────────────────
-  const [summary, setSummary] = useState({ totalKm: 0, totalConv: 0, totalCred: 0, usedBudget: 0 });
+  const [summary, setSummary] = useState({ totalKm: 0, totalConv: 0, totalCred: 0, pendingConv: 0, rejectedConv: 0, usedBudget: 0 });
   // ── Budget usage for the CURRENT month (submit validation) ──
   const [currentMonthUsed, setCurrentMonthUsed] = useState(0);
 
@@ -120,6 +121,9 @@ const MyConveyancePage: React.FC = () => {
   const [form,       setForm]       = useState(EMPTY_FORM);
   const [credit,     setCredit]     = useState(EMPTY_CREDIT);
   const [showCredit, setShowCredit] = useState(false);
+  // B-F20: was the amount last set by the KM auto-fill? A hand-edited
+  // amount must survive later KM changes.
+  const [amountAuto, setAmountAuto] = useState(true);
 
   const creditTotal = useMemo(() =>
     ['apartment_form', 'security_deposit', 'sim_charges', 'other_charges']
@@ -189,20 +193,32 @@ const MyConveyancePage: React.FC = () => {
       query = query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
       // ── Summary for selected period + current month (no pagination) ──
+      // D-E5: budget "used" is conveyance + employee-expenses, pending +
+      // approved, excluding collected credit — one definition everywhere.
       const summaryFor = async (r: [string, string] | null) => {
         let s = supabase.from('field_expenses')
           .select('kilometres,conveyance_amount,credit_total,status')
           .eq('field_boy_id', user.id);
         if (r) s = s.gte('expense_date', r[0]).lt('expense_date', r[1]);
-        const { data } = await s;
+        let e = supabase.from('employee_expenses')
+          .select('amount,status')
+          .eq('user_id', user.id);
+        if (r) e = e.gte('expense_date', r[0]).lt('expense_date', r[1]);
+        const [{ data }, { data: empData }] = await Promise.all([s, e]);
         const rows = data || [];
         const approved = rows.filter((e: any) => e.status === 'approved');
-        const forBudget = rows.filter((e: any) => e.status !== 'rejected');
+        // B-F21: pending/rejected money was invisible in the summary — expose
+        // it alongside the approved totals (conveyance only; credit is money
+        // in, not spend, so it is not part of pending/rejected here).
+        const pending = rows.filter((e: any) => e.status === 'pending');
+        const rejected = rows.filter((e: any) => e.status === 'rejected');
         return {
           totalKm: approved.reduce((a: number, e: any) => a + (Number(e.kilometres) || 0), 0),
           totalConv: approved.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
           totalCred: approved.reduce((a: number, e: any) => a + (Number(e.credit_total) || 0), 0),
-          usedBudget: forBudget.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
+          pendingConv: pending.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
+          rejectedConv: rejected.reduce((a: number, e: any) => a + (Number(e.conveyance_amount) || 0), 0),
+          usedBudget: totalBudgetUsage(rows, empData || []),
         };
       };
 
@@ -300,18 +316,33 @@ const MyConveyancePage: React.FC = () => {
   };
 
   // ── KM auto-fill ─────────────────────────────────────────
+  // B-F20: only auto-fill the amount when it is empty or was itself
+  // auto-filled — a hand-edited amount is never overwritten by a KM change.
   const handleKmChange = (val: string) => {
+    const auto = !form.conveyance_amount || amountAuto;
     setForm(p => ({
       ...p,
-      kilometres:        val,
-      conveyance_amount: val ? String(Math.round((parseFloat(val) || 0) * kmRate * 100) / 100) : '',
+      kilometres: val,
+      conveyance_amount: auto
+        ? (val ? String(Math.round((parseFloat(val) || 0) * kmRate * 100) / 100) : '')
+        : p.conveyance_amount,
     }));
+    // Only re-arm auto-fill when we actually auto-filled just now.
+    if (auto) setAmountAuto(true);
+  };
+
+  // Hand-editing the amount turns auto-fill off until the next KM change
+  // that finds the field empty.
+  const handleAmountChange = (val: string) => {
+    setForm(p => ({ ...p, conveyance_amount: val }));
+    setAmountAuto(false);
   };
 
   const resetAndClose = () => {
     setForm(EMPTY_FORM);
     setCredit(EMPTY_CREDIT);
     setShowCredit(false);
+    setAmountAuto(true);
     setIsAddOpen(false);
   };
 
@@ -320,6 +351,9 @@ const MyConveyancePage: React.FC = () => {
     if (!form.description.trim())              { toast.error('Description is required'); return; }
     if (!form.kilometres || parseFloat(form.kilometres) <= 0) { toast.error('Kilometres must be greater than 0'); return; }
     if (!form.conveyance_amount || parseFloat(form.conveyance_amount) < 0) { toast.error('Conveyance amount required'); return; }
+    // B-F20: no future-dated expenses (the date input also has max=today;
+    // this guard covers typed/pasted dates that bypass it).
+    if (form.expense_date > new Date().toISOString().split('T')[0]) { toast.error('Expense date cannot be in the future'); return; }
     if (showCredit && creditTotal === 0)        { toast.error('Enter at least one credit amount'); return; }
 
     const newAmount = parseFloat(form.conveyance_amount) || 0;
@@ -330,6 +364,28 @@ const MyConveyancePage: React.FC = () => {
       );
       return;
     }
+
+    // B-F18: server-side budget backstop — only if the RPC exists.
+    // Fail-soft: if check_conveyance_budget is not installed yet (or the
+    // call errors), the client-side check above has already run, so the
+    // submit proceeds exactly as before. Run the SQL in
+    // conveyance-budget-check.sql (repo root) to enable the backstop.
+    try {
+      const { data, error } = await supabase.rpc('check_conveyance_budget', {
+        p_user_id: user!.id,
+        p_amount: newAmount,
+        p_month: new Date().toISOString().slice(0, 7),
+      });
+      if (!error && data && (data as any).allowed === false) {
+        const used = Number((data as any).used ?? currentMonthUsed) || 0;
+        const limit = Number((data as any).limit ?? monthlyBudget) || 0;
+        toast.error(
+          `Expense limit exceeded. Your monthly budget is ₹${limit.toFixed(0)} and you have ₹${Math.max(0, limit - used).toFixed(0)} remaining. Please contact Admin.`,
+          { duration: 7000 }
+        );
+        return;
+      }
+    } catch { /* RPC not installed — client-side check already applied */ }
 
     setSaving(true);
     try {
@@ -438,6 +494,12 @@ const MyConveyancePage: React.FC = () => {
         ))}
       </div>
 
+      {/* B-F21: pending / rejected money for the selected period — the
+          summary cards above count approved rows only. */}
+      <p className="text-xs text-slate-500 -mt-1">
+        Pending ₹{summary.pendingConv.toFixed(0)} · Rejected ₹{summary.rejectedConv.toFixed(0)} ({periodLabel})
+      </p>
+
       {/* Search + Filters toggle */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
@@ -468,6 +530,11 @@ const MyConveyancePage: React.FC = () => {
         </Button>
         <span className="text-xs text-slate-400 ml-auto">{total} entries · Page {page} of {totalPages}</span>
       </div>
+      {/* B-F21: the lead-name part of search only checks the latest 100
+          matching leads, so a very old lead may not be found this way. */}
+      <p className="text-[11px] text-slate-400 -mt-1">
+        Lead name search checks the latest 100 matching leads.
+      </p>
 
       {/* Filters panel */}
       {showFilters && (
@@ -717,6 +784,7 @@ const MyConveyancePage: React.FC = () => {
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">Date *</label>
               <Input
                 type="date"
+                max={new Date().toISOString().split('T')[0]}
                 value={form.expense_date}
                 onChange={e => setForm(p => ({ ...p, expense_date: e.target.value }))}
               />
@@ -748,7 +816,7 @@ const MyConveyancePage: React.FC = () => {
                     placeholder="0.00"
                     className="pl-7"
                     value={form.conveyance_amount}
-                    onChange={e => setForm(p => ({ ...p, conveyance_amount: e.target.value }))}
+                    onChange={e => handleAmountChange(e.target.value)}
                   />
                 </div>
                 {form.kilometres && (

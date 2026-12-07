@@ -16,6 +16,7 @@ import { format } from 'date-fns';
 import { Plus, Trash2, Edit, Download, IndianRupee, AlertTriangle, Receipt } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { cn } from '@/lib/utils';
+import { totalBudgetUsage } from '@/lib/budgetUsage';
 
 // ── Employee-specific categories ─────────────────────────────────────────────
 const EXPENSE_CATS = [
@@ -87,6 +88,8 @@ const EmployeeExpensesPage: React.FC = () => {
   const { user } = useAuth();
 
   const [expenses,    setExpenses]    = useState<any[]>([]);
+  // This user's conveyance rows — part of the single budget definition (D-E5).
+  const [fieldExpenses, setFieldExpenses] = useState<any[]>([]);
   const [loading,     setLoading]     = useState(true);
   const [saving,      setSaving]      = useState(false);
   const [isAddOpen,   setIsAddOpen]   = useState(false);
@@ -105,7 +108,7 @@ const EmployeeExpensesPage: React.FC = () => {
     if (!user) return;
     setLoading(true);
     try {
-      const [expRes, budgetRes] = await Promise.all([
+      const [expRes, budgetRes, fieldRes] = await Promise.all([
         supabase
           .from('employee_expenses')
           .select('*')
@@ -116,10 +119,18 @@ const EmployeeExpensesPage: React.FC = () => {
           .select('monthly_limit, note')
           .eq('user_id', user.id)
           .maybeSingle(),
+        // D-E5: budget "used" also includes this user's conveyance
+        // (field_expenses) — same single definition everywhere.
+        supabase
+          .from('field_expenses')
+          .select('conveyance_amount,status,expense_date')
+          .eq('field_boy_id', user.id)
+          .order('expense_date', { ascending: false }),
       ]);
 
       if (expRes.error && expRes.error.code !== '42P01') throw expRes.error;
       setExpenses(expRes.data || []);
+      setFieldExpenses(fieldRes.data || []);
 
       if (budgetRes.data) {
         setMonthlyBudget(budgetRes.data.monthly_limit || null);
@@ -140,13 +151,16 @@ const EmployeeExpensesPage: React.FC = () => {
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   // ── Budget usage this month ───────────────────────────────────────────────
+  // D-E5: ONE definition everywhere — conveyance + employee-expenses,
+  // pending + approved, excluding collected credit. See src/lib/budgetUsage.ts.
   const thisMonth = new Date().toISOString().slice(0, 7);
 
   const usedBudget = useMemo(() =>
-    expenses
-      .filter(e => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth))
-      .reduce((s, e) => s + (Number(e.amount) || 0), 0),
-    [expenses, thisMonth]
+    totalBudgetUsage(
+      fieldExpenses.filter(e => e.expense_date?.startsWith(thisMonth)),
+      expenses.filter(e => e.expense_date?.startsWith(thisMonth)),
+    ),
+    [fieldExpenses, expenses, thisMonth]
   );
 
   const remaining     = monthlyBudget !== null ? monthlyBudget - usedBudget : null;

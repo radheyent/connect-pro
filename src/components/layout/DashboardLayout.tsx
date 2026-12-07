@@ -1,18 +1,35 @@
 import React from 'react';
-import CelebrationSystem, { RecentActivityPanel } from '@/components/CelebrationSystem';
+import ErrorBoundary from '@/components/ErrorBoundary';
+import CelebrationSystem, {
+  RecentActivityPanel,
+  fetchActivityItems,
+  getActivityItems,
+  startActivityRealtime,
+  stopActivityRealtime,
+  subscribeActivityItems,
+} from '@/components/CelebrationSystem';
+import { supabase } from '@/lib/supabase';
 import PWAInstallButton from '@/components/PWAInstallButton';
 import NotificationPrompt from '@/components/NotificationPrompt';
+import { maybeNotifySalesReminders } from '@/lib/pushNotifications';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   LayoutDashboard, Users, Share2, PhoneMissed,
   BarChart3, Database, LogOut, Menu, Sun, Moon,
   Bell, Wallet, Car, Receipt, ExternalLink, Truck, BookOpenText, IndianRupee, ChevronDown, CalendarClock,
-  CalendarCheck, FileText, FolderOpen, IdCard, Archive
+  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Search
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import {
+  applyTheme,
+  getInitialTheme,
+  hasSavedTheme,
+  onSystemThemeChange,
+  setTheme,
+} from '@/lib/theme';
 
 // ── Page title map ─────────────────────────────────────────────────────────
 const PAGE_TITLES: Record<string, string> = {
@@ -30,6 +47,11 @@ const PAGE_TITLES: Record<string, string> = {
   '/admin/expenses/field':     'Field Expenses',
   '/admin/expenses/ledger':    'Ledger',
   '/admin/expenses/budget':    'Employee Spend Limit',
+  '/admin/sales':             'Sales Dashboard',
+  '/admin/sales/upload':      'Upload Sales',
+  '/admin/sales/entry':       'Add Sale',
+  '/admin/sales/reports':     'Sales Reports',
+  '/admin/sales/follow-ups':  'Follow-ups',
   '/employee':                'My Dashboard',
   '/employee/leads':          'My Leads',
   '/employee/expenses':       'My Expenses',
@@ -37,8 +59,10 @@ const PAGE_TITLES: Record<string, string> = {
   '/employee/salary':         'My Salary Slips',
   '/employee/documents':      'My Documents',
   '/employee/profile':        'My Profile',
+  '/employee/sales':          'My Sales',
   '/field-boy':               'Field Closure Desk',
   '/field-boy/conveyance':    'My Conveyance',
+  '/field-boy/sales':         'My Closed Sales',
   '/announcements':           'Announcements',
 };
 
@@ -54,16 +78,111 @@ const getPageTitle = (pathname: string): string => {
 const DashboardLayout: React.FC = () => {
   const [showActivity, setShowActivity] = React.useState(false);
   const [isMobileOpen, setIsMobileOpen] = React.useState(false);
-  const [isDarkMode, setIsDarkMode] = React.useState(() =>
-    typeof window !== 'undefined' && (
-      localStorage.getItem('cp-dark') === '1' ||
-      document.documentElement.classList.contains('dark')
-    )
-  );
-  const { profile, signOut } = useAuth();
+  // A-F13: single theme helper — saved choice wins, otherwise the OS
+  // prefers-color-scheme decides (see src/lib/theme.ts).
+  const [isDarkMode, setIsDarkMode] = React.useState(() => getInitialTheme());
+  const { user, profile, signOut } = useAuth();
   const location  = useLocation();
   const navigate  = useNavigate();
   const activityRef = React.useRef<HTMLDivElement>(null);
+  const remindedRef = React.useRef(false);
+
+  // ── A-F12: honest "Live" pill ─────────────────────────────────────────────
+  // Green "Live" only when the browser is online AND the Supabase realtime
+  // socket is actually up. The socket is measured with a bare channel
+  // (no DB bindings, no backend query): its SUBSCRIBED status proves the
+  // realtime connection; anything else means it is down / reconnecting.
+  const [isOnline, setIsOnline] = React.useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [realtimeUp, setRealtimeUp] = React.useState(false);
+
+  React.useEffect(() => {
+    const goOnline  = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const ch = supabase.channel('layout-live')
+      .subscribe((status) => setRealtimeUp(status === 'SUBSCRIBED'));
+    return () => { supabase.removeChannel(ch); };
+  }, []);
+
+  const isLive = isOnline && realtimeUp;
+
+  // ── A-F12: bell dot from a real unread count ──────────────────────────────
+  // Unread source = the same Recent Activity list the bell dropdown shows
+  // (shared via CelebrationSystem: same 30s cache, same realtime refresh).
+  // An item is unread until the dropdown is opened; opening marks every
+  // item currently shown as seen (ids persist in localStorage, capped at
+  // 200, so a reload doesn't re-dot old items — only genuinely new ones
+  // do). No backend / read_at column involved.
+  const SEEN_ACTIVITY_KEY = 'cp-activity-seen';
+  const [activityItems, setActivityItems] = React.useState(() => getActivityItems());
+  const [seenActivityIds, setSeenActivityIds] = React.useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(SEEN_ACTIVITY_KEY);
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch { return new Set<string>(); }
+  });
+
+  React.useEffect(() => {
+    if (!user || !profile) {
+      stopActivityRealtime();
+      setActivityItems([]);
+      return;
+    }
+    startActivityRealtime(user, profile);
+    const unsubscribe = subscribeActivityItems(setActivityItems);
+    // Load once per login so the dot reflects real activity even before
+    // the dropdown is ever opened; the panel reuses this same cache, so
+    // opening the bell costs no extra query within 30s.
+    fetchActivityItems(user, profile).then(setActivityItems);
+    return () => { unsubscribe(); };
+  }, [user?.id, profile?.id]); // eslint-disable-line
+
+  const markActivitySeen = React.useCallback(() => {
+    const unseen = activityItems.filter((i) => !seenActivityIds.has(i.id));
+    if (!unseen.length) return;
+    const next = new Set(seenActivityIds);
+    unseen.forEach((i) => next.add(i.id));
+    setSeenActivityIds(next);
+    try {
+      localStorage.setItem(SEEN_ACTIVITY_KEY, JSON.stringify([...next].slice(-200)));
+    } catch { /* storage unavailable — seen state just won't survive reload */ }
+  }, [activityItems, seenActivityIds]);
+
+  // Clear on open — including items that arrive while the dropdown is open,
+  // since the user is looking at the list.
+  React.useEffect(() => {
+    if (showActivity) markActivitySeen();
+  }, [showActivity, activityItems, markActivitySeen]);
+
+  const unreadCount = React.useMemo(
+    () => activityItems.filter((i) => !seenActivityIds.has(i.id)).length,
+    [activityItems, seenActivityIds]
+  );
+
+  // Once per login: one native reminder if the user has Pending follow-ups
+  // due today (or overdue). Works without a push server. See NOTIFICATIONS.md.
+  React.useEffect(() => {
+    if (!user || !profile || remindedRef.current) return;
+    remindedRef.current = true;
+    const names = profile.name ? [profile.name, profile.name.split(' ')[0]] : undefined;
+    maybeNotifySalesReminders({
+      userId: user.id,
+      isAdmin: profile.role === 'admin',
+      closedByNames: profile.role === 'field_boy' ? names : undefined,
+      followUpsUrl:
+        profile.role === 'admin' ? '/admin/sales/follow-ups' :
+        profile.role === 'field_boy' ? '/field-boy/sales' : '/employee/sales',
+    });
+  }, [user, profile]);
 
   const pageTitle = React.useMemo(() => getPageTitle(location.pathname), [location.pathname]);
 
@@ -74,16 +193,21 @@ const DashboardLayout: React.FC = () => {
   const toggleDarkMode = () => {
     const next = !isDarkMode;
     setIsDarkMode(next);
-    document.documentElement.classList.toggle('dark', next);
-    localStorage.setItem('cp-dark', next ? '1' : '0');
+    setTheme(next); // applies the 'dark' class + saves the explicit choice
   };
 
+  // A-F13: one place keeps the 'dark' class in sync with state — mount,
+  // toggle and OS change all flow through applyTheme in src/lib/theme.ts.
+  // (Replaces the old second effect that re-applied only a saved '1'.)
   React.useEffect(() => {
-    const saved = localStorage.getItem('cp-dark');
-    if (saved === '1' && !document.documentElement.classList.contains('dark')) {
-      document.documentElement.classList.add('dark');
-      setIsDarkMode(true);
-    }
+    applyTheme(isDarkMode);
+  }, [isDarkMode]);
+
+  // A-F13: follow the OS theme while the user has no saved choice. Once
+  // they toggle, their explicit choice wins (the helper also guards this).
+  React.useEffect(() => {
+    if (hasSavedTheme()) return;
+    return onSystemThemeChange((dark) => setIsDarkMode(dark));
   }, []);
 
   React.useEffect(() => {
@@ -117,6 +241,10 @@ const DashboardLayout: React.FC = () => {
       { name: 'Follow-ups',     path: '/admin/followups',    icon: CalendarClock,   roles: ['admin'] },
       { name: 'Fake Calls',     path: '/admin/fake-calls',   icon: PhoneMissed,     roles: ['admin'] },
       { name: 'Reports',        path: '/admin/reports',      icon: BarChart3,       roles: ['admin'] },
+      // One Sales entry only — Add Sale, Upload Sales, Reports
+      // and Follow-ups live inside the Sales page as tabs
+      // (SalesTabs in SalesUi).
+      { name: 'Sales',          path: '/admin/sales',        icon: BarChart3,       roles: ['admin'] },
       { name: 'Expenses', path: '/admin/expenses', icon: Wallet, roles: ['admin'], children: [
           { name: 'Store Expenses', path: '/admin/expenses/store', icon: Wallet },
           { name: 'Field Expenses', path: '/admin/expenses/field', icon: Truck },
@@ -131,14 +259,56 @@ const DashboardLayout: React.FC = () => {
       { name: 'My Salary',      path: '/employee/salary',    icon: FileText,        roles: ['employee'] },
       { name: 'My Documents',   path: '/employee/documents', icon: FolderOpen,      roles: ['employee'] },
       { name: 'My Profile',     path: '/employee/profile',   icon: IdCard,          roles: ['employee'] },
+      { name: 'My Sales',       path: '/employee/sales',     icon: BarChart3,       roles: ['employee'] },
       // ── Field Boy ──
       { name: 'My Conveyance',  path: '/field-boy/conveyance', icon: Car,           roles: ['field_boy'] },
+      { name: 'My Closed Sales', path: '/field-boy/sales',    icon: BarChart3,       roles: ['field_boy'] },
       // ── Shared ──
       { name: 'Announcements',  path: '/announcements',      icon: Bell,            roles: ['admin','employee','field_boy'] },
     ];
 
     return all.filter(item => item.roles.includes(role));
   }, [profile?.role]);
+
+  // ── A-F15: command palette (Ctrl+K) — jump to any page you can see ──
+  // Entries are flattened from the role-filtered navItems above, so each
+  // role only sees its own pages. Parent items with children (Expenses)
+  // contribute their children, not the parent path (an expander, not a page).
+  const [isPaletteOpen, setIsPaletteOpen] = React.useState(false);
+  const [paletteQuery, setPaletteQuery] = React.useState('');
+
+  const paletteEntries = React.useMemo(() => {
+    const entries: { name: string; path: string; icon: any; group: string }[] = [];
+    navItems.forEach((item: any) => {
+      if (item.children) {
+        item.children.forEach((c: any) => entries.push({ name: c.name, path: c.path, icon: c.icon, group: item.name }));
+      } else {
+        entries.push({ name: item.name, path: item.path, icon: item.icon, group: '' });
+      }
+    });
+    return entries;
+  }, [navItems]);
+
+  const paletteResults = React.useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return paletteEntries;
+    return paletteEntries.filter(e =>
+      e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q) || e.group.toLowerCase().includes(q));
+  }, [paletteQuery, paletteEntries]);
+
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteQuery('');
+        setIsPaletteOpen(v => !v);
+      } else if (e.key === 'Escape') {
+        setIsPaletteOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   const handleSignOut = async () => { await signOut(); navigate('/login'); };
 
@@ -148,9 +318,7 @@ const DashboardLayout: React.FC = () => {
       <div className="flex flex-col h-full bg-slate-900 text-white">
         {/* Logo */}
         <div className="p-6 flex items-center gap-3 border-b border-slate-800">
-          <div className="w-8 h-8 bg-blue-600 rounded flex items-center justify-center font-bold text-lg text-white">
-            C+
-          </div>
+          <img src="/icon.svg" alt="Connect Pro" className="w-10 h-10 rounded-lg object-cover" />
           <span className="text-xl font-bold tracking-tight">Connect Pro</span>
         </div>
 
@@ -278,12 +446,12 @@ const DashboardLayout: React.FC = () => {
 
   return (
     <div className={cn(
-      'flex h-screen overflow-hidden font-sans transition-colors duration-200',
+      'flex h-screen overflow-hidden font-sans transition-colors duration-200 dark-ambient',
       'bg-slate-50 text-slate-900',
       'dark:bg-slate-950 dark:text-slate-100'
     )}>
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 bg-slate-900 shrink-0">
+      <aside className="hidden lg:block w-64 bg-slate-900 dark:bg-slate-900/70 dark:backdrop-blur-xl shrink-0">
         <SidebarContent />
       </aside>
 
@@ -294,7 +462,7 @@ const DashboardLayout: React.FC = () => {
         <header className={cn(
           'h-14 sm:h-16 shrink-0 flex items-center justify-between px-3 sm:px-6 z-20 shadow-sm border-b transition-colors',
           'bg-white border-slate-200',
-          'dark:bg-slate-900 dark:border-slate-800'
+          'dark:bg-slate-900/75 dark:backdrop-blur-xl dark:border-slate-800'
         )}>
           {/* Left side */}
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -306,7 +474,7 @@ const DashboardLayout: React.FC = () => {
                   <Menu className="h-5 w-5" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="p-0 w-64 bg-slate-900 border-none">
+              <SheetContent side="left" className="p-0 w-64 bg-slate-900 dark:bg-slate-900/85 dark:backdrop-blur-xl border-none">
                 <SidebarContent onNavClick={() => setIsMobileOpen(false)} />
               </SheetContent>
             </Sheet>
@@ -315,13 +483,35 @@ const DashboardLayout: React.FC = () => {
             <h1 className="text-sm sm:text-lg font-bold truncate dark:text-white">
               {pageTitle}
             </h1>
-            <span className="hidden sm:inline-flex px-2 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-[10px] font-bold rounded uppercase shrink-0">
-              Live
-            </span>
+            {isLive ? (
+              <span className="hidden sm:inline-flex px-2 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-[10px] font-bold rounded uppercase shrink-0">
+                Live
+              </span>
+            ) : (
+              <span
+                className="hidden sm:inline-flex px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 text-[10px] font-bold rounded uppercase shrink-0"
+                title="You're offline or the live connection is down"
+              >
+                Offline
+              </span>
+            )}
           </div>
 
           {/* Right side */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Command palette (Ctrl+K) */}
+            <button
+              onClick={() => { setPaletteQuery(''); setIsPaletteOpen(true); }}
+              title="Search pages (Ctrl+K)"
+              className={cn(
+                'p-2 rounded-lg transition-colors',
+                'text-slate-500 hover:bg-slate-100 hover:text-slate-700',
+                'dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+              )}
+            >
+              <Search className="h-4 w-4 sm:h-5 sm:w-5" />
+            </button>
+
             {/* Dark mode */}
             <button
               onClick={toggleDarkMode}
@@ -343,6 +533,7 @@ const DashboardLayout: React.FC = () => {
             <div className="relative" ref={activityRef}>
               <button
                 onClick={() => setShowActivity(v => !v)}
+                title={unreadCount > 0 ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}` : 'Recent activity'}
                 className={cn(
                   'p-2 rounded-lg border transition-colors relative',
                   'bg-white border-slate-200 text-slate-500 hover:bg-slate-50',
@@ -351,19 +542,20 @@ const DashboardLayout: React.FC = () => {
                 )}
               >
                 <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
-                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-green-500 rounded-full border border-white dark:border-slate-900 animate-pulse" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-green-500 rounded-full border border-white dark:border-slate-900 animate-pulse" />
+                )}
               </button>
 
               {/* Activity dropdown */}
               {showActivity && (
                 <div
                   className={cn(
-                    'absolute top-11 w-80 rounded-2xl shadow-2xl z-50 overflow-hidden border',
-                    'right-0',
+                    // A-F33: proper responsive width — no inline maxWidth patch.
+                    'absolute top-11 right-0 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl shadow-2xl z-50 overflow-hidden border',
                     'bg-white border-slate-200',
-                    'dark:bg-slate-900 dark:border-slate-700'
+                    'dark:bg-slate-900/85 dark:backdrop-blur-xl dark:border-slate-700'
                   )}
-                  style={{ maxWidth: 'calc(100vw - 24px)' }}
                 >
                   <div className={cn(
                     'flex items-center justify-between px-4 py-3 border-b',
@@ -379,7 +571,7 @@ const DashboardLayout: React.FC = () => {
                     </button>
                   </div>
                   <div className="p-3 dark:bg-slate-900">
-                    <RecentActivityPanel />
+                    <RecentActivityPanel onNavigate={() => setShowActivity(false)} />
                   </div>
                 </div>
               )}
@@ -391,11 +583,49 @@ const DashboardLayout: React.FC = () => {
         <main className={cn(
           'flex-1 overflow-y-auto p-3 sm:p-6 transition-colors',
           'bg-slate-50/50',
-          'dark:bg-slate-950'
+          'dark:bg-slate-950/70'
         )}>
-          <Outlet />
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
+
+      {/* Command palette overlay */}
+      {isPaletteOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4" onClick={() => setIsPaletteOpen(false)}>
+          <div className="absolute inset-0 bg-black/50" />
+          <div className="relative w-full max-w-md rounded-2xl shadow-2xl border bg-white border-slate-200 dark:bg-slate-900/85 dark:backdrop-blur-xl dark:border-slate-700 overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-700">
+              <Search className="h-4 w-4 text-slate-400 shrink-0" />
+              <input
+                autoFocus
+                value={paletteQuery}
+                onChange={e => setPaletteQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && paletteResults[0]) { navigate(paletteResults[0].path); setIsPaletteOpen(false); } }}
+                placeholder="Search pages… (Ctrl+K)"
+                className="flex-1 bg-transparent outline-none text-sm dark:text-white placeholder:text-slate-400"
+              />
+              <button onClick={() => setIsPaletteOpen(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 text-lg leading-none">&times;</button>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2">
+              {paletteResults.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-6">No pages match “{paletteQuery}”.</p>
+              ) : paletteResults.map(entry => {
+                const Icon = entry.icon;
+                return (
+                  <button key={entry.path} onClick={() => { navigate(entry.path); setIsPaletteOpen(false); }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-left hover:bg-slate-100 dark:hover:bg-slate-800 dark:text-slate-200">
+                    <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="flex-1 truncate">{entry.name}</span>
+                    {entry.group && <span className="text-[11px] text-slate-400">{entry.group}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <CelebrationSystem />
       <NotificationPrompt />

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { totalBudgetUsage } from '@/lib/budgetUsage';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { CheckCircle, XCircle, Trash2, Edit, Download, Plus, Settings, TrendingUp, TrendingDown, IndianRupee, Users, ShieldAlert, Upload, FileUp, AlertCircle, CheckCircle2, Search, LayoutDashboard, Clock3, Car, Building2, Wallet, FileSpreadsheet, BookOpenText, Sparkles } from 'lucide-react';
@@ -368,16 +369,19 @@ const ExpensesPage: React.FC = () => {
   }, [ledger]);
 
   // ── Per-employee budget usage this month ───────────────────────────────────
+  // D-E5: ONE definition everywhere — conveyance + employee-expenses,
+  // pending + approved, excluding collected credit. See src/lib/budgetUsage.ts.
   const empBudgetUsage = useMemo(() => {
     const usage: Record<string, number> = {};
-    fieldExp
-      .filter(e => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth))
-      .forEach(e => {
-        const id = e.field_boy_id;
-        usage[id] = (usage[id] || 0) + (Number(e.conveyance_amount) || 0);
-      });
+    const ids = new Set([...fieldExp.map(e => e.field_boy_id), ...empExp.map(e => e.user_id)]);
+    ids.forEach(id => {
+      usage[id] = totalBudgetUsage(
+        fieldExp.filter(e => e.field_boy_id === id && e.expense_date?.startsWith(thisMonth)),
+        empExp.filter(e => e.user_id === id && e.expense_date?.startsWith(thisMonth)),
+      );
+    });
     return usage;
-  }, [fieldExp, thisMonth]);
+  }, [fieldExp, empExp, thisMonth]);
 
   // ── Save budget for employee ───────────────────────────────────────────────
   const saveBudget = async (empId: string) => {

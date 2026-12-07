@@ -11,8 +11,47 @@ import { Plus, Upload, Download, Search, UserPlus, Trash2, Edit, Info, Clock, X,
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import StatusSelect from '@/components/StatusSelect';
 
 const PAGE_SIZE = 50;
+
+// B-F25: phones are stored as plain 10-digit numbers. Normalise user input
+// (strip spaces/dashes, drop a leading 91 country code) before validating.
+const normalizePhone = (raw: string): string => {
+  const digits = (raw || '').replace(/\D/g, '');
+  return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+};
+
+// B-F23: a real CSV parser — quoted fields may contain commas,
+// "" inside a quoted field is one quote, \r\n line endings.
+const parseCsvText = (text: string): string[][] => {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { cur += '"'; i++; }
+        else inQuotes = false;
+      } else cur += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ',') { row.push(cur); cur = ''; }
+    else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (c === '\r') { /* skip — \r\n line ending */ }
+    else cur += c;
+  }
+  if (cur !== '' || row.length > 0) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+};
+
+// B-F25: duplicate check — matches stored phones even if they were saved
+// with a country code or separators, by comparing normalised last-10 digits.
+const findDuplicatePhone = async (digits: string, excludeId?: string) => {
+  const { data } = await supabase.from('leads').select('id,name,phone,status').ilike('phone', `%${digits}%`).limit(5);
+  return (data || []).find((r: any) => r.id !== excludeId && normalizePhone(r.phone || '') === digits) || null;
+};
 
 const STATUS_COLORS: Record<string, string> = {
   'Fresh':          'bg-sky-100 text-sky-700',
@@ -24,22 +63,32 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const TABS = ['All','Fresh','Not Connected','Interested','Not Interested','Follow-up','Complete'] as const;
-const ALL_STATUSES = ['Fresh','Not Connected','Not Interested','Interested','Follow-up','Complete'];
 
 // ── Isolated Add Lead Form (no re-render of parent table) ────────────────────
 const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: () => void }> = ({ employees, onClose, onSuccess }) => {
   const [form, setForm] = useState({ name:'', phone:'', matching_number:'', current_operator:'', important: false, assigned_to: '' });
   const [saving, setSaving] = useState(false);
+  // B-F25: duplicate-phone warning (not a block) — the admin can still save
+  // after ticking "Save anyway".
+  const [dupWarning, setDupWarning] = useState<any>(null);
+  const [saveAnyway, setSaveAnyway] = useState(false);
 
   const set = (k: string, v: any) => setForm(p => ({ ...p, [k]: v }));
 
   const handleAdd = async () => {
     if (!form.name.trim() || !form.phone.trim()) { toast.error('Name and Phone required'); return; }
+    // B-F25: 10-digit validation on the normalised number.
+    const digits = normalizePhone(form.phone);
+    if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
+    if (!saveAnyway) {
+      const dup = await findDuplicatePhone(digits);
+      if (dup) { setDupWarning(dup); return; }
+    }
     setSaving(true);
     try {
       const { error } = await supabase.from('leads').insert([{
         name: form.name.trim(),
-        phone: form.phone.trim(),
+        phone: digits,
         matching_number: form.matching_number || null,
         current_operator: form.current_operator || null,
         important: form.important,
@@ -62,7 +111,7 @@ const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: 
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Name *</label>
           <Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Customer name" autoFocus /></div>
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Phone *</label>
-          <Input value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="Phone number" /></div>
+          <Input value={form.phone} onChange={e => { set('phone', e.target.value); setDupWarning(null); setSaveAnyway(false); }} placeholder="10-digit mobile number" /></div>
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Matching Number</label>
           <Input value={form.matching_number} onChange={e => set('matching_number', e.target.value)} /></div>
         <div><label className="text-xs font-medium text-slate-600 mb-1 block">Operator</label>
@@ -80,6 +129,15 @@ const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: 
           <label htmlFor="imp" className="text-sm text-slate-700">Mark as Important</label>
         </div>
       </div>
+      {dupWarning && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-2">
+          <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" /> This phone already exists: {dupWarning.name} ({dupWarning.phone}) — {dupWarning.status || 'Fresh'}</p>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <Checkbox checked={saveAnyway} onCheckedChange={v => setSaveAnyway(!!v)} />
+            <span>Save anyway — create a duplicate lead</span>
+          </label>
+        </div>
+      )}
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
         <Button onClick={handleAdd} disabled={saving}>{saving ? 'Adding...' : 'Add Lead'}</Button>
@@ -98,7 +156,40 @@ const AddLeadForm: React.FC<{ employees: any[]; onClose: () => void; onSuccess: 
 interface DraftLead {
   name: string; phone: string; current_operator: string; matching_number: string;
   notes: string; assigned_to: string; matched: boolean;
+  // B-F24: phoneValid = 10 digits after normalisation; matchNote explains
+  // how the employee was found ("fuzzy") so the admin can double-check it.
+  phoneValid: boolean; matchNote: string;
 }
+
+// Name matching that tolerates spaces/punctuation differences:
+// "Manisha 1" == "Manisha1", "manisha josrotia" finds "Manisha Josrotia".
+const normName = (s: string) => (s || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Exact match first; then a contains match — but ONLY when exactly one
+// candidate matches, so "Manisha" never silently picks Manisha 1 over
+// Manisha 2 (ambiguous names stay unmatched for the admin to pick).
+const findEmployee = (typed: string, employees: any[]): { emp: any | null; fuzzy: boolean } => {
+  const t = normName(typed);
+  if (!t) return { emp: null, fuzzy: false };
+  const exact = employees.find(e => normName(e.name || '') === t);
+  if (exact) return { emp: exact, fuzzy: false };
+  if (t.length < 3) return { emp: null, fuzzy: false };
+  const contains = employees.filter(e => {
+    const n = normName(e.name || '');
+    return n.includes(t) || t.includes(n);
+  });
+  if (contains.length === 1) return { emp: contains[0], fuzzy: true };
+  return { emp: null, fuzzy: false };
+};
+
+// Strip country code / trunk prefix so "919876543210" and "09876543210"
+// both become the 10-digit number. Valid only when exactly 10 digits remain.
+const normPhone = (raw: string) => {
+  let d = raw.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return d;
+};
 
 const parsePasteBlock = (text: string, employees: any[]): { drafts: DraftLead[]; leftover: number } => {
   const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
@@ -111,7 +202,8 @@ const parsePasteBlock = (text: string, employees: any[]): { drafts: DraftLead[];
     const name = nameLine.replace(/^(customer\s*name|cust\s*name|full\s*name|name)\s*[:\-]?\s*/i, '').trim();
 
     // Phone: any label (PH, Phone, Mobile, No.) is just letters — stripping all non-digits handles it either way
-    const phone = phoneLine.replace(/\D/g, '');
+    const phone = normPhone(phoneLine);
+    const phoneValid = /^\d{10}$/.test(phone);
 
     // Operator line: first word is the operator; the LAST run of 6+ digits is the matching number.
     // Filler words in between (port / ported / priped / any typo) are ignored automatically.
@@ -120,10 +212,12 @@ const parsePasteBlock = (text: string, employees: any[]): { drafts: DraftLead[];
     const numMatches = opLine.match(/\d{6,}/g);
     const matchingNumber = numMatches ? numMatches[numMatches.length - 1] : '';
 
-    const emp = employees.find(e => e.name?.trim().toLowerCase() === empLine.trim().toLowerCase());
+    const { emp, fuzzy } = findEmployee(empLine, employees);
     drafts.push({
       name, phone, current_operator: operator, matching_number: matchingNumber,
       notes: notesLine, assigned_to: emp?.id || '', matched: !!emp,
+      phoneValid,
+      matchNote: emp && fuzzy ? `Matched "${emp.name}" (fuzzy — please check)` : '',
     });
   }
   return { drafts, leftover: lines.length - i };
@@ -153,11 +247,14 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
   const handleSubmitAll = async () => {
     const invalid = drafts.some(d => !d.name.trim() || !d.phone.trim());
     if (invalid) { toast.error('Har lead ka Name aur Phone zaroori hai'); return; }
+    // B-F24: 10-digit phone check — block submit and point at the bad rows.
+    const badPhone = drafts.findIndex(d => !d.phoneValid);
+    if (badPhone >= 0) { toast.error(`Lead #${badPhone + 1}: phone must be 10 digits (found ${drafts[badPhone].phone.length || 0})`); return; }
     setSubmitting(true);
     try {
       const rows = drafts.map(d => ({
         name: d.name.trim(),
-        phone: d.phone.trim(),
+        phone: normPhone(d.phone),
         current_operator: d.current_operator.trim() || null,
         matching_number: d.matching_number.trim() || null,
         notes: d.notes.trim() || null,
@@ -182,7 +279,8 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
           <p className="text-xs text-slate-500 leading-relaxed">
             Har lead ke liye <strong>5 lines</strong>, is order me:<br />
             1) Customer Name &nbsp; 2) Mobile Number &nbsp; 3) Operator + Matching Number (e.g. "Jio 9012345678")<br />
-            4) Notes &nbsp; 5) Employee ka naam jisko assign karna hai
+            4) Notes &nbsp; 5) Employee ka naam jisko assign karna hai<br />
+            <span className="text-slate-400">Employee naam thoda alag bhi ho to match ho jayega (jaise "Manisha 1" / "Manisha1"); phone 10 digit ka hona chahiye.</span>
           </p>
           <textarea
             className="w-full h-64 rounded-md border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -216,7 +314,9 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
       )}
       <div className="max-h-[55vh] overflow-y-auto space-y-3 py-2 pr-1">
         {drafts.map((d, idx) => (
-          <div key={idx} className={cn("border rounded-lg p-3 space-y-2", !d.matched && !d.assigned_to ? "border-amber-300 bg-amber-50/40" : "border-slate-200")}>
+          <div key={idx} className={cn("border rounded-lg p-3 space-y-2",
+            !d.phoneValid ? "border-red-300 bg-red-50/40" :
+            !d.matched && !d.assigned_to ? "border-amber-300 bg-amber-50/40" : "border-slate-200")}>
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Lead #{idx + 1}</span>
               <button onClick={() => removeDraft(idx)} className="text-slate-400 hover:text-red-500"><X className="h-3.5 w-3.5" /></button>
@@ -224,8 +324,8 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
             <div className="grid grid-cols-2 gap-2">
               <div><label className="text-[10px] font-medium text-slate-500">Name *</label>
                 <Input className="h-8 text-sm" value={d.name} onChange={e => updateDraft(idx, { name: e.target.value })} /></div>
-              <div><label className="text-[10px] font-medium text-slate-500">Phone *</label>
-                <Input className="h-8 text-sm" value={d.phone} onChange={e => updateDraft(idx, { phone: e.target.value })} /></div>
+              <div><label className="text-[10px] font-medium text-slate-500">Phone * {!d.phoneValid && <span className="text-red-600">— must be 10 digits</span>}</label>
+                <Input className={cn("h-8 text-sm", !d.phoneValid && "border-red-400 focus-visible:ring-red-400")} value={d.phone} onChange={e => updateDraft(idx, { phone: e.target.value, phoneValid: /^\d{10}$/.test(normPhone(e.target.value)) })} /></div>
               <div><label className="text-[10px] font-medium text-slate-500">Operator</label>
                 <Input className="h-8 text-sm" value={d.current_operator} onChange={e => updateDraft(idx, { current_operator: e.target.value })} /></div>
               <div><label className="text-[10px] font-medium text-slate-500">Matching Number</label>
@@ -234,7 +334,7 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
             <div><label className="text-[10px] font-medium text-slate-500">Notes</label>
               <Input className="h-8 text-sm" value={d.notes} onChange={e => updateDraft(idx, { notes: e.target.value })} /></div>
             <div>
-              <label className="text-[10px] font-medium text-slate-500">Assign To {!d.matched && !d.assigned_to && <span className="text-amber-600">— name match nahi hua, select karo</span>}</label>
+              <label className="text-[10px] font-medium text-slate-500">Assign To {!d.matched && !d.assigned_to && <span className="text-amber-600">— name match nahi hua, select karo</span>}{d.matchNote && <span className="text-blue-600"> — {d.matchNote}</span>}</label>
               <Select value={d.assigned_to || '_none'} onValueChange={v => updateDraft(idx, { assigned_to: v === '_none' ? '' : v })}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="— Unassigned" /></SelectTrigger>
                 <SelectContent>
@@ -266,6 +366,8 @@ const LeadManagement: React.FC = () => {
   const [filterTab, setFilterTab] = useState('All');
   const [empFilter, setEmpFilter] = useState('all');
   const [page, setPage]           = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
   const searchTimer = useRef<any>(null);
 
@@ -281,6 +383,10 @@ const LeadManagement: React.FC = () => {
 
   const [activeLead,       setActiveLead]       = useState<any>(null);
   const [editStatus,       setEditStatus]       = useState('');
+  const [editPhone,        setEditPhone]        = useState('');
+  // B-F25: duplicate-phone warning (not a block) for the Edit dialog.
+  const [editDupWarning,   setEditDupWarning]   = useState<any>(null);
+  const [editSaveAnyway,   setEditSaveAnyway]   = useState(false);
   const [editFollowUpDate, setEditFollowUpDate] = useState('');
   const [editFollowUpTime, setEditFollowUpTime] = useState('');
   const [editNotes,        setEditNotes]        = useState('');
@@ -293,6 +399,27 @@ const LeadManagement: React.FC = () => {
   const [bulkInput,        setBulkInput]        = useState('');
   const [uploadFile,       setUploadFile]       = useState<File|null>(null);
   const [isUploading,      setIsUploading]      = useState(false);
+  // B-F23: upload preview — parsed rows with per-row issues, shown
+  // BEFORE anything is inserted, so duplicates / bad phones are
+  // seen first. Only rows with no issues are uploaded.
+  interface UploadPreviewRow {
+    name: string;
+    phone: string; // digits-normalised (10 digits when valid)
+    matching_number: string | null;
+    current_operator: string | null;
+    status: string;
+    notes: string | null;
+    important: boolean;
+    assigned_to: string | null;
+    issues: string[];
+    isDuplicate: boolean;
+  }
+  const [uploadPreview, setUploadPreview] = useState<UploadPreviewRow[] | null>(null);
+  const [uploadParsing, setUploadParsing] = useState(false);
+  const [uploadHeaderNote, setUploadHeaderNote] = useState('');
+  const uploadValidCount = useMemo(
+    () => (uploadPreview || []).filter((r) => r.name && r.phone.length === 10 && !r.isDuplicate).length,
+    [uploadPreview]);
   const [isDeleting,       setIsDeleting]       = useState(false);
 
   // Debounced search
@@ -302,63 +429,71 @@ const LeadManagement: React.FC = () => {
     searchTimer.current = setTimeout(() => { setSearch(v); setPage(1); }, 300);
   }, []);
 
-  useEffect(() => { fetchData(); }, []);
-
+  // B-F22: server-side filtering + pagination — only the current page of
+  // leads is fetched (with an exact count), plus one cheap head-count query
+  // per status tab. The old select('*') loaded all ~10,000 leads into the
+  // browser on every visit.
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [{ data: leadsData }, { data: empData }] = await Promise.all([
-        supabase.from('leads').select('*').order('created_date', { ascending: false }),
+      const applyLeadFilters = (q: any) => {
+        let qq = q;
+        if (empFilter === 'unassigned') qq = qq.is('assigned_to', null);
+        else if (empFilter !== 'all') qq = qq.eq('assigned_to', empFilter);
+        if (filterTab === 'Not Connected') qq = qq.or('status.eq.Not Connected,status.is.null');
+        else if (filterTab !== 'All') qq = qq.eq('status', filterTab);
+        const sl = search.trim();
+        if (sl) qq = qq.or(`name.ilike.%${sl}%,phone.ilike.%${sl}%`);
+        return qq;
+      };
+      const from = (page - 1) * PAGE_SIZE;
+      const dataQuery = applyLeadFilters(
+        supabase.from('leads').select('*', { count: 'exact' })
+      ).order('created_date', { ascending: false }).range(from, from + PAGE_SIZE - 1);
+      // Tab counts use the same employee filter but no status/search filter,
+      // exactly like the old in-memory counts.
+      const countQueries = TABS.map(t => {
+        let cq: any = supabase.from('leads').select('id', { count: 'exact', head: true });
+        if (empFilter === 'unassigned') cq = cq.is('assigned_to', null);
+        else if (empFilter !== 'all') cq = cq.eq('assigned_to', empFilter);
+        if (t === 'Not Connected') cq = cq.or('status.eq.Not Connected,status.is.null');
+        else if (t !== 'All') cq = cq.eq('status', t);
+        return cq;
+      });
+      const [leadRes, empRes, ...countRes] = await Promise.all([
+        dataQuery,
         supabase.from('user_profiles').select('id,name,role').eq('is_active', true),
+        ...countQueries,
       ]);
+      if (leadRes.error) throw leadRes.error;
       const empMap: Record<string,string> = {};
-      (empData||[]).forEach((e:any) => { empMap[e.id] = e.name; });
-      setLeads((leadsData||[]).map((l:any) => ({ ...l, _empName: empMap[l.assigned_to] || '' })));
-      setEmployees(empData || []);
+      (empRes.data||[]).forEach((e:any) => { empMap[e.id] = e.name; });
+      setLeads((leadRes.data||[]).map((l:any) => ({ ...l, _empName: empMap[l.assigned_to] || '' })));
+      setTotalCount(leadRes.count ?? 0);
+      const counts: Record<string, number> = {};
+      TABS.forEach((t, i) => { counts[t] = countRes[i]?.count ?? 0; });
+      setTabCounts(counts);
+      setEmployees(empRes.data || []);
     } catch { toast.error('Failed to fetch'); }
     finally { setLoading(false); }
-  }, []);
+  }, [page, search, filterTab, empFilter]);
 
-  // ── Memoized filtered + paginated ─────────────────────────────────────────
-  const filteredLeads = useMemo(() => {
-    const sl = search.toLowerCase();
-    return leads.filter(l => {
-      if (sl && !l.name.toLowerCase().includes(sl) && !l.phone.includes(search)) return false;
-      if (empFilter === 'unassigned' && l.assigned_to) return false;
-      if (empFilter !== 'all' && empFilter !== 'unassigned' && l.assigned_to !== empFilter) return false;
-      if (filterTab === 'All') return true;
-      if (filterTab === 'Not Connected') return l.status === 'Not Connected' || !l.status;
-      return l.status === filterTab;
-    });
-  }, [leads, search, filterTab, empFilter]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE));
-  const pagedLeads = useMemo(() =>
-    filteredLeads.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
-    [filteredLeads, page]
-  );
+  // Server-side paging (B-F22): `leads` is already the current filtered page.
+  const pagedLeads = leads;
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   // Reset page when filter changes
   useEffect(() => { setPage(1); setSelectedLeads([]); }, [filterTab, empFilter, search]);
 
-  // Tab counts
-  const tabCount = useMemo(() => {
-    const base = empFilter === 'all' ? leads :
-                 empFilter === 'unassigned' ? leads.filter(l => !l.assigned_to) :
-                 leads.filter(l => l.assigned_to === empFilter);
-    const out: Record<string, number> = { All: base.length };
-    TABS.forEach(t => {
-      if (t === 'All') return;
-      out[t] = t === 'Not Connected' ? base.filter(l => l.status === 'Not Connected' || !l.status).length
-             : base.filter(l => l.status === t).length;
-    });
-    return out;
-  }, [leads, empFilter]);
-
-  // ── Selection (always scoped to filteredLeads) ────────────────────────────
+  // ── Selection ────────────────────────────────────────────────────────────
+  // B-F22: selection is cleared whenever the filter/search/tab changes (see
+  // the reset effect above), so every selected id belongs to the current
+  // filter set — selectedInView is just the selection, now spanning pages.
   const visibleIds = useMemo(() => pagedLeads.map(l => l.id), [pagedLeads]);
   const allPageSelected = visibleIds.length > 0 && visibleIds.every(id => selectedLeads.includes(id));
-  const selectedInView = useMemo(() => selectedLeads.filter(id => filteredLeads.some(l => l.id === id)), [selectedLeads, filteredLeads]);
+  const selectedInView = selectedLeads;
 
   const toggleSelectAll = useCallback(() => {
     if (allPageSelected) setSelectedLeads(p => p.filter(id => !visibleIds.includes(id)));
@@ -381,6 +516,9 @@ const LeadManagement: React.FC = () => {
   const openEdit = useCallback((lead: any) => {
     setActiveLead(lead);
     setEditStatus(lead.status || 'Fresh');
+    setEditPhone(lead.phone || '');
+    setEditDupWarning(null);
+    setEditSaveAnyway(false);
     setEditAssigneeId(lead.assigned_to || '');
     setEditFollowUpDate(lead.follow_up_date || '');
     setEditFollowUpTime(lead.follow_up_time || '');
@@ -397,12 +535,21 @@ const LeadManagement: React.FC = () => {
   const handleUpdateLead = async () => {
     if (!activeLead) return;
     if (editStatus === 'Follow-up' && !editFollowUpDate) { toast.error('Follow-up date zaroori hai'); return; }
+    // B-F25: 10-digit validation on the normalised number + duplicate warning
+    // (not a block — the admin can still save after ticking "Save anyway").
+    const digits = normalizePhone(editPhone);
+    if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
+    if (!editSaveAnyway) {
+      const dup = await findDuplicatePhone(digits, activeLead.id);
+      if (dup) { setEditDupWarning(dup); return; }
+    }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }
     try {
       const { error } = await supabase.from('leads').update({
         status: editStatus,
+        phone: digits,
         assigned_to: editAssigneeId === '_unassigned' || !editAssigneeId ? null : editAssigneeId,
         notes: editNotes.trim() || null,
         location_link: editLocationLink.trim() || null,
@@ -443,14 +590,38 @@ const LeadManagement: React.FC = () => {
   };
 
   // ── Bulk Delete ──────────────────────────────────────────────────────────
-  const bulkDeleteCount = bulkDeleteType === 'selection' ? selectedInView.length : filteredLeads.length;
+  const bulkDeleteCount = bulkDeleteType === 'selection' ? selectedInView.length : totalCount;
+
+  // B-F22: "Delete All (filtered)" must still delete the whole filtered set,
+  // not just the current page — fetch all matching ids (id-only, in chunks)
+  // with the same server-side filters as the list.
+  const fetchFilteredIds = async (): Promise<string[]> => {
+    const ids: string[] = [];
+    const CHUNK = 1000;
+    let from = 0;
+    for (;;) {
+      let q: any = supabase.from('leads').select('id');
+      if (empFilter === 'unassigned') q = q.is('assigned_to', null);
+      else if (empFilter !== 'all') q = q.eq('assigned_to', empFilter);
+      if (filterTab === 'Not Connected') q = q.or('status.eq.Not Connected,status.is.null');
+      else if (filterTab !== 'All') q = q.eq('status', filterTab);
+      const sl = search.trim();
+      if (sl) q = q.or(`name.ilike.%${sl}%,phone.ilike.%${sl}%`);
+      const { data, error } = await q.range(from, from + CHUNK - 1);
+      if (error) throw error;
+      (data || []).forEach((r: any) => ids.push(r.id));
+      if (!data || data.length < CHUNK) break;
+      from += CHUNK;
+    }
+    return ids;
+  };
 
   const handleBulkDelete = async () => {
     if (bulkStep === 1) { setBulkStep(2); return; }
     if (bulkInput.trim().toUpperCase() !== 'DELETE') { toast.error('Type DELETE to confirm'); return; }
     setIsDeleting(true);
     try {
-      const ids = bulkDeleteType === 'selection' ? selectedInView : filteredLeads.map(l => l.id);
+      const ids = bulkDeleteType === 'selection' ? selectedInView : await fetchFilteredIds();
       const { error } = await supabase.from('leads').delete().in('id', ids);
       if (error) throw error;
       toast.success(`${ids.length} leads deleted`);
@@ -461,41 +632,116 @@ const LeadManagement: React.FC = () => {
     finally { setIsDeleting(false); setBulkInput(''); setBulkStep(1); }
   };
 
-  // ── Upload ───────────────────────────────────────────────────────────────
+  // ── Upload (B-F23) ───────────────────────────────────────────────
+  // Two steps: 1) parse + preview — headers validated first, rows
+  // shown with duplicate-phone / bad-phone warnings; 2) insert
+  // ONLY the valid, non-duplicate rows. A name containing a comma
+  // no longer corrupts the row (quoted fields are parsed properly),
+  // and a wrong-header file fails loudly instead of producing
+  // empty rows that vanish silently.
+  const prepareUpload = async (file: File) => {
+    setUploadFile(file);
+    setUploadPreview(null);
+    setUploadHeaderNote('');
+    setUploadParsing(true);
+    try {
+      const text = await file.text();
+      const parsed = parseCsvText(text);
+      if (parsed.length < 2) { toast.error('File has no data rows'); return; }
+      const headers = parsed[0].map((h) => h.trim());
+      const lower = headers.map((h) => h.toLowerCase().replace(/\s+/g, ''));
+      const col = (name: string) => lower.indexOf(name.toLowerCase().replace(/\s+/g, ''));
+      const nameCol = col('Name');
+      const phoneCol = col('Phone');
+      if (nameCol === -1 || phoneCol === -1) {
+        const missing = [nameCol === -1 ? 'Name' : '', phoneCol === -1 ? 'Phone' : ''].filter(Boolean).join(' and ');
+        toast.error(`CSV must have Name and Phone columns (missing: ${missing})`);
+        setUploadHeaderNote(`Missing required column(s): ${missing}`);
+        return;
+      }
+      const known = ['name', 'phone', 'matchingnumber', 'currentoperator', 'status', 'notes', 'important', 'assignedto'];
+      const unknown = headers.filter((h) => !known.includes(h.toLowerCase().replace(/\s+/g, '')));
+      if (unknown.length) setUploadHeaderNote(`Ignored columns: ${unknown.join(', ')}`);
+      const empNameMap: Record<string, string> = {};
+      employees.forEach((e: any) => { if (e.name) empNameMap[e.name.trim().toLowerCase()] = e.id; });
+
+      const built: UploadPreviewRow[] = parsed.slice(1).map((vals) => {
+        const v = (c: number) => (c === -1 ? '' : (vals[c] || '').trim());
+        const phone = normalizePhone(v(phoneCol));
+        const issues: string[] = [];
+        if (!v(nameCol)) issues.push('Name is blank');
+        if (phone.length !== 10) issues.push(phone ? `Phone must be 10 digits (found ${phone.length})` : 'Phone is blank');
+        const assignedRaw = v(col('AssignedTo'));
+        if (assignedRaw && !empNameMap[assignedRaw.toLowerCase()]) issues.push(`AssignedTo "${assignedRaw}" not found — will upload unassigned`);
+        return {
+          name: v(nameCol),
+          phone,
+          matching_number: v(col('MatchingNumber')) || null,
+          current_operator: v(col('CurrentOperator')) || null,
+          status: v(col('Status')) || 'Fresh',
+          notes: v(col('Notes')) || null,
+          important: v(col('Important')).toLowerCase() === 'true',
+          assigned_to: assignedRaw ? (empNameMap[assignedRaw.toLowerCase()] || null) : null,
+          issues,
+          isDuplicate: false,
+        };
+      });
+
+      // Duplicates: same phone twice in the file, or already in leads.
+      // The DB check matches phones stored as plain 10 digits (the
+      // standard since B-F25) — batched .in(), never a full download.
+      const seen = new Set<string>();
+      built.forEach((r) => {
+        if (r.phone.length !== 10) return;
+        if (seen.has(r.phone)) { r.isDuplicate = true; r.issues.push('Duplicate phone in this file'); }
+        seen.add(r.phone);
+      });
+      const phones = [...new Set(built.filter((r) => r.phone.length === 10).map((r) => r.phone))];
+      const existingPhones = new Set<string>();
+      for (let i = 0; i < phones.length; i += 200) {
+        const chunk = phones.slice(i, i + 200);
+        const { data } = await supabase.from('leads').select('phone').in('phone', chunk);
+        (data || []).forEach((d: any) => existingPhones.add(normalizePhone(d.phone || '')));
+      }
+      built.forEach((r) => {
+        if (r.phone.length === 10 && existingPhones.has(r.phone) && !r.isDuplicate) {
+          r.isDuplicate = true;
+          r.issues.push('Phone already exists in leads');
+        }
+      });
+      setUploadPreview(built);
+    } catch (e: any) {
+      toast.error('Could not read file: ' + e.message);
+    } finally {
+      setUploadParsing(false);
+    }
+  };
+
   const handleUpload = async () => {
-    if (!uploadFile) return;
+    if (!uploadPreview) return;
+    const valid = uploadPreview.filter((r) => r.name && r.phone.length === 10 && !r.isDuplicate);
+    if (!valid.length) { toast.error('No valid rows to upload'); return; }
     setIsUploading(true);
     try {
-      const text = await uploadFile.text();
-      const lines = text.split('\n').filter(l => l.trim());
-      const headers = lines[0].split(',').map(h => h.trim());
-      const empNameMap: Record<string,string> = {};
-      employees.forEach((e:any) => { if (e.name) empNameMap[e.name.trim().toLowerCase()] = e.id; });
-
-      const rows = lines.slice(1).map(line => {
-        const vals = line.split(',').map(v => v.trim());
-        const row: any = {};
-        headers.forEach((h, i) => { row[h] = vals[i] || ''; });
-        const assignedRaw = (row['AssignedTo'] || row['Assigned To'] || '').trim().toLowerCase();
-        return {
-          name: row['Name'] || '',
-          phone: String(row['Phone'] || ''),
-          matching_number: row['MatchingNumber'] || null,
-          current_operator: row['CurrentOperator'] || null,
-          status: row['Status'] || 'Fresh',
-          notes: row['Notes'] || null,
-          important: row['Important']?.toLowerCase() === 'true',
-          created_date: new Date().toISOString(),
-          assigned_to: assignedRaw ? (empNameMap[assignedRaw] || null) : null,
-        };
-      }).filter(l => l.name && l.phone);
-
-      if (!rows.length) { toast.error('No valid leads found'); return; }
+      const rows = valid.map((r) => ({
+        name: r.name,
+        phone: r.phone,
+        matching_number: r.matching_number,
+        current_operator: r.current_operator,
+        status: r.status || 'Fresh',
+        notes: r.notes,
+        important: r.important,
+        created_date: new Date().toISOString(),
+        assigned_to: r.assigned_to,
+      }));
       const { error } = await supabase.from('leads').insert(rows);
       if (error) throw error;
-      toast.success(`${rows.length} leads uploaded`);
+      const skipped = uploadPreview.length - valid.length;
+      toast.success(`${rows.length} leads uploaded${skipped ? `, ${skipped} skipped (duplicate / invalid)` : ''}`);
       setIsUploadOpen(false);
       setUploadFile(null);
+      setUploadPreview(null);
+      setUploadHeaderNote('');
       fetchData();
     } catch (e: any) { toast.error('Upload failed: ' + e.message); }
     finally { setIsUploading(false); }
@@ -550,20 +796,20 @@ const LeadManagement: React.FC = () => {
             className={cn("text-xs h-7 px-3 rounded-full font-medium border transition-colors",
               filterTab === tab ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-600 border-slate-200 hover:border-slate-400"
             )}>
-            {tab} ({tabCount[tab] ?? 0})
+            {tab} ({tabCounts[tab] ?? 0})
           </button>
         ))}
-        {(filterTab !== 'All' || empFilter !== 'all') && filteredLeads.length > 0 && (
+        {(filterTab !== 'All' || empFilter !== 'all') && totalCount > 0 && (
           <button onClick={() => { setBulkDeleteType('filter'); setBulkStep(1); setBulkInput(''); setIsBulkDeleteOpen(true); }}
             className="text-xs h-7 px-3 rounded-full border border-red-200 text-red-600 hover:bg-red-50 ml-auto transition-colors">
-            <Trash2 className="h-3 w-3 inline mr-1" />Delete All ({filteredLeads.length})
+            <Trash2 className="h-3 w-3 inline mr-1" />Delete All ({totalCount})
           </button>
         )}
       </div>
 
       {/* Count + pagination info */}
       <div className="flex items-center justify-between text-xs text-slate-400">
-        <span>Showing <strong className="text-slate-600">{filteredLeads.length}</strong> leads{scopeLabel}</span>
+        <span>Showing <strong className="text-slate-600">{totalCount}</strong> leads{scopeLabel}</span>
         {totalPages > 1 && <span>Page {page} of {totalPages}</span>}
       </div>
 
@@ -799,11 +1045,23 @@ const LeadManagement: React.FC = () => {
             <DialogDescription className="font-mono text-xs">{activeLead?.phone}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-3">
+            {/* B-F25: the richer StatusSelect (same as employees get) instead
+                of the plain status dropdown. */}
             <div><label className="text-xs font-medium text-slate-600 mb-1 block">Status</label>
-              <Select value={editStatus} onValueChange={setEditStatus}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{ALL_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
-              </Select></div>
+              <StatusSelect value={editStatus} onChange={setEditStatus} allowComplete /></div>
+
+            <div><label className="text-xs font-medium text-slate-600 mb-1 block">Phone</label>
+              <Input value={editPhone} onChange={e => { setEditPhone(e.target.value); setEditDupWarning(null); setEditSaveAnyway(false); }} placeholder="10-digit mobile number" /></div>
+
+            {editDupWarning && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-2">
+                <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" /> This phone already exists: {editDupWarning.name} ({editDupWarning.phone}) — {editDupWarning.status || 'Fresh'}</p>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox checked={editSaveAnyway} onCheckedChange={v => setEditSaveAnyway(!!v)} />
+                  <span>Save anyway — keep the duplicate phone</span>
+                </label>
+              </div>
+            )}
 
             {editStatus === 'Follow-up' && (
               <div className="grid grid-cols-2 gap-3">
@@ -873,9 +1131,11 @@ const LeadManagement: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Upload */}
-      <Dialog open={isUploadOpen} onOpenChange={setIsUploadOpen}>
-        <DialogContent className="sm:max-w-[440px]">
+      {/* Upload — B-F23: file is parsed + previewed first (headers
+          validated, duplicate-phone / bad-phone rows flagged);
+          only the valid, non-duplicate rows are inserted. */}
+      <Dialog open={isUploadOpen} onOpenChange={(open) => { setIsUploadOpen(open); if (!open) { setUploadFile(null); setUploadPreview(null); setUploadHeaderNote(''); } }}>
+        <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle>Bulk Upload CSV</DialogTitle>
             <DialogDescription>Columns: Name, Phone, MatchingNumber, CurrentOperator, Status, Notes, Important, AssignedTo</DialogDescription>
@@ -885,16 +1145,51 @@ const LeadManagement: React.FC = () => {
               onClick={() => document.getElementById('csv-upload')?.click()}>
               <Upload className="h-8 w-8 text-slate-300 mx-auto mb-2" />
               <p className="text-sm text-slate-500">{uploadFile ? uploadFile.name : 'Click to select CSV'}</p>
-              <input id="csv-upload" type="file" className="hidden" accept=".csv" onChange={e => setUploadFile(e.target.files?.[0] || null)} />
+              <input id="csv-upload" type="file" className="hidden" accept=".csv" onChange={e => { const f = e.target.files?.[0]; if (f) prepareUpload(f); }} />
             </div>
             <button className="w-full text-xs text-blue-600 hover:underline flex items-center justify-center gap-1"
               onClick={() => { const b = new Blob(["Name,Phone,MatchingNumber,CurrentOperator,Status,Notes,Important,AssignedTo\n"],{type:'text/csv'}); const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='template.csv';a.click(); }}>
               <Download className="h-3 w-3" />Download Template
             </button>
+            {uploadParsing && <p className="text-xs text-slate-500 text-center">Checking file…</p>}
+            {uploadHeaderNote && <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{uploadHeaderNote}</p>}
+            {uploadPreview && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium">
+                  {uploadPreview.length} rows found — {uploadValidCount} will be uploaded
+                  {uploadPreview.length - uploadValidCount > 0 ? `, ${uploadPreview.length - uploadValidCount} will be skipped (duplicate / invalid)` : ''}
+                </p>
+                <div className="max-h-64 overflow-y-auto rounded-lg border">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-slate-50">
+                      <tr className="text-left text-slate-500 border-b">
+                        <th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Phone</th><th className="px-2 py-1.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {uploadPreview.slice(0, 10).map((r, i) => (
+                        <tr key={i} className={`border-b last:border-0 ${r.isDuplicate || r.issues.length ? 'bg-amber-50/60' : ''}`}>
+                          <td className="px-2 py-1.5">{r.name || '—'}</td>
+                          <td className="px-2 py-1.5 tabular-nums">{r.phone || '—'}</td>
+                          <td className="px-2 py-1.5">
+                            {r.issues.length === 0
+                              ? <span className="text-green-600">OK</span>
+                              : <span className="text-amber-700">{r.issues.join('; ')}</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {uploadPreview.length > 10 && <p className="text-[11px] text-slate-400 px-2 py-1">Showing first 10 of {uploadPreview.length} rows.</p>}
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setIsUploadOpen(false)}>Cancel</Button>
-            <Button onClick={handleUpload} disabled={!uploadFile || isUploading}>{isUploading ? 'Uploading...' : 'Upload'}</Button>
+            <Button onClick={handleUpload} disabled={!uploadPreview || uploadParsing || isUploading || uploadValidCount === 0}>
+              {isUploading ? 'Uploading...' : `Upload ${uploadPreview ? `${uploadValidCount} leads` : ''}`}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -11,11 +11,11 @@ import {
 } from '@/components/ui/select';
 import {
   Plus, Check, X, Clock, MapPin, User, ChevronLeft, ChevronRight,
-  Truck, AlertTriangle, Trash2, Pencil, Upload, Download, FileSpreadsheet
+  Truck, AlertTriangle, Trash2, Pencil, Upload, Download, FileSpreadsheet, Search
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { format, parseISO } from 'date-fns';
+import { format, parseISO, endOfMonth } from 'date-fns';
 import * as XLSX from 'xlsx';
 
 interface FieldExpense {
@@ -57,6 +57,7 @@ const FieldExpensesPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [userFilter, setUserFilter] = useState<string>('all');
   const [creditOnly, setCreditOnly] = useState(false);
+  const [search, setSearch] = useState(''); // text search: name, description, category, date
   const [specificDate, setSpecificDate] = useState(''); // '' = whole month, else exact day filter
   const [sortMode, setSortMode] = useState<'date' | 'recent'>('date');
   const [selectMode, setSelectMode] = useState(false);
@@ -86,16 +87,44 @@ const FieldExpensesPage: React.FC = () => {
   const userMap = useMemo(() => Object.fromEntries(users.map(u => [u.id, u.name])), [users]);
   const nameToIdMap = useMemo(() => Object.fromEntries(users.map(u => [u.name.trim().toLowerCase(), u.id])), [users]);
 
+  // ── D-E3: Supabase caps a single select at 1000 rows. Fetch the
+  // selected month server-side (gte/lte on expense_date) in
+  // 1000-row pages, so totals never silently lose older rows once
+  // a table grows past 1000. Re-runs when `month` changes.
+  // user_profiles is a small lookup table, not an expense table,
+  // so it keeps its plain select.
+  const monthRange = (m: string): [string, string] => {
+    const [y, mo] = m.split('-').map(Number);
+    return [`${m}-01`, format(endOfMonth(new Date(y, mo - 1, 1)), 'yyyy-MM-dd')];
+  };
+
+  const fetchPaged = async <T,>(table: string, from: string, to: string): Promise<T[]> => {
+    const all: T[] = [];
+    let start = 0;
+    for (;;) {
+      const { data, error } = await supabase.from(table).select('*')
+        .gte('expense_date', from).lte('expense_date', to)
+        .order('expense_date', { ascending: false })
+        .range(start, start + 999);
+      if (error) throw error;
+      all.push(...((data || []) as T[]));
+      if ((data || []).length < 1000) break;
+      start += 1000;
+    }
+    return all;
+  };
+
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [fieldRes, empRes, userRes] = await Promise.all([
-        supabase.from('field_expenses').select('*').order('expense_date', { ascending: false }),
-        supabase.from('employee_expenses').select('*').order('expense_date', { ascending: false }),
+      const [from, to] = monthRange(month);
+      const [fieldRows, empRows, userRes] = await Promise.all([
+        fetchPaged<any>('field_expenses', from, to),
+        fetchPaged<any>('employee_expenses', from, to),
         supabase.from('user_profiles').select('id,name').eq('is_active', true),
       ]);
-      setFieldExpenses((fieldRes.data || []).map((f: any) => ({ ...f, source: 'field' })));
-      setEmployeeExpenses((empRes.data || []).map((e: any) => ({ ...e, source: 'employee' })));
+      setFieldExpenses(fieldRows.map((f: any) => ({ ...f, source: 'field' })));
+      setEmployeeExpenses(empRows.map((e: any) => ({ ...e, source: 'employee' })));
       setUsers(userRes.data || []);
     } catch (e: any) {
       toast.error('Failed to load field expenses');
@@ -104,7 +133,7 @@ const FieldExpensesPage: React.FC = () => {
     }
   };
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { fetchAll(); }, [month]);
 
   const shiftMonth = (delta: number) => {
     const [y, m] = month.split('-').map(Number);
@@ -120,7 +149,20 @@ const FieldExpensesPage: React.FC = () => {
       .filter(r => !specificDate || r.expense_date === specificDate)
       .filter(r => statusFilter === 'all' || r.status === statusFilter)
       .filter(r => userFilter === 'all' || (r.source === 'field' ? r.field_boy_id : r.user_id) === userFilter)
-      .filter(r => !creditOnly || (r.source === 'field' && Number((r as FieldExpense).credit_total || 0) > 0));
+      .filter(r => !creditOnly || (r.source === 'field' && Number((r as FieldExpense).credit_total || 0) > 0))
+      .filter(r => {
+        if (!search.trim()) return true;
+        const q = search.trim().toLowerCase();
+        const hay = [
+          r.userName,
+          (r as any).description,
+          (r as any).category,
+          (r as any).custom_category,
+          r.expense_date,
+          String((r as any).conveyance_amount ?? (r as any).amount ?? ''),
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
 
     return rows.sort((x, y) => {
       if (sortMode === 'recent') {
@@ -128,7 +170,7 @@ const FieldExpensesPage: React.FC = () => {
       }
       return y.expense_date.localeCompare(x.expense_date);
     });
-  }, [fieldExpenses, employeeExpenses, userMap, month, specificDate, statusFilter, userFilter, creditOnly, sortMode]);
+  }, [fieldExpenses, employeeExpenses, userMap, month, specificDate, statusFilter, userFilter, creditOnly, sortMode, search]);
 
   const monthAll = useMemo(() => [
     ...fieldExpenses.map(f => ({ ...f, userName: userMap[f.field_boy_id] || 'Unknown' })),
@@ -399,6 +441,52 @@ const FieldExpensesPage: React.FC = () => {
     }
   };
 
+  // ── Excel Export (D-E8) ─────────────────────────────────────────────
+  // Exports exactly the rows the list is showing: the filtered month
+  // (plus specific date / status / user / credit-only / search filters).
+  // DR and CR stay separate, matching the on-screen table.
+  const handleExport = () => {
+    const rows = combined.map(row => {
+      const dr = debitOf(row);
+      const cr = creditOf(row);
+      if (row.source === 'field') {
+        const f = row as FieldExpense;
+        return {
+          Date: row.expense_date,
+          Employee: row.userName,
+          Type: 'Field / Conveyance',
+          Category: 'Conveyance',
+          Kilometres: f.kilometres,
+          Description: f.description || '',
+          'Debit (DR) ₹': dr,
+          'Credit (CR) ₹': cr,
+          'Net ₹': dr - cr,
+          Status: row.status,
+          'Admin Comment': f.admin_comment || '',
+        };
+      }
+      const e = row as EmployeeExpense;
+      return {
+        Date: row.expense_date,
+        Employee: row.userName,
+        Type: 'Employee Expense',
+        Category: e.category === 'other' ? (e.custom_category || 'Other') : e.category,
+        Kilometres: '',
+        Description: e.description,
+        'Debit (DR) ₹': dr,
+        'Credit (CR) ₹': cr,
+        'Net ₹': dr - cr,
+        Status: row.status,
+        'Admin Comment': '',
+      };
+    });
+    const exportRows = rows.length ? rows : [{ info: 'No data' }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows), 'Field Expenses');
+    XLSX.writeFile(wb, `Field_Expenses_${specificDate || month}.xlsx`);
+    toast.success('Excel downloaded');
+  };
+
   const StatusBadge = ({ status }: { status: string }) => (
     <span className={cn(
       "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase",
@@ -423,6 +511,9 @@ const FieldExpensesPage: React.FC = () => {
           </div>
         </div>
         <div className="flex gap-2 w-full sm:w-auto flex-wrap">
+          <Button variant="outline" onClick={handleExport} className="flex-1 sm:flex-none">
+            <Download className="h-4 w-4 mr-1" /> Export
+          </Button>
           <Button variant="outline" onClick={() => setBulkOpen(true)} className="flex-1 sm:flex-none">
             <Upload className="h-4 w-4 mr-1" /> Bulk Upload
           </Button>
@@ -527,6 +618,15 @@ const FieldExpensesPage: React.FC = () => {
 
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <div className="flex flex-wrap gap-2 items-center">
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, description, category, date…"
+              className="w-64 pl-8"
+            />
+          </div>
           <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
             <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -570,8 +670,19 @@ const FieldExpensesPage: React.FC = () => {
           >
             Credit Only
           </Button>
+          {(search || statusFilter !== 'all' || userFilter !== 'all' || specificDate || creditOnly) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 text-slate-500"
+              onClick={() => { setSearch(''); setStatusFilter('all'); setUserFilter('all'); setSpecificDate(''); setCreditOnly(false); }}
+            >
+              <X className="h-3.5 w-3.5 mr-1" /> Clear filters
+            </Button>
+          )}
         </div>
         <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-400">{combined.length} entries shown</span>
           {selectMode && selectedKeys.size > 0 && (
             <Button variant="outline" size="sm" className="text-red-600 border-red-200 hover:bg-red-50" onClick={() => setBulkDeleteOpen(true)}>
               <Trash2 className="h-4 w-4 mr-1" /> Delete {selectedKeys.size}

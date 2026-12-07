@@ -19,6 +19,7 @@ import { Share2, Phone, History, Users, Clock, Plus, Info, MapPin } from 'lucide
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { FAKE_CALL_THRESHOLD_SECONDS, isFakeCall } from '@/lib/callRules';
 import confetti from 'canvas-confetti';
 import StatusSelect from '@/components/StatusSelect';
 
@@ -57,7 +58,7 @@ const EmployeeLeadsPage: React.FC = () => {
   const [isWAModalOpen, setIsWAModalOpen] = useState(false);
   const [waData, setWAData] = useState({
     totalNumbers: '1', anyCharge: 'Zero', note: '',
-    number2: '', number3: ''
+    number2: '', number3: '', pickupTime: ''
   });
 
   // Add Lead Modal State
@@ -110,9 +111,16 @@ const EmployeeLeadsPage: React.FC = () => {
       if (error) throw error;
       setLeads(data || []);
 
-      // Load called lead IDs from DB for this user (scoped to today for freshness)
+      // B-F28: the Called set was loading EVERY call ever (no date
+      // filter at all) despite the old comment claiming "scoped to
+      // today". Now it really is today's calls only — call_start_time
+      // from local midnight. Leads called on earlier days still show
+      // as called via lead.last_call_date (see the helper below).
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
       const { data: callData } = await supabase
-        .from('call_attempts').select('lead_id').eq('user_id', user.id);
+        .from('call_attempts').select('lead_id').eq('user_id', user.id)
+        .gte('call_start_time', todayStart.toISOString());
       if (callData) {
         setCalledLeadIds(new Set(callData.map((c: any) => c.lead_id)));
       }
@@ -149,7 +157,9 @@ const EmployeeLeadsPage: React.FC = () => {
   const endCall = async () => {
     if (!activeLead || !callStartTime) return;
     const duration = Math.floor((Date.now() - callStartTime) / 1000);
-    const isFake = duration < 10;
+    const isFake = isFakeCall(duration);
+    const leadId = activeLead.id;
+    const nowIso = new Date().toISOString();
     try {
       await supabase.from('call_attempts').insert({
         lead_id: activeLead.id, user_id: user?.id,
@@ -161,17 +171,26 @@ const EmployeeLeadsPage: React.FC = () => {
         status: editStatus, notes: editNotes,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
-        last_call_date: new Date().toISOString(),
+        last_call_date: nowIso,
         last_call_duration: duration, pending_recall: isFake
       }).eq('id', activeLead.id);
-      if (isFake) toast.warning('Warning: Call duration < 10s. Logged as potential fake call.');
+      if (isFake) toast.warning(`Warning: Call duration < ${FAKE_CALL_THRESHOLD_SECONDS}s. Logged as potential fake call.`);
       else toast.success('Call attempt logged successfully.');
       if (editStatus === 'Complete' && activeLead.status !== 'Complete') {
         triggerSaleClosed(profile?.name || 'Employee', `Closed lead ${activeLead.name}`);
       }
       setIsCallModalOpen(false);
       setCallStartTime(null);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // list keeps its scroll position and page instead of flashing skeletons.
+      setLeads(prev => prev.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
+        last_call_date: nowIso,
+        last_call_duration: duration, pending_recall: isFake
+      } : l));
     } catch { toast.error('Failed to log call'); }
   };
 
@@ -183,6 +202,12 @@ const EmployeeLeadsPage: React.FC = () => {
 
   const handleUpdateStatus = async () => {
     if (!activeLead) return;
+    // B-F30: the "call first" gate lived only in the button handlers — enforce
+    // it here too, so a Fresh lead can never be saved without a call, however
+    // this function is reached.
+    if (!canUpdateStatus(activeLead)) {
+      toast.error('📞 Please make a call first to update the status'); return;
+    }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }
@@ -196,7 +221,16 @@ const EmployeeLeadsPage: React.FC = () => {
       if (error) throw error;
       toast.success('Lead updated successfully');
       setIsEditModalOpen(false);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // list keeps its scroll position and page instead of flashing skeletons.
+      const leadId = activeLead.id;
+      setLeads(prev => prev.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        location_link: editLocationLink.trim() || null,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
+      } : l));
     } catch { toast.error('Update failed'); }
   };
 
@@ -215,10 +249,27 @@ const EmployeeLeadsPage: React.FC = () => {
 
     const totalNum = parseInt(waData.totalNumbers, 10);
 
+    // B-F29: extra numbers must be valid 10-digit numbers when present
+    // (same normalisation as elsewhere: strip 91 / leading 0).
+    const normPhone = (raw: string) => {
+      let d = raw.replace(/\D/g, '');
+      if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+      else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+      return d;
+    };
+    if (totalNum >= 2) {
+      const n2 = normPhone(waData.number2);
+      if (!/^\d{10}$/.test(n2)) { toast.error('2nd number must be 10 digits'); return; }
+    }
+    if (totalNum >= 3) {
+      const n3 = normPhone(waData.number3);
+      if (!/^\d{10}$/.test(n3)) { toast.error('3rd number must be 10 digits'); return; }
+    }
+
     // Build number lines: matching number = 1st, then extra numbers
     let numberLines = `1st Number: ${activeLead.matching_number || activeLead.phone}`;
-    if (totalNum >= 2) numberLines += `\n2nd Number: ${waData.number2 || '—'}`;
-    if (totalNum >= 3) numberLines += `\n3rd Number: ${waData.number3 || '—'}`;
+    if (totalNum >= 2) numberLines += `\n2nd Number: ${normPhone(waData.number2)}`;
+    if (totalNum >= 3) numberLines += `\n3rd Number: ${normPhone(waData.number3)}`;
 
     const message =
       `🔔 Please Close My Sale\n` +
@@ -232,15 +283,18 @@ const EmployeeLeadsPage: React.FC = () => {
       `${numberLines}\n` +
       `💰 Any Charge: ${waData.anyCharge}\n` +
       (waData.note ? `📝 Notes: ${waData.note}\n` : '') +
+      (waData.pickupTime ? `🕐 Pickup Time: ${waData.pickupTime}\n` : '') +
       (activeLead.location_link ? `📍 Location: ${activeLead.location_link}\n` : '') +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `👨‍💼 Employee: ${profile.name}`;
 
     try {
+      // B-F29: store pickup_time too, matching the dashboard version —
+      // the admin/field view of a share is now the same from both pages.
       await supabase.from('whatsapp_messages').insert({
         lead_id: activeLead.id, user_id: user?.id,
         total_numbers: waData.totalNumbers, any_charge: waData.anyCharge,
-        note: waData.note, employee_name: profile.name
+        note: waData.note, pickup_time: waData.pickupTime || null, employee_name: profile.name
       });
       if (navigator.share) await navigator.share({ text: message });
       else { await navigator.clipboard.writeText(message); toast.info('Message copied to clipboard!'); }
@@ -707,6 +761,17 @@ const EmployeeLeadsPage: React.FC = () => {
                 />
               </div>
             )}
+
+            {/* Pickup Time — stored with the share, same as the dashboard version */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pickup Time</label>
+              <Input
+                type="time"
+                value={waData.pickupTime}
+                onChange={e => setWAData({ ...waData, pickupTime: e.target.value })}
+                className="h-9 text-sm"
+              />
+            </div>
 
             {/* Notes — Textarea (paragraph) */}
             <div className="space-y-1">

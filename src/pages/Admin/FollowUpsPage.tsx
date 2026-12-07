@@ -4,13 +4,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { CalendarClock, Phone, User, Pencil, Wifi, AlertTriangle, MapPin, Share2 } from 'lucide-react';
+import { CalendarClock, Phone, User, Pencil, Wifi, AlertTriangle, MapPin, Share2, Search, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { format, parseISO, isToday, isBefore, startOfDay } from 'date-fns';
 
 const ALL_STATUSES = ['Fresh', 'Not Connected', 'Not Interested', 'Interested', 'Follow-up', 'Complete'];
 const TIME_ORDER: Record<string, number> = { Morning: 0, Afternoon: 1, 'Lunch-2nd Half': 2, Evening: 3 };
+// B-F37: how many cards a section shows per page.
+const SECTION_PAGE_SIZE = 9;
 
 interface LeadRow {
   id: string;
@@ -31,6 +33,11 @@ const FollowUpsPage: React.FC = () => {
   const [leads, setLeads] = useState<LeadRow[]>([]);
   const [employees, setEmployees] = useState<{ id: string; name: string }[]>([]);
   const [empFilter, setEmpFilter] = useState('all');
+  // B-F37: search + date-range filters, and one page number per section.
+  const [search, setSearch] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sectionPage, setSectionPage] = useState<Record<string, number>>({});
 
   const [editTarget, setEditTarget] = useState<LeadRow | null>(null);
   const [editForm, setEditForm] = useState({ status: '', follow_up_date: '', follow_up_time: '', notes: '', assigned_to: '', location_link: '' });
@@ -56,10 +63,35 @@ const FollowUpsPage: React.FC = () => {
 
   useEffect(() => { fetchAll(); }, []);
 
-  const filtered = useMemo(
-    () => leads.filter(l => empFilter === 'all' || l.assigned_to === empFilter),
-    [leads, empFilter]
-  );
+  // B-F37: search (name/phone) + date range. The date range applies to dated
+  // rows only — "No date set" rows have no date to compare, so they ignore it.
+  const filtered = useMemo(() => {
+    const sl = search.trim().toLowerCase();
+    return leads.filter(l => {
+      if (empFilter !== 'all' && l.assigned_to !== empFilter) return false;
+      if (sl && !l.name.toLowerCase().includes(sl) && !l.phone.includes(search.trim())) return false;
+      if (l.follow_up_date) {
+        if (dateFrom && l.follow_up_date < dateFrom) return false;
+        if (dateTo && l.follow_up_date > dateTo) return false;
+      }
+      return true;
+    });
+  }, [leads, empFilter, search, dateFrom, dateTo]);
+
+  // Reset section pages whenever a filter changes.
+  useEffect(() => { setSectionPage({}); }, [search, dateFrom, dateTo, empFilter]);
+
+  // B-F37: slice one section's rows to its current page.
+  const paginate = (key: string, rows: LeadRow[]) => {
+    const totalPages = Math.max(1, Math.ceil(rows.length / SECTION_PAGE_SIZE));
+    const page = Math.min(sectionPage[key] || 1, totalPages);
+    return {
+      rows: rows.slice((page - 1) * SECTION_PAGE_SIZE, page * SECTION_PAGE_SIZE),
+      page, totalPages,
+    };
+  };
+  const setPage = (key: string, page: number) =>
+    setSectionPage(prev => ({ ...prev, [key]: page }));
 
   // Sort by date asc, then by the follow-up time-slot order (Morning → Evening) — soonest first
   const sortRows = (rows: LeadRow[]) => [...rows].sort((a, b) => {
@@ -72,6 +104,10 @@ const FollowUpsPage: React.FC = () => {
   const overdue = sortRows(filtered.filter(l => l.follow_up_date && isBefore(parseISO(l.follow_up_date), today)));
   const todayRows = sortRows(filtered.filter(l => l.follow_up_date && isToday(parseISO(l.follow_up_date))));
   const upcoming = sortRows(filtered.filter(l => l.follow_up_date && isBefore(today, parseISO(l.follow_up_date))));
+  // B-F36: follow-ups with no date were invisible in every section (the
+  // header count still included them). They get their own section, last.
+  const noDateRows = [...filtered.filter(l => !l.follow_up_date)]
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const shareLead = async (lead: LeadRow) => {
     const lines = [
@@ -150,6 +186,14 @@ const FollowUpsPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {/* B-F37: call straight from the card */}
+          <a
+            href={`tel:${lead.phone}`}
+            title="Call"
+            className="h-8 w-8 p-0 text-emerald-600 hover:bg-emerald-50 rounded-md flex items-center justify-center"
+          >
+            <Phone className="h-3.5 w-3.5" />
+          </a>
           {lead.location_link && (
             <Button
               size="sm" variant="ghost"
@@ -182,7 +226,10 @@ const FollowUpsPage: React.FC = () => {
     </div>
   );
 
-  const Section = ({ title, rows, overdueFlag }: { title: string; rows: LeadRow[]; overdueFlag?: boolean }) => (
+  // B-F37: each section paginates on its own (9 cards per page).
+  const Section = ({ sectionKey, title, rows, overdueFlag }: { sectionKey: string; title: string; rows: LeadRow[]; overdueFlag?: boolean }) => {
+    const { rows: pageRows, page, totalPages } = paginate(sectionKey, rows);
+    return (
     <div className="space-y-3">
       <h3 className={cn("text-sm font-bold uppercase tracking-wide", overdueFlag ? "text-red-600" : "text-slate-600")}>
         {title} <span className="text-slate-400 font-normal">({rows.length})</span>
@@ -190,12 +237,26 @@ const FollowUpsPage: React.FC = () => {
       {rows.length === 0 ? (
         <p className="text-sm text-slate-400 pb-2">No entries</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {rows.map(l => <LeadCard key={l.id} lead={l} overdueFlag={overdueFlag} />)}
-        </div>
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {pageRows.map(l => <LeadCard key={l.id} lead={l} overdueFlag={overdueFlag} />)}
+          </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-end gap-2 text-xs text-slate-500">
+              <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page === 1} onClick={() => setPage(sectionKey, page - 1)}>
+                <ChevronLeft className="h-3.5 w-3.5 mr-1" />Prev
+              </Button>
+              <span>Page {page} of {totalPages}</span>
+              <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page === totalPages} onClick={() => setPage(sectionKey, page + 1)}>
+                Next<ChevronRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -218,15 +279,38 @@ const FollowUpsPage: React.FC = () => {
         </Select>
       </div>
 
+      {/* B-F37: search by name/phone + date-range filter */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            className="pl-9 h-9 text-sm" placeholder="Search name or phone..."
+            value={search} onChange={e => setSearch(e.target.value)}
+          />
+        </div>
+        <div className="flex items-center gap-1.5 text-xs text-slate-500">
+          <span>From</span>
+          <Input type="date" className="h-9 text-sm w-36" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+          <span>To</span>
+          <Input type="date" className="h-9 text-sm w-36" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+        </div>
+        {(search || dateFrom || dateTo || empFilter !== 'all') && (
+          <Button variant="ghost" size="sm" className="h-9 text-xs" onClick={() => { setSearch(''); setDateFrom(''); setDateTo(''); setEmpFilter('all'); }}>
+            <X className="h-3.5 w-3.5 mr-1" />Clear filters
+          </Button>
+        )}
+      </div>
+
       {loading ? (
         <div className="p-10 text-center text-slate-400 text-sm">Loading...</div>
       ) : filtered.length === 0 ? (
         <div className="p-10 text-center text-slate-400 text-sm bg-white rounded-xl border border-slate-200">No follow-ups found</div>
       ) : (
         <div className="space-y-8">
-          {overdue.length > 0 && <Section title="Overdue" rows={overdue} overdueFlag />}
-          <Section title="Today" rows={todayRows} />
-          <Section title="Upcoming" rows={upcoming} />
+          {overdue.length > 0 && <Section sectionKey="overdue" title="Overdue" rows={overdue} overdueFlag />}
+          <Section sectionKey="today" title="Today" rows={todayRows} />
+          <Section sectionKey="upcoming" title="Upcoming" rows={upcoming} />
+          <Section sectionKey="nodate" title="No date set" rows={noDateRows} />
         </div>
       )}
 

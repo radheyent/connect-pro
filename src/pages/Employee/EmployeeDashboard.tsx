@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, Lead } from '@/lib/supabase';
+import { supabaseSales, deriveSaleStatus, isSalesConfigured } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -18,6 +19,7 @@ import {
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { FAKE_CALL_THRESHOLD_SECONDS, isFakeCall } from '@/lib/callRules';
 import confetti from 'canvas-confetti';
 import StatusSelect from '@/components/StatusSelect';
 import AttendanceTodayCard from '@/components/attendance/AttendanceTodayCard';
@@ -26,8 +28,21 @@ interface RecentActivity {
   id: string;
   message: string;
   timestamp: Date;
-  type: 'sale_closed' | 'call_made';
+  type: 'sale_closed' | 'call_made' | 'sale' | 'follow_up' | 'shared';
+  // B-F9: lead the row refers to, so the row can open that lead.
+  // Sales rows have no lead id (sales_records has no lead link) and stay
+  // non-clickable.
+  leadId?: string;
 }
+
+// B-F12: per-day localStorage flag so the Today's Follow-ups modal auto-opens
+// at most once per day. The key includes the date, so a new day resets it.
+const followUpModalKey = (dateString: string) => `cp-todays-followups-shown-${dateString}`;
+const markFollowUpModalShownToday = () => {
+  try {
+    localStorage.setItem(followUpModalKey(new Date().toISOString().split('T')[0]), '1');
+  } catch { /* storage unavailable — falls back to the per-mount ref guard */ }
+};
 
 const EmployeeDashboard: React.FC = () => {
   const { user, profile } = useAuth();
@@ -45,6 +60,8 @@ const EmployeeDashboard: React.FC = () => {
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const [callStartTime, setCallStartTime] = useState<number | null>(null);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
+  // B-F11: guard against double-tapping Save while a call is being logged.
+  const [isSavingCall, setIsSavingCall] = useState(false);
 
   // WhatsApp Modal State
   const [isWAModalOpen, setIsWAModalOpen] = useState(false);
@@ -91,6 +108,61 @@ const EmployeeDashboard: React.FC = () => {
     finally { setLoadingHistory(false); }
   }, []);
 
+  // B-F8: real call counts from call_attempts rows (not distinct leads).
+  // Kept in a ref as well as state so the non-memoised handlers below always
+  // read the latest counts without adding a state dep that would re-trigger
+  // the mount fetch.
+  const [callCounts, setCallCounts] = useState({ total: 0, today: 0 });
+  const callCountsRef = React.useRef(callCounts);
+  const updateCallCounts = useCallback((next: { total: number; today: number }) => {
+    callCountsRef.current = next;
+    setCallCounts(next);
+  }, []);
+
+  // B-F8: count call_attempts rows for this employee only (user_id = user.id),
+  // all-time and today. Returns null on failure so the caller keeps the
+  // previous counts instead of zeroing the cards.
+  const fetchCallCounts = useCallback(async (): Promise<{ total: number; today: number } | null> => {
+    if (!user) return null;
+    const todayString = new Date().toISOString().split('T')[0];
+    const dayStart = `${todayString}T00:00:00.000Z`;
+    const nextDay = new Date(dayStart);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const nextDayStart = nextDay.toISOString();
+    try {
+      const [totalRes, todayRes] = await Promise.all([
+        supabase.from('call_attempts').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
+        supabase.from('call_attempts').select('id', { count: 'exact', head: true }).eq('user_id', user.id)
+          .gte('call_start_time', dayStart).lt('call_start_time', nextDayStart),
+      ]);
+      if (totalRes.error) throw totalRes.error;
+      if (todayRes.error) throw todayRes.error;
+      const counts = { total: totalRes.count ?? 0, today: todayRes.count ?? 0 };
+      updateCallCounts(counts);
+      return counts;
+    } catch { return callCountsRef.current; }
+  }, [user, updateCallCounts]);
+
+  // Recompute the performance cards + today's follow-ups from a leads list.
+  // Used by fetchLeads and by the local row updates in endCall /
+  // handleUpdateStatus so those never need a full refetch.
+  // callsMade / callsToday / successRate come from call_attempts counts
+  // (B-F8) — passed in, not derived from leads.
+  const applyLeadsStats = useCallback((loadedLeads: Lead[], counts: { total: number; today: number }) => {
+    const interested = loadedLeads.filter((l: any) => l.status === 'Interested').length;
+    const completed  = loadedLeads.filter((l: any) => l.status === 'Complete').length;
+    const todayString = new Date().toISOString().split('T')[0];
+    const todayFollowUpsList = loadedLeads.filter((l: any) => l.status === 'Follow-up' && l.follow_up_date === todayString);
+    setTodaysFollowUps(todayFollowUpsList);
+
+    setPerformanceStats({
+      assigned: loadedLeads.length, callsMade: counts.total,
+      interested, completed, callsToday: counts.today,
+      successRate: counts.total > 0 ? Math.round((completed / counts.total) * 100) : 0
+    });
+    return todayFollowUpsList;
+  }, []);
+
   const fetchLeads = useCallback(async () => {
     if (!user) return;
     setLoading(true);
@@ -103,28 +175,94 @@ const EmployeeDashboard: React.FC = () => {
       setLeads(data || []);
 
       const loadedLeads = data || [];
-      const interested = loadedLeads.filter((l: any) => l.status === 'Interested').length;
-      const completed  = loadedLeads.filter((l: any) => l.status === 'Complete').length;
-      const todayString = new Date().toISOString().split('T')[0];
-      const todayFollowUpsList = loadedLeads.filter((l: any) => l.status === 'Follow-up' && l.follow_up_date === todayString);
-      setTodaysFollowUps(todayFollowUpsList);
+      // B-F8: real call counts from call_attempts (falls back to the previous
+      // counts if the count query fails, so the cards never flash to 0).
+      const counts = (await fetchCallCounts()) ?? callCountsRef.current;
+      const todayFollowUpsList = applyLeadsStats(loadedLeads, counts);
 
+      // B-F12: auto-open at most once per day — the per-day localStorage flag
+      // remembers it across reloads, so Dismiss (or Call Now) is not forgotten.
       if (todayFollowUpsList.length > 0 && !hasShownFollowUpModal.current) {
-        setIsFollowUpModalOpen(true);
-        hasShownFollowUpModal.current = true;
+        let alreadyShownToday = false;
+        try { alreadyShownToday = localStorage.getItem(followUpModalKey(new Date().toISOString().split('T')[0])) === '1'; } catch { /* ignore */ }
+        if (!alreadyShownToday) {
+          setIsFollowUpModalOpen(true);
+          hasShownFollowUpModal.current = true;
+          markFollowUpModalShownToday();
+        }
       }
 
-      const callsToday = loadedLeads.filter((l: any) => l.last_call_date?.startsWith(todayString)).length;
-      const callsMade  = loadedLeads.filter((l: any) => l.last_call_date).length;
+      // ── Recent Activity: real history, not just this session ──────────────
+      // Before this, the list was in-memory only, so a fresh login always
+      // showed "No recent activities." Now it loads the employee's own
+      // recent calls + recent sales + follow-ups due, newest first.
+      const history: RecentActivity[] = [];
+      try {
+        const { data: calls } = await supabase
+          .from('call_attempts')
+          .select('id,lead_id,call_start_time,duration_seconds,status_after_call')
+          .eq('user_id', user.id)
+          .order('call_start_time', { ascending: false })
+          .limit(10);
+        const leadById = new Map(loadedLeads.map((l: any) => [l.id, l]));
+        const empName = profile?.name || 'You';
+        (calls || []).forEach((c: any) => {
+          const lead = leadById.get(c.lead_id);
+          if (!lead || !c.call_start_time) return;
+          history.push({
+            id: `call-${c.id}`,
+            message: `${empName} called ${lead.name} — ${c.status_after_call || 'Not Connected'} • ${c.duration_seconds || 0}s`,
+            timestamp: new Date(c.call_start_time),
+            type: 'call_made',
+            leadId: c.lead_id,
+          });
+        });
+      } catch { /* calls history is best-effort */ }
 
-      setPerformanceStats({
-        assigned: loadedLeads.length, callsMade,
-        interested, completed, callsToday,
-        successRate: callsMade > 0 ? Math.round((completed / callsMade) * 100) : 0
-      });
+      try {
+        if (isSalesConfigured) {
+          const { data: sales } = await supabaseSales
+            .from('sales_records')
+            .select('id,customer_name,activation_type,final_remarks,sale_date,created_at')
+            .eq('employee_id', user.id)
+            .order('sale_date', { ascending: false })
+            .limit(10);
+          (sales || []).forEach((s: any) => {
+            const status = deriveSaleStatus(s.final_remarks);
+            // No amounts here on purpose — Recent Activity never shows
+            // Expense/Credit (credit/debit) figures for employees.
+            history.push({
+              id: `sale-${s.id}`,
+              message: `Sale by ${profile?.name || 'You'} — ${s.customer_name || 'Customer'} (${s.activation_type || ''}) — ${status}`,
+              timestamp: new Date(s.created_at || s.sale_date),
+              type: 'sale',
+            });
+          });
+        }
+      } catch { /* sales history is best-effort */ }
+
+      // B-F9: follow-ups sort by a REAL timestamp — the lead's last call
+      // (or creation) — never an invented 9:00 AM. The due date + time slot
+      // are still shown in the message text.
+      const todayString = new Date().toISOString().split('T')[0];
+      loadedLeads
+        .filter((l: any) => l.status === 'Follow-up' && l.follow_up_date && l.follow_up_date <= todayString)
+        .slice(0, 5)
+        .forEach((l: any) => {
+          history.push({
+            id: `fu-${l.id}`,
+            message: `Follow-up due — ${l.name} (${l.follow_up_date}${l.follow_up_time ? `, ${l.follow_up_time}` : ''}) • ${profile?.name || 'You'}`,
+            timestamp: new Date(l.last_call_date || l.created_date),
+            type: 'follow_up',
+            leadId: l.id,
+          });
+        });
+
+      history.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+      setRecentActivities(history.slice(0, 10));
     } catch { toast.error('Failed to fetch leads'); }
     finally { setLoading(false); }
-  }, [user]);
+  }, [user, applyLeadsStats, fetchCallCounts]);
 
   useEffect(() => { fetchLeads(); }, [fetchLeads]);
 
@@ -139,39 +277,75 @@ const EmployeeDashboard: React.FC = () => {
     setRecentActivities(prev => [{
       id: Math.random().toString(),
       message: `Started call with ${lead.name}`,
-      timestamp: new Date(), type: 'call_made'
+      timestamp: new Date(), type: 'call_made', leadId: lead.id
     }, ...prev].slice(0, 10));
     window.location.href = `tel:${lead.phone}`;
   }, []);
 
   const endCall = async () => {
-    if (!activeLead || !callStartTime) return;
+    if (!activeLead || !callStartTime || isSavingCall) return;
+    setIsSavingCall(true);
     const duration = Math.floor((Date.now() - callStartTime) / 1000);
-    const isFake = duration < 5;
+    const isFake = isFakeCall(duration);
+    const leadId = activeLead.id;
+    const nowIso = new Date().toISOString();
     try {
-      await supabase.from('call_attempts').insert({
+      // Step 1: log the call. If this fails, nothing was saved.
+      const { error: logError } = await supabase.from('call_attempts').insert({
         lead_id: activeLead.id, user_id: user?.id,
         call_start_time: new Date(callStartTime).toISOString(),
         call_end_time: new Date().toISOString(),
         duration_seconds: duration, fake_call: isFake, status_after_call: editStatus
       });
-      await supabase.from('leads').update({
+      if (logError) throw new Error('log');
+      // Step 2: update the lead. If this fails, the call IS logged but the
+      // lead was not updated — say exactly that, instead of the old generic
+      // "Failed to log call".
+      const { error: leadError } = await supabase.from('leads').update({
         status: editStatus, notes: editNotes,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
-        last_call_date: new Date().toISOString(),
+        last_call_date: nowIso,
         last_call_duration: duration, pending_recall: isFake
       }).eq('id', activeLead.id);
+      if (leadError) throw new Error('lead');
 
-      if (isFake) toast.warning('Warning: Call < 5s. Logged as potential fake call.');
+      if (isFake) toast.warning(`Warning: Call < ${FAKE_CALL_THRESHOLD_SECONDS}s. Logged as potential fake call.`);
       else toast.success('Call logged successfully.');
       if (editStatus === 'Complete' && activeLead.status !== 'Complete') {
         triggerSaleClosed(profile?.name || 'Employee', `Closed lead ${activeLead.name}`);
       }
       setIsCallModalOpen(false);
       setCallStartTime(null);
-      fetchLeads();
-    } catch { toast.error('Failed to log call'); }
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // dashboard keeps its scroll position instead of flashing skeletons.
+      // Performance cards + today's follow-ups are recomputed from the same
+      // updated list, and the call is prepended to Recent Activity.
+      const nextLeads = leads.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
+        last_call_date: nowIso,
+        last_call_duration: duration, pending_recall: isFake
+      } : l);
+      setLeads(nextLeads);
+      // B-F8: the call just logged is a new call_attempts row today — bump
+      // the real counts locally instead of refetching.
+      const nextCounts = { total: callCountsRef.current.total + 1, today: callCountsRef.current.today + 1 };
+      updateCallCounts(nextCounts);
+      applyLeadsStats(nextLeads, nextCounts);
+      setRecentActivities(prev => [{
+        id: `call-${Date.now()}`,
+        message: `${profile?.name || 'You'} called ${activeLead.name} — ${editStatus} • ${duration}s`,
+        timestamp: new Date(), type: 'call_made', leadId
+      }, ...prev].slice(0, 10));
+    } catch (e) {
+      if ((e as Error)?.message === 'lead') toast.error('Call was logged, but the lead was not updated — please try again');
+      else toast.error('Call was not logged — please try again');
+    } finally {
+      setIsSavingCall(false);
+    }
   };
 
   const handleUpdateStatus = async () => {
@@ -185,24 +359,63 @@ const EmployeeDashboard: React.FC = () => {
       if (error) throw error;
       toast.success('Lead updated successfully');
       setIsEditModalOpen(false);
-      fetchLeads();
+      // Update ONLY the changed row in local state — no full refetch, so the
+      // dashboard keeps its scroll position instead of flashing skeletons.
+      const leadId = activeLead.id;
+      const nextLeads = leads.map(l => l.id === leadId ? {
+        ...l,
+        status: editStatus, notes: editNotes,
+        follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
+      } : l);
+      setLeads(nextLeads);
+      // No new call was made here — call counts are unchanged.
+      applyLeadsStats(nextLeads, callCountsRef.current);
     } catch { toast.error('Update failed'); }
   };
 
+  // B-F10: sharing a lead for field closure is NOT a closed sale — no
+  // confetti, no "Hurray!! Closed the Lead!". The share is logged only
+  // AFTER navigator.share resolves, so a cancelled share is never recorded
+  // as shared. The activity entry is a neutral "Shared for closure".
   const handleWAShare = async () => {
     if (!activeLead || !profile) return;
     const message = `Please close My sale\nCustomer Name: ${activeLead.name}\nCustomer No: ${activeLead.phone}\nTotal Numbers: ${waData.totalNumbers}\nAny Charge: ${waData.anyCharge}\nNote: ${waData.note}\nPickup Time: ${waData.pickupTime}\nEmployee: ${profile.name}`;
     try {
+      if (navigator.share) {
+        try { await navigator.share({ text: message }); }
+        catch { toast.info('Share cancelled — not logged'); return; }
+      } else {
+        await navigator.clipboard.writeText(message);
+        toast.info('Message copied to clipboard!');
+      }
       await supabase.from('whatsapp_messages').insert({
         lead_id: activeLead.id, user_id: user?.id,
         total_numbers: waData.totalNumbers, any_charge: waData.anyCharge,
         note: waData.note, pickup_time: waData.pickupTime, employee_name: profile.name
       });
-      if (navigator.share) await navigator.share({ text: message });
-      else { await navigator.clipboard.writeText(message); toast.info('Message copied to clipboard!'); }
-      triggerSaleClosed(profile.name, `Shared via WhatsApp: ${activeLead.name}`);
+      toast.success('Shared for closure');
+      setRecentActivities(prev => [{
+        id: Math.random().toString(),
+        message: `Shared via WhatsApp for closure — ${activeLead.name} • ${profile.name}`,
+        timestamp: new Date(), type: 'shared', leadId: activeLead.id
+      }, ...prev].slice(0, 10));
       setIsWAModalOpen(false);
-    } catch (e) { console.error('Share error:', e); }
+    } catch (e) { console.error('Share error:', e); toast.error('Could not share — please try again'); }
+  };
+
+  // B-F9: open the lead behind a Recent Activity row in the Edit modal
+  // (view / change status, notes, follow-up) — never dials the number.
+  const openActivityLead = (activity: RecentActivity) => {
+    if (!activity.leadId) return;
+    const lead = leads.find(l => l.id === activity.leadId);
+    if (!lead) { toast.info('Lead is no longer in your list'); return; }
+    setActiveLead(lead);
+    setEditStatus(lead.status || 'Not Connected');
+    setEditNotes(lead.notes || '');
+    setEditFollowUpDate(lead.follow_up_date || '');
+    setEditFollowUpTime(lead.follow_up_time || '');
+    setIsEditModalOpen(true);
   };
 
   // Shared follow-up fields
@@ -278,27 +491,44 @@ const EmployeeDashboard: React.FC = () => {
             {recentActivities.length === 0 ? (
               <div className="p-8 flex flex-col items-center justify-center text-center text-slate-400">
                 <History className="h-10 w-10 opacity-20 mb-2" />
-                <p className="text-sm">No recent activities.</p>
+                <p className="text-sm">No recent activities yet.</p>
+                <p className="text-xs mt-1">Your calls, sales and follow-ups will show here.</p>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {recentActivities.map(activity => (
-                  <div key={activity.id} className="p-4 hover:bg-slate-50 transition-colors">
-                    <div className="flex gap-3">
-                      <div className={cn("mt-0.5 h-8 w-8 rounded-full flex items-center justify-center shrink-0",
-                        activity.type === 'sale_closed' ? "bg-green-100 text-green-600" : "bg-blue-100 text-blue-600")}>
-                        {activity.type === 'sale_closed' ? <Trophy className="h-4 w-4" /> : <Phone className="h-4 w-4" />}
-                      </div>
-                      <div className="space-y-1">
-                        <p className={cn("text-sm font-medium",
-                          activity.type === 'sale_closed' ? "text-green-700 font-bold" : "text-slate-700")}>
-                          {activity.message}
-                        </p>
-                        <p className="text-xs text-slate-500 font-mono">{format(activity.timestamp, 'HH:mm:ss')}</p>
+                {recentActivities.map(activity => {
+                  const style =
+                    activity.type === 'sale_closed' || activity.type === 'sale'
+                      ? { chip: 'bg-green-100 text-green-600', text: 'text-green-700 font-bold', Icon: Trophy }
+                      : activity.type === 'follow_up'
+                      ? { chip: 'bg-amber-100 text-amber-600', text: 'text-slate-700', Icon: Clock }
+                      : activity.type === 'shared'
+                      ? { chip: 'bg-teal-100 text-teal-600', text: 'text-slate-700', Icon: Share2 }
+                      : { chip: 'bg-blue-100 text-blue-600', text: 'text-slate-700', Icon: Phone };
+                  const { Icon } = style;
+                  // B-F9: rows that refer to a lead open that lead; sale rows
+                  // have no lead link and stay plain.
+                  return (
+                    <div
+                      key={activity.id}
+                      onClick={() => openActivityLead(activity)}
+                      title={activity.leadId ? 'Open lead' : undefined}
+                      className={cn("p-4 transition-colors", activity.leadId && "cursor-pointer hover:bg-slate-50")}
+                    >
+                      <div className="flex gap-3">
+                        <div className={cn("mt-0.5 h-8 w-8 rounded-full flex items-center justify-center shrink-0", style.chip)}>
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <p className={cn("text-sm font-medium", style.text)}>
+                            {activity.message}
+                          </p>
+                          <p className="text-xs text-slate-500 font-mono">{format(activity.timestamp, 'dd MMM, HH:mm')}</p>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </CardContent>
@@ -334,7 +564,7 @@ const EmployeeDashboard: React.FC = () => {
           </div>
           <DialogFooter className="flex-row gap-2 sm:justify-end">
             <Button variant="outline" onClick={() => setIsCallModalOpen(false)}>Cancel Log</Button>
-            <Button onClick={endCall} className="flex-1 sm:flex-none">Save Call & Outcome</Button>
+            <Button onClick={endCall} disabled={isSavingCall} className="flex-1 sm:flex-none">{isSavingCall ? 'Saving…' : 'Save Call & Outcome'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -452,7 +682,7 @@ const EmployeeDashboard: React.FC = () => {
             ))}
           </div>
           <DialogFooter>
-            <Button onClick={() => setIsFollowUpModalOpen(false)} className="w-full">Dismiss</Button>
+            <Button onClick={() => { markFollowUpModalShownToday(); setIsFollowUpModalOpen(false); }} className="w-full">Dismiss</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

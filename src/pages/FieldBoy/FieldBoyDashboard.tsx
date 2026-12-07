@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, Lead } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { 
@@ -21,33 +21,66 @@ import {
   DialogTitle, 
   DialogFooter
 } from '@/components/ui/dialog';
-import { Phone, CheckCircle2, Search, History, RefreshCw, XCircle, MapPin, Navigation } from 'lucide-react';
+import { Phone, CheckCircle2, Search, RefreshCw, XCircle, MapPin, Navigation, ChevronLeft, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+
+const PAGE_SIZE = 20;
+
+// B-F14: elapsed wait in whole calendar days (0 = created today).
+const waitDays = (created: string | null | undefined): number => {
+  if (!created) return 0;
+  const d = new Date(created);
+  if (isNaN(d.getTime())) return 0;
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.max(0, Math.round((today - start) / 86400000));
+};
 
 const FieldBoyDashboard: React.FC = () => {
   const { user } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  
+  const [searchRaw, setSearchRaw] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const searchTimer = useRef<any>(null);
+
   const [isResubmitModalOpen, setIsResubmitModalOpen] = useState(false);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [detailLead, setDetailLead] = useState<any>(null);
   const [empMap, setEmpMap] = useState<Record<string,string>>({});
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const [resubmitReason, setResubmitReason] = useState('Resubmission');
+  const [confirmAction, setConfirmAction] = useState<'complete' | 'cancel' | null>(null);
 
-  useEffect(() => {
-    fetchLeads();
-  }, [user]);
+  // Debounced search — resets to page 1, then the fetch effect runs.
+  const handleSearchChange = useCallback((v: string) => {
+    setSearchRaw(v);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => { setSearch(v); setPage(1); }, 300);
+  }, []);
 
-  const fetchLeads = async () => {
+  // B-F13: server-side pagination — only one page of Interested leads is
+  // fetched, with an exact count. NOTE on scoping: this desk is intentionally
+  // shared — there is no per-field-boy assignment column on `leads`
+  // (only `assigned_to`, the owning employee), so the list cannot be scoped
+  // to "my leads" without a new assignment column + workflow. That needs
+  // Ricky's decision; pagination is the safe half of this point.
+  const fetchLeads = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('leads').select('*').eq('status', 'Interested')
-        .order('important', { ascending: false });
+      const from = (page - 1) * PAGE_SIZE;
+      let query = supabase
+        .from('leads').select('*', { count: 'exact' }).eq('status', 'Interested');
+      const q = search.trim();
+      if (q) query = query.or(`name.ilike.%${q}%,phone.ilike.%${q}%`);
+      const { data, error, count } = await query
+        .order('important', { ascending: false })
+        .order('created_date', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
       if (error) throw error;
 
       // Fetch employee names
@@ -56,11 +89,24 @@ const FieldBoyDashboard: React.FC = () => {
       (emps||[]).forEach((e:any) => { map[e.id] = e.name; });
       setEmpMap(map);
       setLeads(data || []);
+      setTotalCount(count ?? 0);
     } catch (error: any) {
       toast.error('Fetch failed');
     } finally {
       setLoading(false);
     }
+  }, [page, search]);
+
+  useEffect(() => {
+    fetchLeads();
+  }, [fetchLeads]);
+
+  // After a lead leaves the Interested list (Done / Cancel / Resubmit), go
+  // back a page if this page just became empty instead of showing "All leads
+  // are closed" while other pages still have leads.
+  const refreshAfterRemoval = () => {
+    if (leads.length <= 1 && page > 1) setPage(page - 1);
+    else fetchLeads();
   };
 
   const markAsComplete = async (leadId: string) => {
@@ -75,7 +121,7 @@ const FieldBoyDashboard: React.FC = () => {
 
       if (error) throw error;
       toast.success('Lead marked as Complete!');
-      fetchLeads();
+      refreshAfterRemoval();
     } catch (error) {
       toast.error('Operation failed');
     }
@@ -92,9 +138,21 @@ const FieldBoyDashboard: React.FC = () => {
 
       if (error) throw error;
       toast.info('Lead canceled and moved to Not Interested');
-      fetchLeads();
+      refreshAfterRemoval();
     } catch (error) {
       toast.error('Operation failed');
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    if (!activeLead || !confirmAction) return;
+    const leadId = activeLead.id;
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (action === 'complete') {
+      await markAsComplete(leadId);
+    } else {
+      await handleCancel(leadId);
     }
   };
 
@@ -116,30 +174,28 @@ const FieldBoyDashboard: React.FC = () => {
       if (error) throw error;
       toast.success('Lead successfully resubmitted to employee followup.');
       setIsResubmitModalOpen(false);
-      fetchLeads();
+      refreshAfterRemoval();
     } catch (error) {
       toast.error('Operation failed');
     }
   };
 
-  const filteredLeads = leads.filter(l => 
-    l.name.toLowerCase().includes(search.toLowerCase()) || 
-    l.phone.includes(search)
-  );
+  // Search is server-side now (B-F13) — `leads` is already the filtered page.
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
         <h1 className="text-2xl font-bold">Field Closure Desk</h1>
         <div className="flex w-full md:w-auto items-center gap-2">
-          <Input 
-            placeholder="Find lead to close..." 
+          <Input
+            placeholder="Find lead to close..."
             className="flex-1 md:w-80"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={searchRaw}
+            onChange={(e) => handleSearchChange(e.target.value)}
           />
           <Button variant="outline" size="icon" onClick={fetchLeads} className="shrink-0">
-            <History className="h-4 w-4" />
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
       </div>
@@ -161,10 +217,10 @@ const FieldBoyDashboard: React.FC = () => {
               <TableBody>
                 {loading ? (
                   <TableRow><TableCell colSpan={6} className="text-center py-10">Syncing sales data...</TableCell></TableRow>
-                ) : filteredLeads.length === 0 ? (
+                ) : leads.length === 0 ? (
                   <TableRow><TableCell colSpan={6} className="text-center py-10 text-muted-foreground">All leads are closed.</TableCell></TableRow>
                 ) : (
-                  filteredLeads.map((lead) => (
+                  leads.map((lead) => (
                     <TableRow key={lead.id}>
                       <TableCell className="font-medium">
                         <button className="flex items-center gap-2 hover:underline text-left" onClick={() => { setDetailLead({...lead, assigned_user_name: empMap[lead.assigned_to] || 'Unassigned'}); setIsDetailOpen(true); }}>
@@ -182,15 +238,24 @@ const FieldBoyDashboard: React.FC = () => {
                           {lead.status}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-[10px] text-muted-foreground uppercase">
-                         {format(new Date(lead.created_date), 'dd MMM')}
+                      <TableCell>
+                        {(() => { const days = waitDays(lead.created_date); return (
+                          <div className="text-xs">
+                            <span className="font-semibold text-slate-700">{days === 0 ? 'Today' : days === 1 ? '1 day' : `${days} days`}</span>
+                            <span className="block text-[10px] text-muted-foreground">{format(new Date(lead.created_date), 'dd MMM')}</span>
+                            {days >= 14 ? <Badge variant="destructive" className="text-[9px] mt-0.5">Waiting 14+ days</Badge>
+                              : days >= 7 ? <Badge className="text-[9px] mt-0.5 bg-amber-500 hover:bg-amber-600">Waiting 7+ days</Badge> : null}
+                          </div> ); })()}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
                            <Button 
                              size="sm" 
                              className="bg-emerald-600 hover:bg-emerald-700 h-8 gap-1 px-2 sm:px-3 text-[11px]"
-                             onClick={() => markAsComplete(lead.id)}
+                             onClick={() => {
+                               setActiveLead(lead);
+                               setConfirmAction('complete');
+                             }}
                            >
                              <CheckCircle2 className="h-3.5 w-3.5" />
                              <span className="hidden xs:inline">Done</span>
@@ -212,7 +277,10 @@ const FieldBoyDashboard: React.FC = () => {
                              size="sm" 
                              variant="outline"
                              className="h-8 gap-1 px-2 sm:px-3 text-[11px] border-red-200 text-red-700 hover:bg-red-50"
-                             onClick={() => handleCancel(lead.id)}
+                             onClick={() => {
+                               setActiveLead(lead);
+                               setConfirmAction('cancel');
+                             }}
                            >
                              <XCircle className="h-3.5 w-3.5" />
                            </Button>
@@ -226,6 +294,22 @@ const FieldBoyDashboard: React.FC = () => {
           </div>
         </CardContent>
       </Card>
+
+      {/* B-F13: pagination — count + Prev/Next */}
+      <div className="flex items-center justify-between text-xs text-slate-400">
+        <span>Showing <strong className="text-slate-600">{totalCount}</strong> open leads</span>
+        {totalPages > 1 && (
+          <span className="flex items-center gap-2">
+            <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
+              <ChevronLeft className="h-3.5 w-3.5 mr-1" />Prev
+            </Button>
+            <span>Page {page} of {totalPages}</span>
+            <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
+              Next<ChevronRight className="h-3.5 w-3.5 ml-1" />
+            </Button>
+          </span>
+        )}
+      </div>
 
       {/* Lead Detail Modal */}
       <Dialog open={isDetailOpen} onOpenChange={setIsDetailOpen}>
@@ -291,6 +375,30 @@ const FieldBoyDashboard: React.FC = () => {
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsResubmitModalOpen(false)}>Cancel</Button>
             <Button onClick={handleResubmit}>Confirm Resubmit</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Done / Cancel Dialog */}
+      <Dialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null); }}>
+        <DialogContent className="sm:max-w-[400px]">
+          <DialogHeader>
+            <DialogTitle>
+              {confirmAction === 'complete' ? 'Mark Lead as Complete?' : 'Cancel Lead?'}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmAction === 'complete'
+                ? `Mark ${activeLead?.name || 'this lead'}${activeLead?.phone ? ` (${activeLead.phone})` : ''} as Complete?`
+                : `Cancel ${activeLead?.name || 'this lead'}${activeLead?.phone ? ` (${activeLead.phone})` : ''}? This lead will be moved to Not Interested.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmAction(null)}>Cancel</Button>
+            {confirmAction === 'complete' ? (
+              <Button className="bg-emerald-600 hover:bg-emerald-700" onClick={handleConfirmAction}>Confirm Done</Button>
+            ) : (
+              <Button variant="destructive" onClick={handleConfirmAction}>Confirm Cancel</Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

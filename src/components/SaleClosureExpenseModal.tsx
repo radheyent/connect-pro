@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { MapPin, IndianRupee, Calculator, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
+import { totalBudgetUsage } from '@/lib/budgetUsage';
 
 interface Props {
   open: boolean;
@@ -54,18 +55,25 @@ const SaleClosureExpenseModal: React.FC<Props> = ({
   useEffect(() => {
     if (!open || !user) return;
     const fetchSettings = async () => {
-      const [settRes, budgetRes, expRes] = await Promise.all([
+      // D-E5: ONE budget definition everywhere — conveyance +
+      // employee-expenses, pending + approved, excluding collected
+      // credit. See src/lib/budgetUsage.ts.
+      const monthStart = new Date().toISOString().slice(0, 7) + '-01';
+      const [settRes, budgetRes, expRes, empExpRes] = await Promise.all([
         supabase.from('app_settings').select('value').eq('key', 'km_rate_per_km').single(),
         supabase.from('expense_budgets').select('monthly_limit').eq('user_id', user.id).maybeSingle(),
         supabase.from('field_expenses')
-          .select('conveyance_amount')
+          .select('conveyance_amount,status')
           .eq('field_boy_id', user.id)
-          .neq('status', 'rejected')
-          .gte('expense_date', new Date().toISOString().slice(0, 7) + '-01'),
+          .gte('expense_date', monthStart),
+        supabase.from('employee_expenses')
+          .select('amount,status')
+          .eq('user_id', user.id)
+          .gte('expense_date', monthStart),
       ]);
       if (settRes.data)   setKmRate(parseFloat(settRes.data.value) || 5);
       if (budgetRes.data) setMonthlyBudget(budgetRes.data.monthly_limit || null);
-      if (expRes.data)    setUsedBudget(expRes.data.reduce((s: number, e: any) => s + (Number(e.conveyance_amount) || 0), 0));
+      setUsedBudget(totalBudgetUsage(expRes.data || [], empExpRes.data || []));
     };
     fetchSettings();
   }, [open, user]);

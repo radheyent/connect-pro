@@ -6,7 +6,8 @@ import { Input } from '@/components/ui/input';
 import { IndianRupee, AlertTriangle, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
+import { format, endOfMonth } from 'date-fns';
+import { totalBudgetUsage } from '@/lib/budgetUsage';
 
 interface BudgetEntry {
   id?: string;
@@ -23,17 +24,42 @@ const BudgetPage: React.FC = () => {
   const [usage, setUsage] = useState<Record<string, number>>({});
   const [form, setForm] = useState<Record<string, { limit: string; note: string }>>({});
   const [saving, setSaving] = useState<string | null>(null);
+  const [expenseRows, setExpenseRows] = useState(0); // rows counted for this month
 
   const thisMonth = format(new Date(), 'yyyy-MM');
+
+  // ── D-E3: Supabase caps a single select at 1000 rows. Fetch this
+  // month server-side (gte/lte on expense_date) in 1000-row pages,
+  // so usage never silently loses older rows once a table grows
+  // past 1000. expense_budgets / user_profiles are small lookup
+  // tables, not expense tables, so they keep their plain select.
+  const fetchPaged = async (table: string, cols: string, from: string, to: string): Promise<any[]> => {
+    const all: any[] = [];
+    let start = 0;
+    for (;;) {
+      const { data, error } = await supabase.from(table).select(cols)
+        .gte('expense_date', from).lte('expense_date', to)
+        .order('expense_date', { ascending: false })
+        .range(start, start + 999);
+      if (error) throw error;
+      all.push(...(data || []));
+      if ((data || []).length < 1000) break;
+      start += 1000;
+    }
+    return all;
+  };
 
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [empRes, budgetRes, fieldRes, empExpRes] = await Promise.all([
+      const [y, mo] = thisMonth.split('-').map(Number);
+      const from = `${thisMonth}-01`;
+      const to = format(endOfMonth(new Date(y, mo - 1, 1)), 'yyyy-MM-dd');
+      const [empRes, budgetRes, fieldRows, empExpRows] = await Promise.all([
         supabase.from('user_profiles').select('id,name,role').eq('is_active', true).in('role', ['employee', 'field_boy']),
         supabase.from('expense_budgets').select('*'),
-        supabase.from('field_expenses').select('field_boy_id,conveyance_amount,credit_total,expense_date,status'),
-        supabase.from('employee_expenses').select('user_id,amount,expense_date,status'),
+        fetchPaged('field_expenses', 'field_boy_id,conveyance_amount,credit_total,expense_date,status', from, to),
+        fetchPaged('employee_expenses', 'user_id,amount,expense_date,status', from, to),
       ]);
 
       setEmployees(empRes.data || []);
@@ -47,18 +73,31 @@ const BudgetPage: React.FC = () => {
       setBudgets(bm);
       setForm(fm);
 
+      // D-E5: ONE budget definition everywhere — conveyance +
+      // employee-expenses, pending + approved, EXCLUDING collected
+      // credit (money in, not spend). See src/lib/budgetUsage.ts.
       const usageMap: Record<string, number> = {};
-      (fieldRes.data || [])
-        .filter((e: any) => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth))
+      const fieldByUser = new Map<string, any[]>();
+      const empByUser = new Map<string, any[]>();
+      (fieldRows || [])
+        .filter((e: any) => e.expense_date?.startsWith(thisMonth))
         .forEach((e: any) => {
-          usageMap[e.field_boy_id] = (usageMap[e.field_boy_id] || 0) + Number(e.conveyance_amount || 0) + Number(e.credit_total || 0);
+          const list = fieldByUser.get(e.field_boy_id) || [];
+          list.push(e);
+          fieldByUser.set(e.field_boy_id, list);
         });
-      (empExpRes.data || [])
-        .filter((e: any) => e.status !== 'rejected' && e.expense_date?.startsWith(thisMonth))
+      (empExpRows || [])
+        .filter((e: any) => e.expense_date?.startsWith(thisMonth))
         .forEach((e: any) => {
-          usageMap[e.user_id] = (usageMap[e.user_id] || 0) + Number(e.amount || 0);
+          const list = empByUser.get(e.user_id) || [];
+          list.push(e);
+          empByUser.set(e.user_id, list);
         });
+      new Set([...fieldByUser.keys(), ...empByUser.keys()]).forEach((id) => {
+        usageMap[id] = totalBudgetUsage(fieldByUser.get(id) || [], empByUser.get(id) || []);
+      });
       setUsage(usageMap);
+      setExpenseRows((fieldRows || []).length + (empExpRows || []).length);
     } catch (e: any) {
       toast.error('Failed to load budgets');
     } finally {
@@ -111,6 +150,10 @@ const BudgetPage: React.FC = () => {
           <p className="text-sm text-slate-500">Har employee ka monthly expense budget set karo — {format(new Date(), 'MMMM yyyy')}</p>
         </div>
       </div>
+
+      {!loading && (
+        <p className="text-xs text-slate-400 -mt-3">{expenseRows} expense rows counted for {format(new Date(), 'MMMM yyyy')}</p>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="divide-y divide-slate-100">

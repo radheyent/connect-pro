@@ -18,11 +18,18 @@
     <meta name="apple-mobile-web-app-title" content="CPro" />
 
     <!-- Icons -->
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <!-- iOS home-screen icon must be a PNG (Safari does not accept SVG here).
+         icon-192.png now holds the NEW logo locally, but binary PNGs cannot
+         be pushed with the connector — upload public/icon-192.png,
+         public/icon-512.png and public/favicon.png via the GitHub website
+         for the live site to pick them up. -->
     <link rel="apple-touch-icon" href="/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png" />
+
+    <!-- Fonts (A-F31): Geist Variable everywhere — the old Manrope / Plus
+         Jakarta Sans Google Fonts links were removed so the login page uses
+         the same font as the rest of the app. Geist loads via @fontsource
+         in src/index.css. -->
 
     <!-- No Google/AI Studio references -->
   </head>
