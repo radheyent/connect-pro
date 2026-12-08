@@ -141,3 +141,22 @@ closed, and confirm a sale while the admin's app is closed.
   (login re-saves it silently) or tap Allow again.
 - **Function logs**: Supabase dashboard → Edge Functions → send-push →
   Logs, or `supabase functions logs send-push`.
+
+## Lead completed on the Calling page → "Sale closed" push + Pending Sales gate (2026-12-08)
+
+- The same function also handles `leads` UPDATE where `status` moves into
+  `Complete`: it pushes **"Sale closed"** to **all admins**, with the
+  employee's name, the customer name and the phone. Tapping it opens
+  **`/admin/sales/pending`** — the new Pending Sales gate tab.
+- Completing a lead does NOT create a sale record. The sale is created only
+  when the admin reviews the lead in Pending Sales and approves it — see
+  SALES_SETUP.md §8.6.
+- Field-name fix (2026-12-08): the Complete handler (and the assign handler)
+  originally read `record.customer_name` / `record.customer_phone`, but the
+  `leads` table stores `name` / `phone` — so those pushes would have arrived
+  with no customer name or phone. Both now read `record.name` / `record.phone`.
+  (`sales_records` really does have `customer_name` / `customer_phone`, so
+  the sale-Confirm branch was already correct.)
+- After changing this code, **redeploy the function** through the dashboard
+  editor (same steps as §4) — the deployed function does not update itself
+  when the repo changes.

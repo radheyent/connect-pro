@@ -395,6 +395,43 @@ more than once). New projects get everything from the main script.
   Changing a rate re-computes both (the month-wise summary reads
   the current rates when it loads).
 
+### 8.6 Pending Sales — the gate between a completed lead and a confirmed sale
+
+- New Admin tab **Pending Sales** (`/admin/sales/pending`, second tab in
+  Sales). It lists Complete leads that have NOT been added to Sales yet.
+  A sale only becomes a sale when the admin reviews it here and approves it.
+- **Matching is by customer phone ONLY** — the date does not matter (Ricky,
+  2026-12-08). Once any sale exists for that phone, the lead leaves the
+  gate. There are no old leads in the system, so no date cut-off is needed.
+- No new table / SQL / schema change: the gate is derived from `leads`
+  (Calling project, `status = 'Complete'`) minus `sales_records`
+  (Sales project, by `customer_phone`).
+- The admin reviews one lead at a time — customer, phone, assigned employee,
+  completion date, operator and notes are already filled in — and completes
+  the missing details, mainly Activation Type, Closed By, Expense (visit
+  charge) and Credit (collected). One action: **"Approve & Add to Sales"**.
+- **Final Remarks blank = Confirm sale; "Pending" = Pending sale.** A Pending
+  sale is later confirmed from the Sales tab, never from the gate — a Pending
+  sale never stays in the gate.
+- **Port code: no entry is created for it anywhere.** The port code goes
+  into TRAI's application, and the admin changes Pending to Confirm manually
+  in Sales after the sale is confirmed. (The old "Port code" hint in the
+  form's Remarks placeholder was removed.)
+- **Multi-number customers:** if a customer takes 2 or more numbers, the
+  admin can add another sale for the same customer right after approving —
+  "Add another number for this customer" reopens the form with the same
+  customer details, only the number / connection type / amounts are fresh.
+- **Incentive stays manual** for this feature — no incentive logic changed.
+- **Wrongly completed leads** leave the gate when their lead status is
+  changed back from Complete in Lead Management; there is no separate
+  dismiss button in the gate.
+- **Completion date:** `leads.completed_date` is now set whenever a lead
+  becomes Complete — from the employee call-save, the employee edit, the
+  admin edit in Lead Management, and the field-boy Complete action (which
+  already set it). Dashboards/reports already read this column.
+- **Notification:** completing a lead from the Calling page pushes
+  "Sale closed" to all admins (see PUSH_SETUP.md); tapping it opens this tab.
+
 ## 9. Optional SQL files — run in the 2nd project ONLY, when approved
 
 These three files were added in the Dec 2026 review batch. None of
