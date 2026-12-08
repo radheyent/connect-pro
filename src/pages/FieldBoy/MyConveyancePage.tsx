@@ -11,7 +11,7 @@ import { format } from 'date-fns';
 import { totalBudgetUsage } from '@/lib/budgetUsage';
 import {
   MapPin, IndianRupee, Plus, ChevronDown, ChevronUp, ChevronLeft, ChevronRight,
-  Calculator, Car, AlertTriangle, Filter, Calendar, Search,
+  Calculator, Car, AlertTriangle, Filter, Calendar, Search, Pencil, Trash2,
 } from 'lucide-react';
 
 /* ─────────────────────────────────────────────────────────────
@@ -90,6 +90,11 @@ const MyConveyancePage: React.FC = () => {
   const [saving,    setSaving]    = useState(false);
   const [kmRate,    setKmRate]    = useState(5);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  // B-F19: editing a PENDING expense reuses the Add dialog. editingId is
+  // null for a new expense. deletingExp holds the row awaiting delete
+  // confirmation (in-app dialog, never window.confirm).
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deletingExp, setDeletingExp] = useState<any | null>(null);
   const [expandedId,   setExpandedId]   = useState<string | null>(null);
   const [closureTypes, setClosureTypes] = useState<string[]>([]);
 
@@ -343,7 +348,65 @@ const MyConveyancePage: React.FC = () => {
     setCredit(EMPTY_CREDIT);
     setShowCredit(false);
     setAmountAuto(true);
+    setEditingId(null);
     setIsAddOpen(false);
+  };
+
+  // ── Edit / Delete — PENDING rows only (B-F19) ───────────────────────────
+  // Approved / rejected rows can never be edited or deleted from here —
+  // the buttons are not rendered for them, AND the queries below also
+  // filter status = 'pending', so a bypassed UI cannot change them either.
+  // Receipt photo upload is deliberately NOT built here (needs Ricky's
+  // confirmation — Storage bucket + process); pending for now.
+  const openEdit = (exp: any) => {
+    if (exp.status !== 'pending') return;
+    const bd = exp.credit_breakdown || {};
+    setForm({
+      expense_date:      exp.expense_date,
+      description:       exp.description || '',
+      kilometres:        String(exp.kilometres ?? ''),
+      conveyance_amount: String(exp.conveyance_amount ?? ''),
+      notes:             exp.notes || '',
+    });
+    setCredit({
+      apartment_form:    String(bd.apartment_form ?? ''),
+      security_deposit:  String(bd.security_deposit ?? ''),
+      sim_charges:       String(bd.sim_charges ?? ''),
+      other_charges:     String(bd.other_charges ?? ''),
+      other_description: bd.other_description || '',
+    });
+    setShowCredit(Number(exp.credit_total) > 0);
+    // The saved amount is a fixed value now — a KM change must not
+    // overwrite it (same B-F20 rule as a hand-edited amount).
+    setAmountAuto(false);
+    setEditingId(exp.id);
+    setIsAddOpen(true);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deletingExp || !user) return;
+    setSaving(true);
+    try {
+      const { data, error } = await supabase
+        .from('field_expenses')
+        .delete()
+        .eq('id', deletingExp.id)
+        .eq('field_boy_id', user.id)
+        .eq('status', 'pending')
+        .select('id');
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        toast.error('This expense is no longer pending — it may have been approved already. Refresh and try again.');
+        return;
+      }
+      toast.success('Pending expense deleted');
+      setDeletingExp(null);
+      fetchData();
+    } catch (e: any) {
+      toast.error(e.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   // ── Submit with budget check (current month) ─────────────
@@ -357,9 +420,17 @@ const MyConveyancePage: React.FC = () => {
     if (showCredit && creditTotal === 0)        { toast.error('Enter at least one credit amount'); return; }
 
     const newAmount = parseFloat(form.conveyance_amount) || 0;
-    if (monthlyBudget !== null && (currentMonthUsed + newAmount) > monthlyBudget) {
+    // B-F19 (edit): the budget check uses the DIFFERENCE from the old
+    // amount, not the full new amount — the old amount is already counted
+    // in currentMonthUsed. Editing a past month's expense does not touch
+    // this month's budget at all, so no check applies to it. Reducing an
+    // expense is always allowed, even when already over budget.
+    const budgetBase = editingId
+      ? (editAffectsThisMonth ? currentMonthUsed - editingOldAmount : null)
+      : currentMonthUsed;
+    if (monthlyBudget !== null && budgetBase !== null && (budgetBase + newAmount) > monthlyBudget) {
       toast.error(
-        `Expense limit exceeded. Your monthly budget is ₹${monthlyBudget.toFixed(0)} and you have ₹${Math.max(0, remainingBudget!).toFixed(0)} remaining. Please contact Admin.`,
+        `Expense limit exceeded. Your monthly budget is ₹${monthlyBudget.toFixed(0)} and you have ₹${Math.max(0, monthlyBudget - budgetBase).toFixed(0)} remaining. Please contact Admin.`,
         { duration: 7000 }
       );
       return;
@@ -370,29 +441,30 @@ const MyConveyancePage: React.FC = () => {
     // call errors), the client-side check above has already run, so the
     // submit proceeds exactly as before. Run the SQL in
     // conveyance-budget-check.sql (repo root) to enable the backstop.
-    try {
-      const { data, error } = await supabase.rpc('check_conveyance_budget', {
-        p_user_id: user!.id,
-        p_amount: newAmount,
-        p_month: new Date().toISOString().slice(0, 7),
-      });
-      if (!error && data && (data as any).allowed === false) {
-        const used = Number((data as any).used ?? currentMonthUsed) || 0;
-        const limit = Number((data as any).limit ?? monthlyBudget) || 0;
-        toast.error(
-          `Expense limit exceeded. Your monthly budget is ₹${limit.toFixed(0)} and you have ₹${Math.max(0, limit - used).toFixed(0)} remaining. Please contact Admin.`,
-          { duration: 7000 }
-        );
-        return;
-      }
-    } catch { /* RPC not installed — client-side check already applied */ }
+    // For an edit the RPC gets the DELTA (new - old), because the DB's
+    // used total already includes the old amount.
+    if (!editingId || editAffectsThisMonth) {
+      try {
+        const { data, error } = await supabase.rpc('check_conveyance_budget', {
+          p_user_id: user!.id,
+          p_amount: editingId ? newAmount - editingOldAmount : newAmount,
+          p_month: new Date().toISOString().slice(0, 7),
+        });
+        if (!error && data && (data as any).allowed === false) {
+          const used = Number((data as any).used ?? currentMonthUsed) || 0;
+          const limit = Number((data as any).limit ?? monthlyBudget) || 0;
+          toast.error(
+            `Expense limit exceeded. Your monthly budget is ₹${limit.toFixed(0)} and you have ₹${Math.max(0, limit - used).toFixed(0)} remaining. Please contact Admin.`,
+            { duration: 7000 }
+          );
+          return;
+        }
+      } catch { /* RPC not installed — client-side check already applied */ }
+    }
 
     setSaving(true);
     try {
-      const { error } = await supabase.from('field_expenses').insert({
-        field_boy_id:      user!.id,
-        lead_id:           null,
-        closure_type:      'adhoc',
+      const rowValues = {
         expense_date:      form.expense_date,
         kilometres:        parseFloat(form.kilometres),
         conveyance_amount: parseFloat(form.conveyance_amount),
@@ -407,10 +479,34 @@ const MyConveyancePage: React.FC = () => {
           other_description: credit.other_description.trim(),
         } : {},
         notes:  form.notes.trim() || null,
-        status: 'pending',
-      });
-      if (error) throw error;
-      toast.success('Expense submitted — awaiting admin approval 🕐');
+      };
+      if (editingId) {
+        // Update, guarded to pending rows only — if the admin approved it
+        // in the meantime, no row matches and we tell the user to refresh.
+        const { data, error } = await supabase
+          .from('field_expenses')
+          .update(rowValues)
+          .eq('id', editingId)
+          .eq('field_boy_id', user!.id)
+          .eq('status', 'pending')
+          .select('id');
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          toast.error('This expense is no longer pending — it may have been approved already. Refresh and try again.');
+          return;
+        }
+        toast.success('Expense updated — still pending approval 🕐');
+      } else {
+        const { error } = await supabase.from('field_expenses').insert({
+          field_boy_id:      user!.id,
+          lead_id:           null,
+          closure_type:      'adhoc',
+          ...rowValues,
+          status: 'pending',
+        });
+        if (error) throw error;
+        toast.success('Expense submitted — awaiting admin approval 🕐');
+      }
       resetAndClose();
       fetchData();
     } catch (e: any) {
@@ -421,8 +517,17 @@ const MyConveyancePage: React.FC = () => {
   };
 
   // Preview — would this exceed budget?
+  // B-F19 (edit): the preview also uses the difference from the old
+  // amount, so editing does not double-count the amount already used.
+  const editingRow = editingId ? expenses.find((e: any) => e.id === editingId) : null;
+  const editingOldAmount = editingRow ? Number(editingRow.conveyance_amount) || 0 : 0;
+  const editingOldMonth = editingRow ? String(editingRow.expense_date || '').slice(0, 7) : '';
+  const editAffectsThisMonth = !!editingId && editingOldMonth === currentMonth();
   const previewAmount   = parseFloat(form.conveyance_amount) || 0;
-  const wouldExceed     = monthlyBudget !== null && (currentMonthUsed + previewAmount) > monthlyBudget;
+  const previewUsed     = editingId
+    ? (editAffectsThisMonth ? currentMonthUsed - editingOldAmount + previewAmount : currentMonthUsed)
+    : currentMonthUsed + previewAmount;
+  const wouldExceed     = monthlyBudget !== null && previewUsed > monthlyBudget;
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -434,7 +539,7 @@ const MyConveyancePage: React.FC = () => {
           <p className="text-xs text-slate-500 mt-0.5">{periodLabel} — approved entries only in summary</p>
         </div>
         <Button
-          onClick={() => { setForm(EMPTY_FORM); setCredit(EMPTY_CREDIT); setShowCredit(false); setIsAddOpen(true); }}
+          onClick={() => { setForm(EMPTY_FORM); setCredit(EMPTY_CREDIT); setShowCredit(false); setEditingId(null); setIsAddOpen(true); }}
           disabled={overBudget}
           title={overBudget ? 'Monthly budget limit reached. Contact Admin.' : 'Add new expense'}
         >
@@ -691,13 +796,38 @@ const MyConveyancePage: React.FC = () => {
                         <p className="text-xs text-slate-400 italic">{exp.notes}</p>
                       )}
                     </div>
-                    {hasCredit && (
-                      <button
-                        onClick={() => setExpandedId(isExpanded ? null : exp.id)}
-                        className="shrink-0 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 p-1">
-                        {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                      </button>
-                    )}
+                    <div className="flex shrink-0 items-start gap-0.5">
+                      {/* B-F19: pending rows can be edited / deleted by the
+                          field boy himself — approved / rejected rows show
+                          no buttons at all. */}
+                      {exp.status === 'pending' && (
+                        <>
+                          <button
+                            onClick={() => openEdit(exp)}
+                            title="Edit this pending expense"
+                            aria-label="Edit expense"
+                            className="shrink-0 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 p-1"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => setDeletingExp(exp)}
+                            title="Delete this pending expense"
+                            aria-label="Delete expense"
+                            className="shrink-0 text-slate-400 hover:text-red-600 dark:hover:text-red-400 p-1"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </>
+                      )}
+                      {hasCredit && (
+                        <button
+                          onClick={() => setExpandedId(isExpanded ? null : exp.id)}
+                          className="shrink-0 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 p-1">
+                          {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {isExpanded && exp.credit_breakdown && (
                     <div className="mx-4 mb-3 p-3 bg-green-50 dark:bg-green-950/20 border border-green-100 dark:border-green-900 rounded-xl">
@@ -748,7 +878,7 @@ const MyConveyancePage: React.FC = () => {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <MapPin className="h-5 w-5 text-blue-500" />
-              Add Conveyance Expense
+              {editingId ? 'Edit Conveyance Expense' : 'Add Conveyance Expense'}
             </DialogTitle>
           </DialogHeader>
 
@@ -763,7 +893,9 @@ const MyConveyancePage: React.FC = () => {
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               {overBudget
                 ? 'Budget limit reached. Cannot submit new expenses.'
-                : `Budget: ₹${currentMonthUsed.toFixed(0)} used of ₹${monthlyBudget.toFixed(0)} — ₹${remainingBudget!.toFixed(0)} remaining`}
+                : editingId
+                  ? 'Editing a pending expense — the budget check uses the difference from the old amount.'
+                  : `Budget: ₹${currentMonthUsed.toFixed(0)} used of ₹${monthlyBudget.toFixed(0)} — ₹${remainingBudget!.toFixed(0)} remaining`}
             </div>
           )}
 
@@ -774,8 +906,8 @@ const MyConveyancePage: React.FC = () => {
                 : 'bg-green-50 border border-green-200 text-green-700'
             }`}>
               {wouldExceed
-                ? `⚠️ This expense of ₹${previewAmount.toFixed(0)} would exceed your budget by ₹${((currentMonthUsed + previewAmount) - monthlyBudget).toFixed(0)}`
-                : `✅ After this: ₹${(currentMonthUsed + previewAmount).toFixed(0)} of ₹${monthlyBudget.toFixed(0)}`}
+                ? `⚠️ This expense of ₹${previewAmount.toFixed(0)} would exceed your budget by ₹${(previewUsed - monthlyBudget).toFixed(0)}`
+                : `✅ After this: ₹${previewUsed.toFixed(0)} of ₹${monthlyBudget.toFixed(0)}`}
             </div>
           )}
 
@@ -883,10 +1015,32 @@ const MyConveyancePage: React.FC = () => {
             <Button variant="outline" onClick={resetAndClose} disabled={saving}>Cancel</Button>
             <Button
               onClick={handleSubmit}
-              disabled={saving || (monthlyBudget !== null && overBudget)}
+              disabled={saving || (monthlyBudget !== null && overBudget && !editingId)}
               className="bg-blue-600 hover:bg-blue-700"
             >
-              {saving ? 'Submitting...' : 'Submit Expense'}
+              {saving ? 'Submitting...' : editingId ? 'Save Changes' : 'Submit Expense'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Delete confirm — pending rows only (B-F19) ── */}
+      <Dialog open={!!deletingExp} onOpenChange={v => { if (!v) setDeletingExp(null); }}>
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle>Delete pending expense?</DialogTitle>
+          </DialogHeader>
+          {deletingExp && (
+            <p className="text-sm text-slate-500">
+              {deletingExp.description || 'Ad-hoc Expense'} — {deletingExp.expense_date} — ₹{deletingExp.conveyance_amount}.
+              This cannot be undone. Only pending expenses can be deleted; approved
+              or rejected ones stay as they are.
+            </p>
+          )}
+          <DialogFooter className="gap-2 pt-2">
+            <Button variant="outline" onClick={() => setDeletingExp(null)} disabled={saving}>Cancel</Button>
+            <Button variant="destructive" onClick={handleDeleteConfirm} disabled={saving}>
+              {saving ? 'Deleting...' : 'Delete'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -68,7 +71,8 @@ const dayLabel = (d: string): string =>
  *  - A gentle reminder is shown the day after 3 working days in a row of late arrival / early leave.
  */
 const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const navigate = useNavigate();
   const userId = user?.id;
 
   const [now, setNow] = useState<Date>(() => new Date());
@@ -81,6 +85,9 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   const [warnDate, setWarnDate] = useState<string | null>(null);
   const [acting, setActing] = useState<'in' | 'out' | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // B-F44: correction request (frontend-only — no backend table yet).
+  const [correctOpen, setCorrectOpen] = useState(false);
+  const [correctTime, setCorrectTime] = useState('');
 
   // Live clock
   useEffect(() => {
@@ -168,6 +175,26 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
     else void doCheckOut();
   };
 
+  // ── Missed check-out correction request (B-F44, frontend-only) ──────────
+  // The banner used to be a dead end ("tell your admin"). Now the employee
+  // can open a prefilled note, add their actual out time, and copy the
+  // message to send to the admin (e.g. on WhatsApp). Nothing is saved in
+  // the app — a correction-request record would need a backend table
+  // (pending Ricky's decision), so the note is the fix for now.
+  const missedLabel = missed.map(dayLabel).join(', ');
+  const correctionMessage =
+    `Hi, I missed check-out on ${missedLabel}. ` +
+    `My actual out time was ${correctTime ? clock12(correctTime) : '(not sure)'}. ` +
+    `Please add the correct out time. Thanks${profile?.name ? ` — ${profile.name}` : ''}`;
+  const copyCorrection = async () => {
+    try {
+      await navigator.clipboard.writeText(correctionMessage);
+      toast.success('Message copied — send it to your admin');
+    } catch {
+      toast.error('Could not copy — please type the message manually');
+    }
+  };
+
   // ── What is shown ─────────────────────────────────────────────────────────
   const state: 'none' | 'open' | 'done' | 'admin' = !today
     ? 'none'
@@ -199,8 +226,20 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
     <div className="space-y-3">
       {missed.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-          You did not check out on {missed.map(dayLabel).join(', ')}. Please tell your admin so the correct out time can
-          be added.
+          <div className="flex items-start gap-3">
+            <p className="flex-1">
+              You did not check out on {missedLabel}. Please tell your admin so the correct out time can
+              be added.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0 border-amber-400 bg-white text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900"
+              onClick={() => { setCorrectTime(''); setCorrectOpen(true); }}
+            >
+              Request correction
+            </Button>
+          </div>
         </div>
       )}
 
@@ -331,6 +370,43 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
             <Button className="bg-orange-600 text-white hover:bg-orange-700" onClick={doCheckOut}>
               Yes, check out
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Missed check-out correction request (B-F44 — frontend-only) */}
+      <Dialog open={correctOpen} onOpenChange={setCorrectOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Request check-out correction</DialogTitle>
+            <DialogDescription>
+              Missed check-out on {missedLabel}. Add your actual out time if you
+              remember it, copy the message, and send it to your admin.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">
+                My actual out time (optional)
+              </label>
+              <Input type="time" value={correctTime} onChange={e => setCorrectTime(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">
+                Message to admin
+              </label>
+              <Textarea readOnly rows={4} value={correctionMessage} />
+            </div>
+            <p className="text-xs text-slate-500">
+              This note is not saved in the app — a correction-request record
+              would need a backend table. Copy it and send it to your admin.
+            </p>
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" onClick={() => { setCorrectOpen(false); navigate('/employee/attendance'); }}>
+              View My Attendance
+            </Button>
+            <Button onClick={copyCorrection}>Copy message</Button>
           </div>
         </DialogContent>
       </Dialog>
