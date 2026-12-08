@@ -413,7 +413,7 @@ const SalesRecordForm: React.FC<Props> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Remarks</label>
-              <Input placeholder="e.g. Port code, SD 200 Paytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} className="text-sm" />
+              <Input placeholder="e.g. SD 200 Paytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} className="text-sm" />
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Final Remarks</label>

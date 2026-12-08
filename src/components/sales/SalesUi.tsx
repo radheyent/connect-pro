@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
-import { Settings2, Inbox, BarChart3, PlusCircle, Upload, FileText, BellRing } from 'lucide-react';
+import { Settings2, Inbox, BarChart3, PlusCircle, Upload, FileText, BellRing, Clock } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { cn } from '@/lib/utils';
 
@@ -335,6 +335,7 @@ export const downloadSalesCsv = (fileName: string, rows: _SalesRecord[], empLabe
    SalesReportsPage and SalesFollowUpsPage. */
 const SALES_TABS = [
   { label: 'Sales', path: '/admin/sales', icon: BarChart3 },
+  { label: 'Pending Sales', path: '/admin/sales/pending', icon: Clock },
   { label: 'Add Sale', path: '/admin/sales/entry', icon: PlusCircle },
   { label: 'Upload Sales', path: '/admin/sales/upload', icon: Upload },
   { label: 'Reports', path: '/admin/sales/reports', icon: FileText },
