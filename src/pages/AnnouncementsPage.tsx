@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+import { Skeleton } from '@/components/ui/skeleton';
+import { EmptyState } from '@/components/ui/loading-state';
 
 interface Announcement {
   id: string;
@@ -168,15 +170,17 @@ const AnnouncementsPage: React.FC = () => {
         {loading ? (
           Array(3).fill(0).map((_, i) => (
             <Card key={i} className="animate-pulse">
-              <CardHeader><div className="h-6 w-1/3 bg-slate-100 rounded" /></CardHeader>
-              <CardContent><div className="h-20 bg-slate-50 rounded" /></CardContent>
+              <CardHeader><Skeleton className="h-6 w-1/3" /></CardHeader>
+              <CardContent><Skeleton className="h-20" /></CardContent>
             </Card>
           ))
         ) : announcements.length === 0 ? (
-          <div className="text-center py-20 bg-white rounded-xl border border-dashed border-slate-300">
-            <VolumeX className="h-12 w-12 text-slate-300 mx-auto mb-3" />
-            <p className="text-slate-500 font-medium">No announcements yet</p>
-          </div>
+          <EmptyState
+            icon={<VolumeX className="h-12 w-12 text-slate-300 mx-auto mb-3" />}
+            title="No announcements yet"
+            titleClassName="text-slate-500 text-base font-medium"
+            className="py-20 bg-white rounded-xl border border-dashed border-slate-300"
+          />
         ) : (
           announcements.map((ann) => (
             <Card key={ann.id} className="overflow-hidden border-slate-200 shadow-sm hover:shadow-md transition-shadow">

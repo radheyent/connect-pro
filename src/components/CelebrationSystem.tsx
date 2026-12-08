@@ -9,6 +9,7 @@ import { X, Star, Zap, Trophy } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { showNativeNotification } from '@/lib/pushNotifications';
+import { LoadingSkeleton, EmptyState } from '@/components/ui/loading-state';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 export interface ActivityItem {
@@ -321,18 +322,14 @@ export const RecentActivityPanel: React.FC<{ onNavigate?: () => void }> = ({ onN
   }, [user?.id, profile?.id]); // eslint-disable-line
 
   if (loading) return (
-    <div className="space-y-2 p-1">
-      {[...Array(3)].map((_, i) => (
-        <div key={i} className="h-14 bg-slate-100 rounded-xl animate-pulse" />
-      ))}
-    </div>
+    <LoadingSkeleton rows={3} barClassName="h-14 rounded-xl" className="p-1" />
   );
 
   if (!items.length) return (
-    <div className="text-center py-8">
-      <Trophy className="h-8 w-8 text-slate-300 mx-auto mb-2" />
-      <p className="text-slate-400 text-sm">No recent activity yet</p>
-    </div>
+    <EmptyState
+      icon={<Trophy className="h-8 w-8 text-slate-300 mx-auto mb-2" />}
+      title="No recent activity yet"
+    />
   );
 
   return (
