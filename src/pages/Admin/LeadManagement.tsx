@@ -390,9 +390,6 @@ const LeadManagement: React.FC = () => {
   const [activeLead,       setActiveLead]       = useState<any>(null);
   const [editStatus,       setEditStatus]       = useState('');
   const [editPhone,        setEditPhone]        = useState('');
-  // B-F25: duplicate-phone warning (not a block) for the Edit dialog.
-  const [editDupWarning,   setEditDupWarning]   = useState<any>(null);
-  const [editSaveAnyway,   setEditSaveAnyway]   = useState(false);
   const [editFollowUpDate, setEditFollowUpDate] = useState('');
   const [editFollowUpTime, setEditFollowUpTime] = useState('');
   const [editNotes,        setEditNotes]        = useState('');
@@ -548,8 +545,6 @@ const LeadManagement: React.FC = () => {
     setActiveLead(lead);
     setEditStatus(lead.status || 'Fresh');
     setEditPhone(lead.phone || '');
-    setEditDupWarning(null);
-    setEditSaveAnyway(false);
     setEditAssigneeId(lead.assigned_to || '');
     setEditFollowUpDate(lead.follow_up_date || '');
     setEditFollowUpTime(lead.follow_up_time || '');
@@ -566,14 +561,13 @@ const LeadManagement: React.FC = () => {
   const handleUpdateLead = async () => {
     if (!activeLead) return;
     if (editStatus === 'Follow-up' && !editFollowUpDate) { toast.error('Follow-up date zaroori hai'); return; }
-    // B-F25: 10-digit validation on the normalised number + duplicate warning
-    // (not a block — the admin can still save after ticking "Save anyway").
+    // 10-digit validation on the normalised number only. NO duplicate
+    // check here (Ricky, 2026-12-08): duplicates are checked ONCE, when
+    // the lead is added (AddLeadForm / upload). Checking again on every
+    // edit/assign was a wasted query on every save — the system cannot
+    // hold a duplicate that was never allowed in.
     const digits = normalizePhone(editPhone);
     if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
-    if (!editSaveAnyway) {
-      const dup = await findDuplicatePhone(digits, activeLead.id);
-      if (dup) { setEditDupWarning(dup); return; }
-    }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }
@@ -1091,17 +1085,7 @@ const LeadManagement: React.FC = () => {
               <StatusSelect value={editStatus} onChange={setEditStatus} allowComplete /></div>
 
             <div><label className="text-xs font-medium text-slate-600 mb-1 block">Phone</label>
-              <Input value={editPhone} onChange={e => { setEditPhone(e.target.value); setEditDupWarning(null); setEditSaveAnyway(false); }} placeholder="10-digit mobile number" /></div>
-
-            {editDupWarning && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-2">
-                <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" /> This phone already exists: {editDupWarning.name} ({editDupWarning.phone}) — {editDupWarning.status || 'Fresh'}</p>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <Checkbox checked={editSaveAnyway} onCheckedChange={v => setEditSaveAnyway(!!v)} />
-                  <span>Save anyway — keep the duplicate phone</span>
-                </label>
-              </div>
-            )}
+              <Input value={editPhone} onChange={e => setEditPhone(e.target.value)} placeholder="10-digit mobile number" /></div>
 
             {editStatus === 'Follow-up' && (
               <div className="grid grid-cols-2 gap-3">
