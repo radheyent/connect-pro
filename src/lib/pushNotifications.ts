@@ -19,6 +19,42 @@ export function isPushSupported() {
   return 'serviceWorker' in navigator && 'PushManager' in window;
 }
 
+// Shared subscribe + save step, used by both enablePushNotifications (first
+// allow) and ensurePushSubscription (re-check after the VAPID key appears).
+async function subscribeAndSave(userId: string) {
+  const registration = await navigator.serviceWorker.ready;
+
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY as string),
+    });
+  }
+
+  const subJson = subscription.toJSON();
+
+  // Save subscription against this user so backend can target them.
+  // endpoint is UNIQUE in push_subscriptions, so re-saving the same
+  // subscription is a harmless no-op update, not a duplicate row.
+  const { error } = await supabase.from('push_subscriptions').upsert(
+    {
+      user_id: userId,
+      endpoint: subJson.endpoint,
+      p256dh: subJson.keys?.p256dh,
+      auth: subJson.keys?.auth,
+    },
+    { onConflict: 'endpoint' }
+  );
+
+  if (error) {
+    console.error('Failed to save push subscription:', error);
+    return { ok: false, reason: 'save_failed' as const };
+  }
+
+  return { ok: true, push: true as const };
+}
+
 // Call this after login (e.g. from a "Enable Notifications" button or AuthContext).
 // Returns { ok: true, push: true } when a real push subscription was saved,
 // { ok: true, push: false } when only local (on-device) notifications were
@@ -39,35 +75,24 @@ export async function enablePushNotifications(userId: string) {
     return { ok: true, push: false as const };
   }
 
-  const registration = await navigator.serviceWorker.ready;
+  return subscribeAndSave(userId);
+}
 
-  let subscription = await registration.pushManager.getSubscription();
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-    });
+// Silent re-check (A-F21): if the user granted permission BEFORE the VAPID
+// key was set, no subscription was ever saved — and the Allow banner never
+// shows again, because permission is already 'granted'. So on every login,
+// if permission is already granted and a key is now configured, make sure a
+// subscription exists. No prompt, no toast — best-effort only.
+export async function ensurePushSubscription(userId: string) {
+  try {
+    if (!isPushSupported()) return;
+    if (!VAPID_PUBLIC_KEY) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    await subscribeAndSave(userId);
+  } catch (e) {
+    // Never break login over a subscription re-check.
+    console.warn('ensurePushSubscription failed:', e);
   }
-
-  const subJson = subscription.toJSON();
-
-  // Save subscription against this user so backend can target them
-  const { error } = await supabase.from('push_subscriptions').upsert(
-    {
-      user_id: userId,
-      endpoint: subJson.endpoint,
-      p256dh: subJson.keys?.p256dh,
-      auth: subJson.keys?.auth,
-    },
-    { onConflict: 'endpoint' }
-  );
-
-  if (error) {
-    console.error('Failed to save push subscription:', error);
-    return { ok: false, reason: 'save_failed' as const };
-  }
-
-  return { ok: true, push: true as const };
 }
 
 export async function disablePushNotifications() {

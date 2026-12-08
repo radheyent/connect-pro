@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   enablePushNotifications,
+  ensurePushSubscription,
   isPushSupported,
   getNotificationPermissionState,
 } from '@/lib/pushNotifications';
@@ -21,6 +22,13 @@ export default function NotificationPrompt() {
   useEffect(() => {
     if (!user) return;
     if (!isPushSupported()) return;
+    // Already allowed earlier (possibly before the VAPID key existed, so no
+    // subscription was ever saved): silently make sure one exists now, so
+    // server push starts working without the user doing anything.
+    if (getNotificationPermissionState() === 'granted') {
+      ensurePushSubscription(user.id);
+      return;
+    }
     if (getNotificationPermissionState() !== 'default') return;
     const laterAt = Number(localStorage.getItem(LATER_KEY) || 0);
     if (laterAt && Date.now() - laterAt < LATER_MS) return; // snoozed
