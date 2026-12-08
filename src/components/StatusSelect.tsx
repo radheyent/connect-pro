@@ -64,6 +64,12 @@ const IconChevronDown = ({ className }: { className?: string }) => (
   </Svg>
 );
 
+const IconFresh = ({ className }: { className?: string }) => (
+  <Svg className={className}>
+    <path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z" />
+  </Svg>
+);
+
 // ─── Options (unchanged) ─────────────────────────────────────
 
 export const STATUS_OPTIONS = [
@@ -209,6 +215,42 @@ export const STATUS_OPTIONS = [
   },
 ];
 
+// ─── Placeholder for statuses not in the 5 options (e.g. "Fresh") ────────
+// B-F31: previously a "Fresh" lead rendered a plain vertical list while every
+// other status rendered the selected-card + popover — the same control looked
+// and behaved differently. Now an unknown status shows this neutral card as
+// its trigger, with the same popover as every other status. The card only
+// DISPLAYS the current state; picking an option still calls onChange with
+// that option's value, exactly as before.
+const FRESH_PLACEHOLDER = {
+  value: 'Fresh',
+  label: 'Fresh',
+  description: 'Not called yet — tap to set a status',
+  badgeLabel: 'NEW',
+  Icon: IconFresh,
+  cardBg: 'bg-[linear-gradient(135deg,#eef0f4,#e2e5ec)]',
+  cardBorder: 'border-[#c9cedb]',
+  iconBg: 'bg-[linear-gradient(135deg,#c9cedb,#b3bacd)]',
+  iconStroke: 'stroke-[#5a6278]',
+  titleColor: 'text-[#3d4356]',
+  descColor: 'text-[#6d7488]',
+  badgeColor: 'text-[#6d7488]',
+  badgeBorder: 'border-[#b3bacd]',
+  badgeBg: 'bg-[rgba(90,100,130,0.1)]',
+  selCardBg: 'bg-[linear-gradient(135deg,#1c2030,#141624)]',
+  selCardBorder: 'border-[#5b6899]',
+  selCardGlow: 'shadow-[0_0_0_1px_#3d4d7a,0_6px_24px_rgba(80,100,160,0.25)]',
+  selIconBg: 'bg-[linear-gradient(135deg,#252d48,#1a2038)]',
+  selIconStroke: 'stroke-[#8fa0c8]',
+  selTitleColor: 'text-[#8fa0c8]',
+  selDescColor: 'text-[rgba(143,160,200,0.45)]',
+  selBadgeColor: 'text-[#5a6e9a]',
+  selBadgeBorder: 'border-[#252f50]',
+  selBadgeBg: 'bg-[rgba(20,24,40,0.7)]',
+  selCheckBg: 'bg-[#252d48]',
+  selCheckStroke: 'stroke-[#8fa0c8]',
+};
+
 // ─── Component (updated) ─────────────────────────────────────
 
 interface StatusSelectProps {
@@ -259,63 +301,57 @@ const StatusSelect: React.FC<StatusSelectProps> = ({
     setPopoverOpen(false);
   };
 
-  // If the current status is not in our options (e.g., "Fresh"), show all options as a list
-  if (!selected) {
-    return (
-      <div className={cn('space-y-[5px]', className)}>
-        {options.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            disabled={disabled}
-            onClick={() => handleSelect(opt.value)}
-            className={cn(
-              'w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-[13px] border text-left',
-              'transition-[opacity,transform] duration-150 ease-out',
-              'active:scale-[0.98]',
-              opt.cardBg,
-              opt.cardBorder
-            )}
-          >
-            {/* Icon */}
-            <span
-              className={cn(
-                'w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0',
-                opt.iconBg
-              )}
-            >
-              <opt.Icon className={cn('w-3.5 h-3.5', opt.iconStroke)} />
-            </span>
+  // B-F31: an unknown status ("Fresh", or any value not in the 5 options)
+  // shows the neutral placeholder card as its trigger — the same
+  // trigger + popover layout as every other status. `others` already
+  // contains all options when nothing is selected, so the popover lists
+  // everything either way.
+  const display = selected ?? {
+    ...FRESH_PLACEHOLDER,
+    label: value || 'Select status',
+    description:
+      value === 'Fresh'
+        ? 'Not called yet — tap to set a status'
+        : 'Tap to set a status',
+    badgeLabel: value === 'Fresh' ? 'NEW' : 'STATUS',
+  };
 
-            {/* Text */}
-            <div className="flex-1 min-w-0">
-              <p className={cn('text-[12px] font-bold tracking-tight mb-0.5', opt.titleColor)}>
-                {opt.label}
-              </p>
-              <p className={cn('text-[10px] leading-snug', opt.descColor)}>
-                {opt.description}
-              </p>
-            </div>
+  // B-F32: keyboard support. Focus the first option when the popover
+  // opens; ArrowDown / ArrowUp move between options; Enter / Space on the
+  // trigger toggles the popover; Escape closes it and returns focus to
+  // the trigger. The document-level Escape handler (above) still closes
+  // it too — both just set it closed.
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  useEffect(() => {
+    if (popoverOpen) optionRefs.current[0]?.focus();
+  }, [popoverOpen]);
 
-            {/* Badge */}
-            <span
-              className={cn(
-                'shrink-0 text-[7px] font-bold tracking-[.05em] px-1 py-px rounded-[4px] border',
-                opt.badgeColor,
-                opt.badgeBorder,
-                opt.badgeBg
-              )}
-            >
-              {opt.badgeLabel}
-            </span>
+  const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    if (disabled) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setPopoverOpen((prev) => !prev);
+    } else if (e.key === 'Escape') {
+      setPopoverOpen(false);
+    }
+  };
 
-            {/* Empty spacer (since no right icon needed) */}
-            <span className="w-[14px] h-[14px] shrink-0" />
-          </button>
-        ))}
-      </div>
-    );
-  }
+  const handlePopoverKeyDown = (e: React.KeyboardEvent) => {
+    const items = optionRefs.current.filter(Boolean) as HTMLButtonElement[];
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      (items[idx + 1] ?? items[0])?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      (items[idx - 1] ?? items[items.length - 1])?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setPopoverOpen(false);
+      triggerRef.current?.focus();
+    }
+  };
 
   // ─── Selected status exists: show trigger card + popover ────────
 
@@ -414,31 +450,42 @@ const StatusSelect: React.FC<StatusSelectProps> = ({
     <div className={cn('relative', className)} ref={containerRef}>
       {/* Trigger card */}
       <div
+        ref={triggerRef}
         role="button"
         tabIndex={0}
         aria-expanded={popoverOpen}
+        aria-haspopup="listbox"
         onClick={() => {
           if (!disabled) setPopoverOpen((prev) => !prev);
         }}
-        className="active:scale-[0.98] transition-transform duration-150 cursor-pointer select-none"
+        onKeyDown={handleTriggerKeyDown}
+        className="active:scale-[0.98] transition-transform duration-150 cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-[13px]"
       >
-        {cardContent(selected, true, !popoverOpen, popoverOpen)}
+        {cardContent(display, true, !popoverOpen, popoverOpen)}
       </div>
 
       {/* Popover (only other options) */}
       {popoverOpen && (
         <div
+          role="listbox"
+          aria-label="Change status"
+          onKeyDown={handlePopoverKeyDown}
           className={cn(
             'absolute left-0 right-0 mt-1 z-50',
-            'bg-white/10 backdrop-blur-md rounded-[14px] border border-white/20',
+            // B-F32: solid background (was bg-white/10 translucent, which
+            // was unreadable over the page behind it).
+            'bg-white dark:bg-slate-900 rounded-[14px] border border-slate-200 dark:border-slate-700',
             'p-[5px] space-y-[5px]',
             'shadow-[0_12px_40px_rgba(0,0,0,0.3)]',
             'animate-in fade-in-0 zoom-in-95 origin-top'
           )}
         >
-          {others.map((opt) => (
+          {others.map((opt, i) => (
             <button
               key={opt.value}
+              ref={(el) => { optionRefs.current[i] = el; }}
+              role="option"
+              aria-selected={false}
               type="button"
               disabled={disabled}
               onClick={() => handleSelect(opt.value)}
@@ -452,7 +499,7 @@ const StatusSelect: React.FC<StatusSelectProps> = ({
 
       {/* Hint */}
       {!popoverOpen && (
-        <p className="text-center text-[10px] text-black/20 pt-1 tracking-[.04em] select-none">
+        <p className="text-center text-[10px] text-slate-500 dark:text-slate-400 pt-1 tracking-[.04em] select-none">
           tap to change
         </p>
       )}

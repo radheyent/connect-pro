@@ -1,0 +1,8 @@
+# Supabase config — Connect Pro (Test branch)
+# Only the send-push function lives here for now. It runs with verify_jwt
+# OFF on purpose: Supabase Database Webhooks cannot mint a JWT, so the
+# function authenticates webhook calls with a shared secret instead
+# (PUSH_WEBHOOK_SECRET, checked in the function code). See PUSH_SETUP.md.
+
+[functions.send-push]
+verify_jwt = false

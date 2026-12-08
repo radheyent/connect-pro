@@ -22,5 +22,8 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  // supabase/ is Deno code (npm: imports, Deno global) — type-checked by
+  // the Supabase CLI on deploy, not by the Vite/Node tsc run.
+  "exclude": ["supabase", "node_modules", "dist"]
 }

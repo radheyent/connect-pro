@@ -5,6 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { Toaster } from './components/ui/sonner';
 import { TooltipProvider } from './components/ui/tooltip';
+import { LoadingSpinner } from './components/ui/loading-state';
 
 // ── Code-split route pages (A-F9) ───────────────────────────────────────────
 // Each page loads on demand instead of all ~30 pages on first load.
@@ -43,15 +44,8 @@ const SalesFollowUpsPage  = React.lazy(() => import('./pages/Admin/SalesFollowUp
 const EmployeeMySalesPage = React.lazy(() => import('./pages/Employee/MySalesPage'));
 const FieldBoyMySalesPage = React.lazy(() => import('./pages/FieldBoy/MySalesPage'));
 
-// ── Shared loading spinner (same look as the auth loading screens) ─────────
-const RouteLoading = () => (
-  <div className="min-h-screen flex items-center justify-center bg-slate-900">
-    <div className="flex flex-col items-center gap-3">
-      <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-      <p className="text-slate-400 text-sm">Loading...</p>
-    </div>
-  </div>
-);
+// ── Route fallback uses the shared loading spinner (A-F34) ────────────────
+const RouteLoading = () => <LoadingSpinner fullScreen />;
 
 // Wrap a lazy page element in Suspense so the layout stays visible while
 // the page chunk loads.
@@ -98,14 +92,7 @@ const ProtectedRoute = React.memo(({
   const { user, profile, loading, profileMissing } = useAuth();
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-slate-400 text-sm">Loading...</p>
-        </div>
-      </div>
-    );
+    return <LoadingSpinner fullScreen />;
   }
 
   if (!user) return <Navigate to="/login" replace />;
@@ -129,14 +116,7 @@ const RoleRedirect = React.memo(() => {
   const { user, profile, loading, profileMissing } = useAuth();
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-slate-400 text-sm">Redirecting...</p>
-        </div>
-      </div>
-    );
+    return <LoadingSpinner fullScreen message="Redirecting..." />;
   }
 
   // A-F6: same screen as ProtectedRoute (which normally catches this first)
