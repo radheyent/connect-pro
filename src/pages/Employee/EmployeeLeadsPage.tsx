@@ -172,7 +172,10 @@ const EmployeeLeadsPage: React.FC = () => {
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
         last_call_date: nowIso,
-        last_call_duration: duration, pending_recall: isFake
+        last_call_duration: duration, pending_recall: isFake,
+        // Gate: record when the lead completed, so Pending Sales can
+        // show the completion date. Only on the transition into Complete.
+        ...(editStatus === 'Complete' ? { completed_date: nowIso } : {}),
       }).eq('id', activeLead.id);
       if (isFake) toast.warning(`Warning: Call duration < ${FAKE_CALL_THRESHOLD_SECONDS}s. Logged as potential fake call.`);
       else toast.success('Call attempt logged successfully.');
@@ -189,7 +192,8 @@ const EmployeeLeadsPage: React.FC = () => {
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
         follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
         last_call_date: nowIso,
-        last_call_duration: duration, pending_recall: isFake
+        last_call_duration: duration, pending_recall: isFake,
+        ...(editStatus === 'Complete' ? { completed_date: nowIso } : {}),
       } : l));
     } catch { toast.error('Failed to log call'); }
   };
@@ -212,11 +216,14 @@ const EmployeeLeadsPage: React.FC = () => {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }
     try {
+      // Gate: record when the lead completed (see handleSaveCall above).
+      const completedIso = editStatus === 'Complete' ? new Date().toISOString() : null;
       const { error } = await supabase.from('leads').update({
         status: editStatus, notes: editNotes,
         location_link: editLocationLink.trim() || null,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
-        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
+        ...(completedIso ? { completed_date: completedIso } : {}),
       }).eq('id', activeLead.id);
       if (error) throw error;
       toast.success('Lead updated successfully');
@@ -229,7 +236,8 @@ const EmployeeLeadsPage: React.FC = () => {
         status: editStatus, notes: editNotes,
         location_link: editLocationLink.trim() || null,
         follow_up_date: editStatus === 'Follow-up' ? editFollowUpDate || null : null,
-        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null
+        follow_up_time: editStatus === 'Follow-up' ? editFollowUpTime || null : null,
+        ...(completedIso ? { completed_date: completedIso } : {}),
       } : l));
     } catch { toast.error('Update failed'); }
   };

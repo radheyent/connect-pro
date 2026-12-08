@@ -129,8 +129,8 @@ async function resolveTarget(
         console.warn("send-push: no admins found", error?.message);
         return null;
       }
-      const customer = (record.customer_name as string) || "Lead";
-      const phone = (record.customer_phone as string) || "";
+      const customer = (record.name as string) || "Lead";
+      const phone = (record.phone as string) || "";
       // Name of the employee who closed it, when the lead has an assignee.
       let empName = "";
       const assignedTo = record.assigned_to as string | undefined;
@@ -153,7 +153,7 @@ async function resolveTarget(
             : phone
             ? `${customer} — ${phone}`
             : customer,
-          url: "/admin/leads",
+          url: "/admin/sales/pending",
           type: "general",
           tag: `lead-complete-${record.id as string}`,
         },
@@ -167,8 +167,8 @@ async function resolveTarget(
     const wasAssignedTo = oldRecord.assigned_to as string | undefined;
     if (!assignedTo) return null;
     if (type === "UPDATE" && assignedTo === wasAssignedTo) return null;
-    const customer = (record.customer_name as string) || "New lead";
-    const phone = (record.customer_phone as string) || "";
+    const customer = (record.name as string) || "New lead";
+    const phone = (record.phone as string) || "";
     return {
       userIds: [assignedTo],
       payload: {
