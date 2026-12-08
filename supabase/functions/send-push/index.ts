@@ -14,6 +14,8 @@
 //   sales_records UPDATE, status → Confirm  → all admins (role = 'admin')
 //   sales_records INSERT                     → SKIPPED on purpose: a bulk
 //                                              upload would push once per row
+//   announcements INSERT                     → every active user except the
+//                                              admin who posted it
 // Manual test calls are also accepted:
 //   { "user_id": "<uuid>", "title": "...", "body": "...", "url": "/admin/sales" }
 //
@@ -221,6 +223,37 @@ async function resolveTarget(
     // Deliberate: bulk uploads insert one row per sale; pushing per row
     // would spam every admin. Confirms still push via the UPDATE path.
     return { skipped: "sales_records INSERT skipped (bulk-upload guard)" };
+  }
+
+  // New announcement → every active user except the admin who posted it.
+  // Announcements are the app's one broadcast: admin, employee and field
+  // boy alike should hear about it even with the app closed. Only INSERT
+  // counts — editing or deleting an announcement stays silent.
+  if (table === "announcements" && type === "INSERT") {
+    const title = (record.title as string) || "New announcement";
+    const createdBy = record.created_by as string | undefined;
+    const { data: users, error } = await supabase
+      .from("user_profiles")
+      .select("id")
+      .eq("is_active", true);
+    if (error || !users || users.length === 0) {
+      console.warn("send-push: no users found for announcement", error?.message);
+      return null;
+    }
+    const userIds = users
+      .map((u) => u.id as string)
+      .filter((id) => id !== createdBy);
+    if (userIds.length === 0) return null;
+    return {
+      userIds,
+      payload: {
+        title: "📢 New announcement",
+        body: title,
+        url: "/announcements",
+        type: "general",
+        tag: `announcement-${record.id as string}`,
+      },
+    };
   }
 
   return null;

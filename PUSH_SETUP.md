@@ -160,3 +160,17 @@ closed, and confirm a sale while the admin's app is closed.
 - After changing this code, **redeploy the function** through the dashboard
   editor (same steps as §4) — the deployed function does not update itself
   when the repo changes.
+
+## New announcement → push to everyone (2026-12-08)
+
+- The function also handles `announcements` INSERT: it pushes **"📢 New
+  announcement"** (body = the announcement title) to **every active user**
+  except the admin who posted it, opening **`/announcements`**. Only INSERT
+  counts — editing or deleting an announcement stays silent.
+- Third database webhook, in the Calling project:
+  `push-announcement` — `public.announcements`, INSERT only, same URL and
+  same `Authorization: Bearer <PUSH_WEBHOOK_SECRET>` header as the other
+  two webhooks. The header value is copied from an existing webhook — the
+  secret itself is not stored in the repo.
+- Until this is deployed, announcements only appear inside the app (the
+  Announcements page and the Recent Activity list on login).

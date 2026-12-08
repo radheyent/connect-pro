@@ -39,6 +39,10 @@ Needs a backend / push server (DEPLOYED 2026-12-08 — see PUSH_SETUP.md):
   closed" to all admins (employee name + customer name + phone) and opens
   the Pending Sales gate tab, where the admin reviews it before it becomes
   a sale (see SALES_SETUP.md §8.6).
+- ✅ New announcement posted — the same function pushes "📢 New
+  announcement" (the announcement title) to every active user except the
+  admin who posted it, opening the Announcements page. Works with the app
+  closed, like the lead/sale pushes.
 - ⏳ Field boy collection pending — "₹X pending from N customers" (not built yet;
   needs a new trigger/event in the same function).
 - ⏳ Incentive earned on a Confirm sale (not built yet; same as above).
