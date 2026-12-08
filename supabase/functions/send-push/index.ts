@@ -1,0 +1,257 @@
+// ── Connect Pro — send-push Edge Function (review A-F21) ────────────────────
+// Deployed in the CALLING project (the one that holds login + user_profiles +
+// push_subscriptions). It is invoked by Supabase Database Webhooks from BOTH
+// projects — leads live in the Calling project, sales_records in the
+// connect-pro-sales project — and sends a Web Push message to the right
+// people's saved subscriptions. Nothing here runs until it is deployed;
+// see PUSH_SETUP.md for the deploy steps.
+//
+// Events handled (database webhook payload: { type, table, record, old_record }):
+//   leads INSERT with assigned_to            → the assigned employee
+//   leads UPDATE where assigned_to changed   → the new assignee
+//   sales_records UPDATE, status → Confirm  → all admins (role = 'admin')
+//   sales_records INSERT                     → SKIPPED on purpose: a bulk
+//                                              upload would push once per row
+// Manual test calls are also accepted:
+//   { "user_id": "<uuid>", "title": "...", "body": "...", "url": "/admin/sales" }
+//
+// Auth: database webhooks cannot mint a JWT, so this function runs with
+// verify_jwt = false (see supabase/config.toml) and instead checks a shared
+// secret: header `Authorization: Bearer <PUSH_WEBHOOK_SECRET>` when that
+// secret is set. Set it — without it anyone who knows the URL could spam
+// pushes. No private key is ever stored in this repo.
+//
+// Env (set as Supabase secrets; SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY
+// are injected automatically when the function is deployed):
+//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (optional),
+//   PUSH_WEBHOOK_SECRET (optional but strongly recommended)
+//
+// Free-tier note: each webhook call is one Edge Function invocation; the
+// free tier allows 500,000/month. A ~10-person team generates a few dozen
+// pushes a day at most — far inside the free quota, and on a separate
+// meter from the Realtime quota (2M messages/month).
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const VAPID_PUBLIC_KEY = Deno.env.get("VAPID_PUBLIC_KEY") || "";
+const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY") || "";
+// VAPID "subject" must be a URL or mailto: identifying the sender.
+const VAPID_SUBJECT =
+  Deno.env.get("VAPID_SUBJECT") || "https://connect-pro-delta-one.vercel.app/";
+const WEBHOOK_SECRET = Deno.env.get("PUSH_WEBHOOK_SECRET") || "";
+
+// Same rule as deriveSaleStatus in src/lib/supabaseSales.ts — status comes
+// from Final Remarks only: blank = Confirm, contains "cancel" = Cancel,
+// contains "pending" = Pending, anything else = Confirm.
+function deriveSaleStatus(finalRemarks: string | null | undefined): string {
+  if (!finalRemarks || finalRemarks.trim() === "") return "Confirm";
+  const lower = finalRemarks.toLowerCase();
+  if (lower.includes("cancel")) return "Cancel";
+  if (lower.includes("pending")) return "Pending";
+  return "Confirm";
+}
+
+type PushPayload = {
+  title: string;
+  body: string;
+  url: string;
+  type: string;
+  tag: string;
+};
+
+type PushTarget = { userIds: string[]; payload: PushPayload };
+
+function celebrateSaleUrl(
+  saleId: string,
+  empName: string,
+  customerName: string,
+): string {
+  // Same shape as saleRecordNotificationUrl in CelebrationSystem.tsx — the
+  // service worker opens this URL and the celebration overlay replays.
+  return `/admin/sales?celebrate=${encodeURIComponent(saleId)}` +
+    `&emp=${encodeURIComponent(empName)}` +
+    `&lead=${encodeURIComponent(customerName)}`;
+}
+
+// Decide who (if anyone) should be pushed for one webhook/manual call.
+// Returns null when the event needs no push.
+async function resolveTarget(
+  body: Record<string, unknown>,
+  supabase: ReturnType<typeof createClient>,
+): Promise<PushTarget | { skipped: string } | null> {
+  // ── Manual test / direct call ──────────────────────────────────────────
+  if (typeof body.title === "string" && typeof body.body === "string") {
+    const userIds = Array.isArray(body.user_ids)
+      ? (body.user_ids as string[])
+      : typeof body.user_id === "string"
+      ? [body.user_id]
+      : [];
+    if (!userIds.length) return null;
+    return {
+      userIds,
+      payload: {
+        title: body.title,
+        body: body.body,
+        url: typeof body.url === "string" ? body.url : "/",
+        type: typeof body.type === "string" ? body.type : "general",
+        tag: typeof body.tag === "string" ? body.tag : `manual-${Date.now()}`,
+      },
+    };
+  }
+
+  // ── Database webhook ───────────────────────────────────────────────────
+  const type = body.type as string | undefined;
+  const table = body.table as string | undefined;
+  const record = (body.record ?? {}) as Record<string, unknown>;
+  const oldRecord = (body.old_record ?? {}) as Record<string, unknown>;
+  if (!type || !table) return null;
+
+  // New lead assigned (or re-assigned) → the employee it belongs to.
+  if (table === "leads" && (type === "INSERT" || type === "UPDATE")) {
+    const assignedTo = record.assigned_to as string | undefined;
+    const wasAssignedTo = oldRecord.assigned_to as string | undefined;
+    if (!assignedTo) return null;
+    if (type === "UPDATE" && assignedTo === wasAssignedTo) return null;
+    const customer = (record.customer_name as string) || "New lead";
+    const phone = (record.customer_phone as string) || "";
+    return {
+      userIds: [assignedTo],
+      payload: {
+        title: "New lead assigned",
+        body: phone ? `${customer} — ${phone}` : customer,
+        url: "/employee/leads",
+        type: "general",
+        tag: `lead-${record.id as string}`,
+      },
+    };
+  }
+
+  // Sale confirmed → every admin. Only the transition INTO Confirm counts,
+  // so edits to an already-Confirmed sale (notes, amounts) stay silent —
+  // and bulk uploads (INSERTs) never push, one row would mean one push.
+  if (table === "sales_records" && type === "UPDATE") {
+    const before = deriveSaleStatus(oldRecord.final_remarks as string | null);
+    const after = deriveSaleStatus(record.final_remarks as string | null);
+    if (after !== "Confirm" || before === "Confirm") return null;
+    const { data: admins, error } = await supabase
+      .from("user_profiles")
+      .select("id")
+      .eq("role", "admin");
+    if (error || !admins || admins.length === 0) {
+      console.warn("send-push: no admins found", error?.message);
+      return null;
+    }
+    const empName = (record.employee_name as string) || "";
+    const customer = (record.customer_name as string) || "Sale";
+    const activation = (record.activation_type as string) || "";
+    return {
+      userIds: admins.map((a) => a.id as string),
+      payload: {
+        title: "Sale confirmed",
+        body: activation
+          ? `${empName} — ${customer} (${activation})`
+          : `${empName} — ${customer}`,
+        url: celebrateSaleUrl(
+          record.id as string,
+          empName,
+          customer,
+        ),
+        type: "sale",
+        tag: `sale-${record.id as string}`,
+      },
+    };
+  }
+
+  if (table === "sales_records" && type === "INSERT") {
+    // Deliberate: bulk uploads insert one row per sale; pushing per row
+    // would spam every admin. Confirms still push via the UPDATE path.
+    return { skipped: "sales_records INSERT skipped (bulk-upload guard)" };
+  }
+
+  return null;
+}
+
+Deno.serve(async (req: Request) => {
+  try {
+    // ── Auth (shared secret; verify_jwt is off for this function) ──────
+    if (WEBHOOK_SECRET) {
+      const auth = req.headers.get("authorization") || "";
+      if (auth !== `Bearer ${WEBHOOK_SECRET}`) {
+        return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+      }
+    } else {
+      console.warn(
+        "send-push: PUSH_WEBHOOK_SECRET is not set — requests are unauthenticated. Set the secret (see PUSH_SETUP.md).",
+      );
+    }
+
+    if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+      return Response.json(
+        { ok: false, error: "VAPID keys not configured on the server" },
+        { status: 500 },
+      );
+    }
+
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+
+    const target = await resolveTarget(body, supabase);
+    if (!target) {
+      return Response.json({ ok: true, sent: 0, skipped: "no matching event" });
+    }
+    if ("skipped" in target) {
+      return Response.json({ ok: true, sent: 0, skipped: target.skipped });
+    }
+
+    const { data: subs, error: subsError } = await supabase
+      .from("push_subscriptions")
+      .select("endpoint, p256dh, auth")
+      .in("user_id", target.userIds);
+    if (subsError) {
+      console.error("send-push: subscription lookup failed", subsError.message);
+      return Response.json({ ok: false, error: "subscription lookup failed" }, { status: 500 });
+    }
+    if (!subs || subs.length === 0) {
+      return Response.json({ ok: true, sent: 0, skipped: "no subscriptions for target users" });
+    }
+
+    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+
+    let sent = 0;
+    let failed = 0;
+    const expired: string[] = [];
+    await Promise.all(
+      subs.map(async (sub) => {
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            JSON.stringify(target.payload),
+          );
+          sent++;
+        } catch (err) {
+          // 404/410 = the browser dropped the subscription (app removed,
+          // permission revoked). Delete it so we stop trying forever.
+          const status = (err as { statusCode?: number })?.statusCode;
+          if (status === 404 || status === 410) {
+            expired.push(sub.endpoint);
+          } else {
+            failed++;
+            console.warn("send-push: delivery failed", status, (err as Error)?.message);
+          }
+        }
+      }),
+    );
+
+    if (expired.length > 0) {
+      await supabase.from("push_subscriptions").delete().in("endpoint", expired);
+    }
+
+    return Response.json({ ok: true, sent, failed, expired_removed: expired.length });
+  } catch (err) {
+    console.error("send-push: unexpected error", err);
+    return Response.json({ ok: false, error: "internal error" }, { status: 500 });
+  }
+});
