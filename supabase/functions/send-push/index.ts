@@ -9,6 +9,8 @@
 // Events handled (database webhook payload: { type, table, record, old_record }):
 //   leads INSERT with assigned_to            → the assigned employee
 //   leads UPDATE where assigned_to changed   → the new assignee
+//   leads UPDATE where status → Complete     → all admins ("sale closed",
+//                                              from the calling page)
 //   sales_records UPDATE, status → Confirm  → all admins (role = 'admin')
 //   sales_records INSERT                     → SKIPPED on purpose: a bulk
 //                                              upload would push once per row
@@ -108,6 +110,56 @@ async function resolveTarget(
   const record = (body.record ?? {}) as Record<string, unknown>;
   const oldRecord = (body.old_record ?? {}) as Record<string, unknown>;
   if (!type || !table) return null;
+
+  // Lead completed on the calling page → every admin. An employee closes
+  // a lead by setting its status to Complete after a call; that is the
+  // "sale closed" moment. Only the transition INTO Complete counts, so
+  // later edits to an already-Completed lead stay silent. (A sale record
+  // in the Sales Dashboard is a separate thing — sales_records Confirm
+  // pushes are handled below.)
+  if (table === "leads" && type === "UPDATE") {
+    const before = (oldRecord.status as string | undefined) || "";
+    const after = (record.status as string | undefined) || "";
+    if (after === "Complete" && before !== "Complete") {
+      const { data: admins, error } = await supabase
+        .from("user_profiles")
+        .select("id")
+        .eq("role", "admin");
+      if (error || !admins || admins.length === 0) {
+        console.warn("send-push: no admins found", error?.message);
+        return null;
+      }
+      const customer = (record.customer_name as string) || "Lead";
+      const phone = (record.customer_phone as string) || "";
+      // Name of the employee who closed it, when the lead has an assignee.
+      let empName = "";
+      const assignedTo = record.assigned_to as string | undefined;
+      if (assignedTo) {
+        const { data: emp } = await supabase
+          .from("user_profiles")
+          .select("name")
+          .eq("id", assignedTo)
+          .maybeSingle();
+        empName = (emp?.name as string) || "";
+      }
+      return {
+        userIds: admins.map((a) => a.id as string),
+        payload: {
+          title: "Sale closed",
+          body: empName
+            ? phone
+              ? `${empName} — ${customer} (${phone})`
+              : `${empName} — ${customer}`
+            : phone
+            ? `${customer} — ${phone}`
+            : customer,
+          url: "/admin/leads",
+          type: "general",
+          tag: `lead-complete-${record.id as string}`,
+        },
+      };
+    }
+  }
 
   // New lead assigned (or re-assigned) → the employee it belongs to.
   if (table === "leads" && (type === "INSERT" || type === "UPDATE")) {
