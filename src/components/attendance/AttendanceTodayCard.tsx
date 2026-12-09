@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import {
   DEFAULT_SETTINGS,
   clock12,
-  fetchAttendanceSettings,
+  fetchAttendanceSettingsDetailed,
   fmtMinutes,
   istNowHHMM,
   istToday,
@@ -68,7 +68,8 @@ const dayLabel = (d: string): string =>
  *
  *  - Check-out before the "confirm" time (5:00 PM) asks "are you sure?".
  *  - Check-out before the half-day time (3:00 PM) turns the day into a Half Day (done by the database).
- *  - A gentle reminder is shown the day after 3 working days in a row of late arrival / early leave.
+ *  - A gentle reminder is shown the day after the late / early streak set in
+ *    the Attendance Rules (streak_days) is reached.
  */
 const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
   const { user, profile } = useAuth();
@@ -79,6 +80,9 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   const todayStr = useMemo(() => istToday(), [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [settings, setSettings] = useState<AttendanceSettings>(DEFAULT_SETTINGS);
+  // B-F49: true when the saved rules could not be read and the card is
+  // running on the defaults — the employee must be told, not left guessing.
+  const [settingsFromDefaults, setSettingsFromDefaults] = useState(false);
   const [today, setToday] = useState<TodayRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [missed, setMissed] = useState<string[]>([]);
@@ -97,7 +101,11 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
 
   useEffect(() => {
     let off = false;
-    fetchAttendanceSettings().then(s => { if (!off) setSettings(s); });
+    fetchAttendanceSettingsDetailed().then(({ settings: s, usedDefaults }) => {
+      if (off) return;
+      setSettings(s);
+      setSettingsFromDefaults(usedDefaults);
+    });
     return () => { off = true; };
   }, []);
 
@@ -115,7 +123,10 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         .lt('date', t)
         .order('date', { ascending: false })
         .limit(5),
-      supabase.rpc('attendance_late_flags', { p_from: shiftDate(t, -10), p_to: shiftDate(t, -1) }),
+      // Look back far enough to cover a full streak plus the week-offs /
+      // holidays inside it (they do not break a run) — driven by the
+      // streak length in the Attendance Rules, not a fixed number of days.
+      supabase.rpc('attendance_late_flags', { p_from: shiftDate(t, -(settings.streak_days + 7)), p_to: shiftDate(t, -1) }),
     ]);
 
     if (todayRes.error) toast.error(todayRes.error.message || "Could not load today's attendance");
@@ -125,14 +136,14 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       setMissed(((missedRes.data as Array<{ date: string }>) ?? []).map(r => r.date));
     }
 
-    // Light reminder on the day after the 3rd late / early day in a row
+    // Light reminder on the day after the late / early streak (set in Rules)
     if (!flagRes.error) {
       const rows = ((flagRes.data as LateFlag[]) ?? []).slice().sort((a, b) => b.att_date.localeCompare(a.att_date));
       const latest = rows[0];
-      setWarnDate(latest && latest.eligible && latest.att_date >= shiftDate(t, -3) ? latest.att_date : null);
+      setWarnDate(latest && latest.eligible && latest.att_date >= shiftDate(t, -settings.streak_days) ? latest.att_date : null);
     }
     setLoading(false);
-  }, [userId]);
+  }, [userId, settings.streak_days]);
 
   // Load at the start, and again when the India date changes while the app stays open
   useEffect(() => { load(); }, [load, todayStr]);
@@ -224,6 +235,12 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
 
   return (
     <div className="space-y-3">
+      {settingsFromDefaults && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+          Using default shift settings (10:00–18:00, 15 min grace) — the saved attendance rules could not be loaded.
+          Please tell your admin.
+        </div>
+      )}
       {missed.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
           <div className="flex items-start gap-3">
