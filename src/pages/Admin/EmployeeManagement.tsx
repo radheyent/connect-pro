@@ -82,13 +82,11 @@ const EmployeeManagement: React.FC = () => {
     try {
       const { isSupabaseConfigured } = await import('@/lib/supabase');
       if (!isSupabaseConfigured) {
-        setEmployees([
-          { id: '1', name: 'Admin User', email: 'admin@connectpro.com', role: 'admin', is_active: true, created_at: new Date().toISOString() },
-          { id: '2', name: 'Amit Kumar', email: 'amit@connectpro.com', role: 'employee', is_active: true, created_at: new Date().toISOString() },
-          { id: '3', name: 'Rajesh M.', email: 'rajesh@connectpro.com', role: 'employee', is_active: true, created_at: new Date().toISOString() },
-          { id: '4', name: 'Suresh', email: 'suresh@connectpro.com', role: 'field_boy', is_active: false, created_at: new Date().toISOString() },
-        ] as any);
-        return;
+        // B-F50: no demo fallback data — fake staff (Admin User, Amit Kumar,
+        // Rajesh M., Suresh) used to appear here when Supabase was not
+        // configured, looking like real employees. Show an explicit error
+        // instead, with an empty list.
+        throw new Error('Supabase is not configured — check the app settings and reload');
       }
 
       const res = await adminFetch('/api/admin/employees/list');

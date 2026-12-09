@@ -48,6 +48,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/admin/expenses/ledger':    'Ledger',
   '/admin/expenses/budget':    'Employee Spend Limit',
   '/admin/sales':             'Sales Dashboard',
+  '/admin/sales/pending':     'Pending Sales',
   '/admin/sales/upload':      'Upload Sales',
   '/admin/sales/entry':       'Add Sale',
   '/admin/sales/reports':     'Sales Reports',

@@ -114,7 +114,6 @@ const EmployeeDetailsDialog: React.FC<{
   const [docs, setDocs] = useState<DocRow[]>([]);
   const [summary, setSummary] = useState<MonthSummary | null>(null);
   const [saving, setSaving] = useState(false);
-  const [savingSalary, setSavingSalary] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [settingPassword, setSettingPassword] = useState(false);
   const [uploadType, setUploadType] = useState('offerLetter');
@@ -137,7 +136,7 @@ const EmployeeDetailsDialog: React.FC<{
           .select('id, doc_type, file_name, file_url, storage_path, created_at')
           .eq('emp_id', employee.id)
           .order('created_at', { ascending: false }),
-        employee.role === 'employee'
+        employee.role === 'employee' || employee.role === 'field_boy'
           ? supabase.rpc('attendance_month_summary', { p_month: istMonth(), p_emp: employee.id })
           : Promise.resolve({ data: null, error: null }),
       ]);
@@ -184,16 +183,18 @@ const EmployeeDetailsDialog: React.FC<{
   const dirty = JSON.stringify(form) !== JSON.stringify(original);
 
   // ── Save profile ──────────────────────────────────────────────────────────
-  const saveProfile = async () => {
-    if (!employee || !user) return;
+  // Writes only; the single dialog Save (saveAll, B-F54) calls this and the
+  // salary write together, so the admin can no longer save one and forget
+  // the other. Returns false when a validation or write fails (already toasted).
+  const saveProfileWrites = async (): Promise<boolean> => {
+    if (!employee || !user) return false;
     const name = form.name.trim();
     const email = form.email.trim();
     const personal = form.personal_email.trim();
-    if (!name) { toast.error('Name is required'); return; }
-    if (!email) { toast.error('Login email is required'); return; }
-    if (personal && !/^\S+@\S+\.\S+$/.test(personal)) { toast.error('Personal email looks invalid'); return; }
+    if (!name) { toast.error('Name is required'); return false; }
+    if (!email) { toast.error('Login email is required'); return false; }
+    if (personal && !/^\S+@\S+\.\S+$/.test(personal)) { toast.error('Personal email looks invalid'); return false; }
 
-    setSaving(true);
     try {
       // 1. Name / role / login email go through the secured server endpoint
       const authPatch: Record<string, string> = {};
@@ -237,14 +238,12 @@ const EmployeeDetailsDialog: React.FC<{
       );
       if (detErr) throw new Error(detErr.message);
 
-      toast.success('Employee details saved');
       setOriginal({ ...form, name, email, personal_email: personal, employee_code: profilePatch.employee_code ?? '' });
       setForm(prev => ({ ...prev, name, email, personal_email: personal, employee_code: profilePatch.employee_code ?? '' }));
-      onSaved();
+      return true;
     } catch (e) {
       toast.error((e as Error).message || 'Could not save');
-    } finally {
-      setSaving(false);
+      return false;
     }
   };
 
@@ -272,20 +271,37 @@ const EmployeeDetailsDialog: React.FC<{
   };
 
   // ── Salary ────────────────────────────────────────────────────────────────
-  const saveSalary = async () => {
-    if (!employee || !user) return;
+  // Writes only (see saveProfileWrites); the single dialog Save runs it.
+  const saveSalaryWrites = async (): Promise<boolean> => {
+    if (!employee || !user) return false;
     const value = parseFloat(salary);
-    if (!Number.isFinite(value) || value < 0) { toast.error('Enter a valid salary amount'); return; }
-    setSavingSalary(true);
+    if (!Number.isFinite(value) || value < 0) { toast.error('Enter a valid salary amount'); return false; }
     const { error } = await supabase.from('employee_payroll').upsert(
       { emp_id: employee.id, salary: value, updated_at: new Date().toISOString(), updated_by: user.id },
       { onConflict: 'emp_id' }
     );
-    setSavingSalary(false);
-    if (error) { toast.error(error.message || 'Could not save salary'); return; }
-    toast.success('Salary saved');
+    if (error) { toast.error(error.message || 'Could not save salary'); return false; }
     setSalaryOriginal(String(value));
     setSalary(String(value));
+    return true;
+  };
+
+  // ── One Save for the whole dialog (B-F54) ────────────────────────────────
+  // Profile and salary used to have separate Save buttons; an admin could
+  // save one and forget the other. Now a single button saves both (only
+  // the parts that changed), with the same writes as before.
+  const saveAll = async () => {
+    if (!employee || !user || saving) return;
+    if (!dirty && !salaryDirty) return;
+    setSaving(true);
+    try {
+      if (dirty && !(await saveProfileWrites())) return;
+      if (salaryDirty && !(await saveSalaryWrites())) return;
+      toast.success('Profile & salary saved');
+      onSaved();
+    } finally {
+      setSaving(false);
+    }
   };
 
   // ── Documents ─────────────────────────────────────────────────────────────
@@ -439,11 +455,6 @@ const EmployeeDetailsDialog: React.FC<{
               </Field>
             </div>
 
-            <Button className="w-full gap-2 sm:w-auto" onClick={saveProfile} disabled={saving || !dirty}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              Save changes
-            </Button>
-
             <div className="rounded-xl border p-3 dark:border-slate-800">
               <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><KeyRound className="h-4 w-4" /> Reset password</p>
               <div className="flex flex-col gap-2 sm:flex-row">
@@ -460,16 +471,11 @@ const EmployeeDetailsDialog: React.FC<{
           </div>
         ) : section === 'salary' ? (
           <div className="space-y-4">
-            <Field label="Monthly fixed salary (₹)" hint="Visible only to admins and this employee. Existing salary slips are not changed when you edit this.">
-              <div className="flex gap-2">
-                <input type="number" min="0" step="0.01" className={INPUT_CLS} value={salary} placeholder="Not set" onChange={e => setSalary(e.target.value)} />
-                <Button onClick={saveSalary} disabled={savingSalary || !salaryDirty} className="gap-2">
-                  {savingSalary ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
-                </Button>
-              </div>
+            <Field label="Monthly fixed salary (₹)" hint="Visible only to admins and this employee. Existing salary slips are not changed when you edit this. Use the Save button below — it saves the profile and the salary together.">
+              <input type="number" min="0" step="0.01" className={INPUT_CLS} value={salary} placeholder="Not set" onChange={e => setSalary(e.target.value)} />
             </Field>
 
-            {form.role === 'employee' ? (
+            {form.role === 'employee' || form.role === 'field_boy' ? (
               <div className="rounded-xl border p-3 dark:border-slate-800">
                 <p className="mb-2 text-sm font-semibold">This month's attendance</p>
                 {summary ? (
@@ -493,7 +499,7 @@ const EmployeeDetailsDialog: React.FC<{
                 )}
               </div>
             ) : (
-              <p className="text-sm text-slate-500">Attendance and payroll apply to the "employee" role only.</p>
+              <p className="text-sm text-slate-500">Attendance summary is shown for employees and field boys.</p>
             )}
           </div>
         ) : (
@@ -546,6 +552,15 @@ const EmployeeDetailsDialog: React.FC<{
             })}
           </div>
         )}
+
+        {/* One Save for profile + salary (B-F54) — always visible, so the
+            admin never saves one and forgets the other. */}
+        <div className="mt-4 flex justify-end border-t pt-3 dark:border-slate-800">
+          <Button onClick={saveAll} disabled={saving || loading || (!dirty && !salaryDirty)} className="gap-2">
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            Save profile & salary
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -30,24 +30,34 @@ Works today, no backend needed (local / realtime):
 - 💡 Daily target reached — when today's sales hit the target set in Follow-ups (needs a check after a sale is saved; easy to add in the Sales entry/upload flow).
 - 💡 Attendance not marked — remind admin at 6 pm if today's attendance is still unmarked (needs a daily check; same pattern as the follow-up reminder).
 
-Needs a backend / push server (CODE READY, NOT DEPLOYED — see PUSH_SETUP.md):
-- ⏳ New lead assigned to you while the app is closed — `supabase/functions/send-push/`
+Needs a backend / push server (DEPLOYED 2026-12-08 — see PUSH_SETUP.md):
+- ✅ New lead assigned to you while the app is closed — `supabase/functions/send-push/`
   reads `push_subscriptions` and sends Web Push on `leads` inserts/re-assigns.
-- ⏳ New sale added by a team member, for the admin, while the app is closed —
+- ✅ New sale added by a team member, for the admin, while the app is closed —
   the same function pushes on a `sales_records` status change into Confirm.
+- ✅ Lead completed on the Calling page — the same function pushes "Sale
+  closed" to all admins (employee name + customer name + phone) and opens
+  the Pending Sales gate tab, where the admin reviews it before it becomes
+  a sale (see SALES_SETUP.md §8.6).
+- ✅ New announcement posted — the same function pushes "📢 New
+  announcement" (the announcement title) to every active user except the
+  admin who posted it, opening the Announcements page. Works with the app
+  closed, like the lead/sale pushes.
 - ⏳ Field boy collection pending — "₹X pending from N customers" (not built yet;
   needs a new trigger/event in the same function).
 - ⏳ Incentive earned on a Confirm sale (not built yet; same as above).
 
-Deploy is pending Ricky's go-ahead: generate a VAPID key pair, set
-`VAPID_PUBLIC_KEY` in Vercel, keep `VAPID_PRIVATE_KEY` + `PUSH_WEBHOOK_SECRET`
-as Supabase secrets, deploy the function, and add the two database webhooks
-(leads in the Calling project, sales_records in connect-pro-sales). Full
-steps in PUSH_SETUP.md. Until then, the ⏳ items cannot arrive while the app
-is closed — only the ✅ / 💡 local ones work, and only while the app is open
-or after a login. The app is already ready on its side: subscriptions are
-saved on Allow, and `ensurePushSubscription()` silently re-saves them on
-login for users who allowed notifications before the VAPID key existed.
+Deployed 2026-12-08: fresh VAPID pair generated; `VAPID_PUBLIC_KEY` in Vercel
+(re-added as a Config variable — the old Aug 20 Secret was write-only),
+`VAPID_PRIVATE_KEY` + `PUSH_WEBHOOK_SECRET` as Supabase secrets in the
+Calling project; send-push deployed via the dashboard editor with JWT
+verification OFF; two database webhooks live (leads INSERT+UPDATE in the
+Calling project, sales_records UPDATE only in connect-pro-sales). A manual
+test call returned HTTP 200. Full steps in PUSH_SETUP.md. End-to-end live
+test with a real user and the app closed is still pending — each user must
+open the Test app and allow notifications once so their subscription is
+saved under the new key (the app re-saves it on login via
+`ensurePushSubscription()`). The ⏳ items below are still not built.
 
 ## PWA icon note
 

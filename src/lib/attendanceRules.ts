@@ -11,6 +11,7 @@ export interface AttendanceSettings {
   confirm_before: string;   // ask "are you sure?" when checking out before this time
   streak_days: number;      // flagged days in a row before the admin is alerted
   weekly_off_rule: boolean; // Sunday weekly-off check
+  bonus_max_leave_days: number; // bonus allows this many leaves in a month (0 = strict 100% attendance, 1 = 1 leave allowed); admin-controlled
 }
 
 export const DEFAULT_SETTINGS: AttendanceSettings = {
@@ -21,24 +22,46 @@ export const DEFAULT_SETTINGS: AttendanceSettings = {
   confirm_before: '17:00',
   streak_days: 3,
   weekly_off_rule: true,
+  bonus_max_leave_days: 0,
 };
 
 const hhmm = (v: unknown, fallback: string): string =>
   typeof v === 'string' && /^\d{2}:\d{2}/.test(v) ? v.slice(0, 5) : fallback;
 
-export async function fetchAttendanceSettings(): Promise<AttendanceSettings> {
+const clampBonusLeaves = (v: unknown): number => {
+  const n = Number(v ?? 0);
+  return n === 1 ? 1 : 0; // only 0 or 1 are valid; anything else (incl. a missing column) means strict 100%
+};
+
+/**
+ * Loads the saved rules. `usedDefaults` is true when the saved row could
+ * not be read (network/DB error or no row) — the caller can then show a
+ * "using default shift settings" notice instead of failing silently (B-F49).
+ */
+export async function fetchAttendanceSettingsDetailed(): Promise<{
+  settings: AttendanceSettings;
+  usedDefaults: boolean;
+}> {
   const { data, error } = await supabase.from('attendance_settings').select('*').eq('id', 1).maybeSingle();
-  if (error || !data) return DEFAULT_SETTINGS;
+  if (error || !data) return { settings: DEFAULT_SETTINGS, usedDefaults: true };
   const d = data as Record<string, unknown>;
   return {
-    shift_start: hhmm(d.shift_start, DEFAULT_SETTINGS.shift_start),
-    shift_end: hhmm(d.shift_end, DEFAULT_SETTINGS.shift_end),
-    grace_minutes: Number(d.grace_minutes ?? DEFAULT_SETTINGS.grace_minutes),
-    halfday_before: hhmm(d.halfday_before, DEFAULT_SETTINGS.halfday_before),
-    confirm_before: hhmm(d.confirm_before, DEFAULT_SETTINGS.confirm_before),
-    streak_days: Number(d.streak_days ?? DEFAULT_SETTINGS.streak_days),
-    weekly_off_rule: d.weekly_off_rule !== false,
+    settings: {
+      shift_start: hhmm(d.shift_start, DEFAULT_SETTINGS.shift_start),
+      shift_end: hhmm(d.shift_end, DEFAULT_SETTINGS.shift_end),
+      grace_minutes: Number(d.grace_minutes ?? DEFAULT_SETTINGS.grace_minutes),
+      halfday_before: hhmm(d.halfday_before, DEFAULT_SETTINGS.halfday_before),
+      confirm_before: hhmm(d.confirm_before, DEFAULT_SETTINGS.confirm_before),
+      streak_days: Number(d.streak_days ?? DEFAULT_SETTINGS.streak_days),
+      weekly_off_rule: d.weekly_off_rule !== false,
+      bonus_max_leave_days: clampBonusLeaves(d.bonus_max_leave_days),
+    },
+    usedDefaults: false,
   };
+}
+
+export async function fetchAttendanceSettings(): Promise<AttendanceSettings> {
+  return (await fetchAttendanceSettingsDetailed()).settings;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

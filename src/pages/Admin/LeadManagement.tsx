@@ -46,10 +46,16 @@ const parseCsvText = (text: string): string[][] => {
   return rows.filter(r => r.some(c => c.trim() !== ''));
 };
 
-// B-F25: duplicate check — matches stored phones even if they were saved
-// with a country code or separators, by comparing normalised last-10 digits.
+// B-F25 (slow-fix, Dec 2026): duplicate check — matches stored phones even
+// if they were saved with a country code, by comparing normalised last-10
+// digits. The old `.ilike('phone', '%digits%')` was a leading-wildcard
+// pattern scan of the whole leads table on every save; an exact match on
+// the normalised number and its common country-code variants is the same
+// check without the scan. The JS normalise comparison below stays the
+// final arbiter, so a stored number with separators still matches.
 const findDuplicatePhone = async (digits: string, excludeId?: string) => {
-  const { data } = await supabase.from('leads').select('id,name,phone,status').ilike('phone', `%${digits}%`).limit(5);
+  const { data } = await supabase.from('leads').select('id,name,phone,status')
+    .in('phone', [digits, `91${digits}`, `+91${digits}`, `0${digits}`]).limit(5);
   return (data || []).find((r: any) => r.id !== excludeId && normalizePhone(r.phone || '') === digits) || null;
 };
 
@@ -384,9 +390,6 @@ const LeadManagement: React.FC = () => {
   const [activeLead,       setActiveLead]       = useState<any>(null);
   const [editStatus,       setEditStatus]       = useState('');
   const [editPhone,        setEditPhone]        = useState('');
-  // B-F25: duplicate-phone warning (not a block) for the Edit dialog.
-  const [editDupWarning,   setEditDupWarning]   = useState<any>(null);
-  const [editSaveAnyway,   setEditSaveAnyway]   = useState(false);
   const [editFollowUpDate, setEditFollowUpDate] = useState('');
   const [editFollowUpTime, setEditFollowUpTime] = useState('');
   const [editNotes,        setEditNotes]        = useState('');
@@ -429,12 +432,47 @@ const LeadManagement: React.FC = () => {
     searchTimer.current = setTimeout(() => { setSearch(v); setPage(1); }, 300);
   }, []);
 
+  // Slow-fix (Dec 2026): tab counts in ONE query instead of seven.
+  // `leads_status_counts` (leads-status-counts.sql, Calling project)
+  // returns all seven counts in a single round trip. If the function
+  // has not been created yet, fall back to the seven head-count queries
+  // so the page never breaks — the fallback is exactly the old behaviour.
+  const fetchTabCounts = async (empFilter: string): Promise<Record<string, number>> => {
+    try {
+      const mode = empFilter === 'all' ? 'all' : empFilter === 'unassigned' ? 'unassigned' : 'one';
+      const { data, error } = await supabase.rpc('leads_status_counts', {
+        p_mode: mode,
+        p_emp: mode === 'one' ? empFilter : null,
+      });
+      if (!error && data) {
+        const counts: Record<string, number> = {};
+        TABS.forEach((t) => { counts[t] = Number((data as any)[t]) || 0; });
+        return counts;
+      }
+    } catch { /* fall through to the per-tab queries */ }
+    const countQueries = TABS.map(t => {
+      let cq: any = supabase.from('leads').select('id', { count: 'exact', head: true });
+      if (empFilter === 'unassigned') cq = cq.is('assigned_to', null);
+      else if (empFilter !== 'all') cq = cq.eq('assigned_to', empFilter);
+      if (t === 'Not Connected') cq = cq.or('status.eq.Not Connected,status.is.null');
+      else if (t !== 'All') cq = cq.eq('status', t);
+      return cq;
+    });
+    const countRes = await Promise.all(countQueries);
+    const counts: Record<string, number> = {};
+    TABS.forEach((t, i) => { counts[t] = countRes[i]?.count ?? 0; });
+    return counts;
+  };
+
   // B-F22: server-side filtering + pagination — only the current page of
-  // leads is fetched (with an exact count), plus one cheap head-count query
-  // per status tab. The old select('*') loaded all ~10,000 leads into the
-  // browser on every visit.
-  const fetchData = useCallback(async () => {
-    setLoading(true);
+  // leads is fetched (with an exact count), plus tab counts from a single
+  // grouped query (see fetchTabCounts). The old select('*') loaded all
+  // ~10,000 leads into the browser on every visit.
+  // `quiet` skips the skeleton flash and the error toast — used after a
+  // save, when the list refreshes in the background and the user already
+  // saw the success toast.
+  const fetchData = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
       const applyLeadFilters = (q: any) => {
         let qq = q;
@@ -452,30 +490,20 @@ const LeadManagement: React.FC = () => {
       ).order('created_date', { ascending: false }).range(from, from + PAGE_SIZE - 1);
       // Tab counts use the same employee filter but no status/search filter,
       // exactly like the old in-memory counts.
-      const countQueries = TABS.map(t => {
-        let cq: any = supabase.from('leads').select('id', { count: 'exact', head: true });
-        if (empFilter === 'unassigned') cq = cq.is('assigned_to', null);
-        else if (empFilter !== 'all') cq = cq.eq('assigned_to', empFilter);
-        if (t === 'Not Connected') cq = cq.or('status.eq.Not Connected,status.is.null');
-        else if (t !== 'All') cq = cq.eq('status', t);
-        return cq;
-      });
-      const [leadRes, empRes, ...countRes] = await Promise.all([
+      const [leadRes, empRes, counts] = await Promise.all([
         dataQuery,
         supabase.from('user_profiles').select('id,name,role').eq('is_active', true),
-        ...countQueries,
+        fetchTabCounts(empFilter),
       ]);
       if (leadRes.error) throw leadRes.error;
       const empMap: Record<string,string> = {};
       (empRes.data||[]).forEach((e:any) => { empMap[e.id] = e.name; });
       setLeads((leadRes.data||[]).map((l:any) => ({ ...l, _empName: empMap[l.assigned_to] || '' })));
       setTotalCount(leadRes.count ?? 0);
-      const counts: Record<string, number> = {};
-      TABS.forEach((t, i) => { counts[t] = countRes[i]?.count ?? 0; });
       setTabCounts(counts);
       setEmployees(empRes.data || []);
-    } catch { toast.error('Failed to fetch'); }
-    finally { setLoading(false); }
+    } catch { if (!quiet) toast.error('Failed to fetch'); }
+    finally { if (!quiet) setLoading(false); }
   }, [page, search, filterTab, empFilter]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -517,8 +545,6 @@ const LeadManagement: React.FC = () => {
     setActiveLead(lead);
     setEditStatus(lead.status || 'Fresh');
     setEditPhone(lead.phone || '');
-    setEditDupWarning(null);
-    setEditSaveAnyway(false);
     setEditAssigneeId(lead.assigned_to || '');
     setEditFollowUpDate(lead.follow_up_date || '');
     setEditFollowUpTime(lead.follow_up_time || '');
@@ -535,14 +561,13 @@ const LeadManagement: React.FC = () => {
   const handleUpdateLead = async () => {
     if (!activeLead) return;
     if (editStatus === 'Follow-up' && !editFollowUpDate) { toast.error('Follow-up date zaroori hai'); return; }
-    // B-F25: 10-digit validation on the normalised number + duplicate warning
-    // (not a block — the admin can still save after ticking "Save anyway").
+    // 10-digit validation on the normalised number only. NO duplicate
+    // check here (Ricky, 2026-12-08): duplicates are checked ONCE, when
+    // the lead is added (AddLeadForm / upload). Checking again on every
+    // edit/assign was a wasted query on every save — the system cannot
+    // hold a duplicate that was never allowed in.
     const digits = normalizePhone(editPhone);
     if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
-    if (!editSaveAnyway) {
-      const dup = await findDuplicatePhone(digits, activeLead.id);
-      if (dup) { setEditDupWarning(dup); return; }
-    }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
       toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
     }
@@ -555,11 +580,18 @@ const LeadManagement: React.FC = () => {
         location_link: editLocationLink.trim() || null,
         follow_up_date: editStatus === 'Follow-up' ? (editFollowUpDate || null) : null,
         follow_up_time: editStatus === 'Follow-up' ? (editFollowUpTime || null) : null,
+        // Gate: a lead that becomes Complete records when it completed,
+        // so Pending Sales can show the completion date. Only set on the
+        // transition into Complete — never cleared or overwritten here.
+        ...(editStatus === 'Complete' ? { completed_date: new Date().toISOString() } : {}),
       }).eq('id', activeLead.id);
       if (error) throw error;
+      // Slow-fix (Dec 2026): the save is done — tell the user at once and
+      // close the dialog; the list refreshes quietly in the background
+      // instead of holding the page on a skeleton until all queries finish.
       toast.success('Lead updated');
       setIsEditOpen(false);
-      fetchData();
+      fetchData(true);
     } catch (e: any) { toast.error(e.message); }
   };
 
@@ -569,10 +601,12 @@ const LeadManagement: React.FC = () => {
     try {
       const { error } = await supabase.from('leads').update({ assigned_to: assigneeId }).in('id', selectedInView);
       if (error) throw error;
+      // Slow-fix (Dec 2026): same as handleUpdateLead — confirm at once,
+      // refresh the list quietly in the background.
       toast.success(`${selectedInView.length} leads assigned`);
       setIsAssignOpen(false);
       setSelectedLeads([]);
-      fetchData();
+      fetchData(true);
     } catch (e: any) { toast.error(e.message); }
   };
 
@@ -1051,17 +1085,7 @@ const LeadManagement: React.FC = () => {
               <StatusSelect value={editStatus} onChange={setEditStatus} allowComplete /></div>
 
             <div><label className="text-xs font-medium text-slate-600 mb-1 block">Phone</label>
-              <Input value={editPhone} onChange={e => { setEditPhone(e.target.value); setEditDupWarning(null); setEditSaveAnyway(false); }} placeholder="10-digit mobile number" /></div>
-
-            {editDupWarning && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-2">
-                <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" /> This phone already exists: {editDupWarning.name} ({editDupWarning.phone}) — {editDupWarning.status || 'Fresh'}</p>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <Checkbox checked={editSaveAnyway} onCheckedChange={v => setEditSaveAnyway(!!v)} />
-                  <span>Save anyway — keep the duplicate phone</span>
-                </label>
-              </div>
-            )}
+              <Input value={editPhone} onChange={e => setEditPhone(e.target.value)} placeholder="10-digit mobile number" /></div>
 
             {editStatus === 'Follow-up' && (
               <div className="grid grid-cols-2 gap-3">

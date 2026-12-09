@@ -9,9 +9,13 @@
 // Events handled (database webhook payload: { type, table, record, old_record }):
 //   leads INSERT with assigned_to            → the assigned employee
 //   leads UPDATE where assigned_to changed   → the new assignee
+//   leads UPDATE where status → Complete     → all admins ("sale closed",
+//                                              from the calling page)
 //   sales_records UPDATE, status → Confirm  → all admins (role = 'admin')
 //   sales_records INSERT                     → SKIPPED on purpose: a bulk
 //                                              upload would push once per row
+//   announcements INSERT                     → every active user except the
+//                                              admin who posted it
 // Manual test calls are also accepted:
 //   { "user_id": "<uuid>", "title": "...", "body": "...", "url": "/admin/sales" }
 //
@@ -109,14 +113,64 @@ async function resolveTarget(
   const oldRecord = (body.old_record ?? {}) as Record<string, unknown>;
   if (!type || !table) return null;
 
+  // Lead completed on the calling page → every admin. An employee closes
+  // a lead by setting its status to Complete after a call; that is the
+  // "sale closed" moment. Only the transition INTO Complete counts, so
+  // later edits to an already-Completed lead stay silent. (A sale record
+  // in the Sales Dashboard is a separate thing — sales_records Confirm
+  // pushes are handled below.)
+  if (table === "leads" && type === "UPDATE") {
+    const before = (oldRecord.status as string | undefined) || "";
+    const after = (record.status as string | undefined) || "";
+    if (after === "Complete" && before !== "Complete") {
+      const { data: admins, error } = await supabase
+        .from("user_profiles")
+        .select("id")
+        .eq("role", "admin");
+      if (error || !admins || admins.length === 0) {
+        console.warn("send-push: no admins found", error?.message);
+        return null;
+      }
+      const customer = (record.name as string) || "Lead";
+      const phone = (record.phone as string) || "";
+      // Name of the employee who closed it, when the lead has an assignee.
+      let empName = "";
+      const assignedTo = record.assigned_to as string | undefined;
+      if (assignedTo) {
+        const { data: emp } = await supabase
+          .from("user_profiles")
+          .select("name")
+          .eq("id", assignedTo)
+          .maybeSingle();
+        empName = (emp?.name as string) || "";
+      }
+      return {
+        userIds: admins.map((a) => a.id as string),
+        payload: {
+          title: "Sale closed",
+          body: empName
+            ? phone
+              ? `${empName} — ${customer} (${phone})`
+              : `${empName} — ${customer}`
+            : phone
+            ? `${customer} — ${phone}`
+            : customer,
+          url: "/admin/sales/pending",
+          type: "general",
+          tag: `lead-complete-${record.id as string}`,
+        },
+      };
+    }
+  }
+
   // New lead assigned (or re-assigned) → the employee it belongs to.
   if (table === "leads" && (type === "INSERT" || type === "UPDATE")) {
     const assignedTo = record.assigned_to as string | undefined;
     const wasAssignedTo = oldRecord.assigned_to as string | undefined;
     if (!assignedTo) return null;
     if (type === "UPDATE" && assignedTo === wasAssignedTo) return null;
-    const customer = (record.customer_name as string) || "New lead";
-    const phone = (record.customer_phone as string) || "";
+    const customer = (record.name as string) || "New lead";
+    const phone = (record.phone as string) || "";
     return {
       userIds: [assignedTo],
       payload: {
@@ -169,6 +223,37 @@ async function resolveTarget(
     // Deliberate: bulk uploads insert one row per sale; pushing per row
     // would spam every admin. Confirms still push via the UPDATE path.
     return { skipped: "sales_records INSERT skipped (bulk-upload guard)" };
+  }
+
+  // New announcement → every active user except the admin who posted it.
+  // Announcements are the app's one broadcast: admin, employee and field
+  // boy alike should hear about it even with the app closed. Only INSERT
+  // counts — editing or deleting an announcement stays silent.
+  if (table === "announcements" && type === "INSERT") {
+    const title = (record.title as string) || "New announcement";
+    const createdBy = record.created_by as string | undefined;
+    const { data: users, error } = await supabase
+      .from("user_profiles")
+      .select("id")
+      .eq("is_active", true);
+    if (error || !users || users.length === 0) {
+      console.warn("send-push: no users found for announcement", error?.message);
+      return null;
+    }
+    const userIds = users
+      .map((u) => u.id as string)
+      .filter((id) => id !== createdBy);
+    if (userIds.length === 0) return null;
+    return {
+      userIds,
+      payload: {
+        title: "📢 New announcement",
+        body: title,
+        url: "/announcements",
+        type: "general",
+        tag: `announcement-${record.id as string}`,
+      },
+    };
   }
 
   return null;

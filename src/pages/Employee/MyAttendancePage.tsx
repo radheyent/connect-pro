@@ -5,13 +5,16 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import { Star } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import AttendanceTodayCard from '@/components/attendance/AttendanceTodayCard';
-import { avgMinutes, clock12, dayHours, fmtMinutes, istToday } from '@/lib/attendanceRules';
+import { avgMinutes, clock12, dayHours, fetchAttendanceSettings, fmtMinutes, istToday } from '@/lib/attendanceRules';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -176,6 +179,27 @@ const StatCard: React.FC<{
   </div>
 );
 
+/** Long remarks show truncated with a "Show more" toggle (B-F47) */
+const RemarkCell: React.FC<{ remarks: string | null }> = ({ remarks }) => {
+  const [expanded, setExpanded] = useState(false);
+  if (!remarks) return <span className="text-slate-500">—</span>;
+  const long = remarks.length > 60;
+  return (
+    <div className="max-w-[220px]">
+      <p className={cn('text-slate-500', !expanded && 'truncate')} title={remarks}>{remarks}</p>
+      {long && (
+        <button
+          type="button"
+          className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+          onClick={() => setExpanded(v => !v)}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  );
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Page
 // ─────────────────────────────────────────────────────────────────────────────
@@ -191,6 +215,16 @@ const MyAttendancePage: React.FC = () => {
   const [summary, setSummary] = useState<MonthSummary | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [loadingMonth, setLoadingMonth] = useState(true);
+  // B-F47: the record opened from a calendar cell
+  const [dayDialog, setDayDialog] = useState<AttendanceRow | null>(null);
+  // B-F46: leaves the admin allows for the bonus (0 = strict 100%, 1 = 1 leave)
+  const [bonusMaxLeaves, setBonusMaxLeaves] = useState(0);
+
+  useEffect(() => {
+    let off = false;
+    fetchAttendanceSettings().then(s => { if (!off) setBonusMaxLeaves(s.bonus_max_leave_days); });
+    return () => { off = true; };
+  }, []);
 
   const monthReq = useRef(0); // ignore out-of-date responses when the month changes quickly
 
@@ -261,7 +295,15 @@ const MyAttendancePage: React.FC = () => {
     return cells;
   }, [month, rows]);
 
-  const bonusEligible = month === monthOf(todayStr) && num(summary?.present_days) >= 25;
+  // B-F46 — bonus rule (set by Ricky): 100% attendance for the full month,
+  // whichever month it is. Working days = days in month minus week-offs and
+  // holidays. Shortfall = working days not Present. Eligible only in the
+  // current month, when the shortfall is within the leaves the admin allows
+  // (bonus_max_leave_days: 0 = strict 100%, 1 = 1 leave allowed).
+  const workingDays = num(summary?.days_in_month) - num(summary?.weekoff_days) - num(summary?.holiday_days);
+  const shortfall = workingDays - num(summary?.present_days);
+  const bonusEligible =
+    month === monthOf(todayStr) && summary !== null && workingDays > 0 && shortfall <= bonusMaxLeaves;
   const totalMinutes = summary?.worked_minutes ?? 0;
   const avg = avgMinutes(totalMinutes, summary?.timed_days);
 
@@ -275,7 +317,10 @@ const MyAttendancePage: React.FC = () => {
         <h2 className="text-lg font-bold">Monthly Summary</h2>
         <div className="flex items-center gap-2">
           {bonusEligible && (
-            <Badge className="gap-1 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+            <Badge
+              className="gap-1 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+              title={`Bonus: 100% attendance this month${bonusMaxLeaves === 1 ? ' (1 leave allowed by admin)' : ' (no leave allowed)'}`}
+            >
               <Star className="h-3 w-3" /> Bonus Eligible
             </Badge>
           )}
@@ -293,6 +338,10 @@ const MyAttendancePage: React.FC = () => {
           </select>
         </div>
       </div>
+      <p className="-mt-3 text-xs text-slate-500 dark:text-slate-400">
+        Bonus rule: 100% attendance this month
+        {bonusMaxLeaves === 1 ? ' — 1 leave allowed by admin.' : ' (no leave allowed).'}
+      </p>
 
       {loadingMonth && !summary ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -340,9 +389,12 @@ const MyAttendancePage: React.FC = () => {
               c === null ? (
                 <div key={`b${i}`} />
               ) : (
-                <div
+                <button
                   key={c.date}
-                  title={c.row ? STATUS_META[c.row.status]?.label : undefined}
+                  type="button"
+                  title={c.row ? `${STATUS_META[c.row.status]?.label} — tap to view` : undefined}
+                  onClick={() => { if (c.row) setDayDialog(c.row); }}
+                  disabled={!c.row}
                   className={cn(
                     'flex aspect-square flex-col items-center justify-center rounded-lg text-sm font-semibold',
                     c.row
@@ -350,11 +402,12 @@ const MyAttendancePage: React.FC = () => {
                       : c.date > todayStr
                         ? 'text-slate-300 dark:text-slate-700'
                         : 'border border-dashed border-slate-300 text-slate-400 dark:border-slate-700',
-                    c.date === todayStr && 'ring-2 ring-blue-500'
+                    c.date === todayStr && 'ring-2 ring-blue-500',
+                    c.row && 'cursor-pointer hover:ring-2 hover:ring-blue-400'
                   )}
                 >
                   {c.day}
-                </div>
+                </button>
               )
             )}
           </div>
@@ -402,7 +455,7 @@ const MyAttendancePage: React.FC = () => {
                       <TableCell className="whitespace-nowrap">{inTimeOf(r)}</TableCell>
                       <TableCell className="whitespace-nowrap">{outTimeOf(r)}</TableCell>
                       <TableCell className="whitespace-nowrap">{dayHours(r.status, r)}</TableCell>
-                      <TableCell className="max-w-[220px] truncate text-slate-500">{r.remarks || '—'}</TableCell>
+                      <TableCell><RemarkCell remarks={r.remarks} /></TableCell>
                     </TableRow>
                   ))
                 )}
@@ -460,6 +513,27 @@ const MyAttendancePage: React.FC = () => {
           </CardContent>
         </Card>
       )}
+
+      {/* ── Day detail (opens from a calendar cell, B-F47) ───────────────── */}
+      <Dialog open={!!dayDialog} onOpenChange={v => { if (!v) setDayDialog(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{dayDialog ? dayLabel(dayDialog.date) : ''}</DialogTitle>
+            <DialogDescription>That day&apos;s attendance record.</DialogDescription>
+          </DialogHeader>
+          {dayDialog && (
+            <div className="space-y-2 text-sm">
+              <p><StatusBadge status={dayDialog.status} /></p>
+              <p>Checked in: <span className="font-semibold">{inTimeOf(dayDialog)}</span></p>
+              <p>Checked out: <span className="font-semibold">{outTimeOf(dayDialog)}</span></p>
+              <p>Working hours: <span className="font-semibold">{dayHours(dayDialog.status, dayDialog)}</span></p>
+              <p className="text-slate-500 dark:text-slate-400">
+                Remarks: {dayDialog.remarks || '—'}
+              </p>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

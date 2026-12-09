@@ -41,6 +41,7 @@ const SalesUploadPage     = React.lazy(() => import('./pages/Admin/SalesUploadPa
 const SalesEntryPage      = React.lazy(() => import('./pages/Admin/SalesEntryPage'));
 const SalesReportsPage    = React.lazy(() => import('./pages/Admin/SalesReportsPage'));
 const SalesFollowUpsPage  = React.lazy(() => import('./pages/Admin/SalesFollowUpsPage'));
+const SalesPendingPage    = React.lazy(() => import('./pages/Admin/SalesPendingPage'));
 const EmployeeMySalesPage = React.lazy(() => import('./pages/Employee/MySalesPage'));
 const FieldBoyMySalesPage = React.lazy(() => import('./pages/FieldBoy/MySalesPage'));
 
@@ -187,6 +188,7 @@ function App() {
                 <Route path="expenses/budget" element={withSuspense(<BudgetPage />)} />
                 <Route path="expenses" element={withSuspense(<StoreExpensesPage />)} />
                 <Route path="sales" element={withSuspense(<SalesDashboardPage />)} />
+                <Route path="sales/pending" element={withSuspense(<SalesPendingPage />)} />
                 <Route path="sales/upload" element={withSuspense(<SalesUploadPage />)} />
                 <Route path="sales/entry" element={withSuspense(<SalesEntryPage />)} />
                 <Route path="sales/reports" element={withSuspense(<SalesReportsPage />)} />
