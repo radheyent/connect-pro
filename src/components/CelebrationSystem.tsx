@@ -426,19 +426,47 @@ const CelebrationSystem: React.FC = () => {
     // ── A-F25: sales closed in the Sales Dashboard celebrate too ──
     // sales_records has no status column — status is derived from
     // Final Remarks only (deriveSaleStatus, the same rule the Sales
-    // Dashboard uses). A sale celebrates when an UPDATE moves it to
-    // Confirm. Same overlay + native notification as lead
-    // completions above (admins included, see A-F26), and
-    // deduped by sale id in the same seenIds set, so one sale never
-    // celebrates twice in a session. INSERTs are intentionally not
-    // listened to: a bulk upload of old months would otherwise fire
-    // a celebration per row, and a sale added via Add Sale is
-    // already Confirm from birth (no Final Remarks transition).
-    // NOTE: this needs sales_records in the sales project's realtime
-    // publication — if it was never enabled there, this listener
-    // subscribes but never fires (check Supabase Dashboard →
+    // Dashboard uses). Same overlay + native notification as lead
+    // completions above (admins included, see A-F26), and deduped by
+    // sale id in the same seenIds set, so one sale never celebrates
+    // twice in a session.
+    // Two ways a sale celebrates (Ricky, 2026-12-18):
+    //   UPDATE moving it to Confirm (Pending → Confirm), and
+    //   INSERT of a SINGLE Confirm sale — source_file 'manual-entry'
+    //   (Add Sale) or 'pending-gate' (Pending approve) only.
+    // Bulk-upload INSERTs (source_file = the uploaded file name) are
+    // explicitly ignored: no celebration, no notification to anyone.
+    // A single Pending insert also stays silent until its UPDATE to
+    // Confirm. NOTE: this needs sales_records in the sales project's
+    // realtime publication — if it was never enabled there, these
+    // listeners subscribe but never fire (check Supabase Dashboard →
     // Database → Replication if celebrations don't appear).
+    const celebrateSaleRow = (newRow: any) => {
+      const key = `sale:${newRow.id}`;
+      if (seenIds.current.has(key)) return;
+      seenIds.current.add(key);
+
+      const empName = (newRow.employee_name || '').trim() || 'Someone';
+      const customerName = (newRow.customer_name || '').trim() || 'a sale';
+      setCelebration({ uid: newRow.id, employeeName: empName, leadName: customerName });
+      if (newRow.employee_id !== profile.id) {
+        const destUrl = saleRecordNotificationUrl(profile.role, newRow.id, empName, customerName);
+        showNativeNotification('🏆 Team Update', `${empName} closed a sale: "${customerName}"`, { url: destUrl, tag: `team-sale-record-${newRow.id}`, type: 'sale' });
+      }
+    };
+
     const salesChannel = supabaseSales.channel(`celebrate-sales-${profile.id}`)
+      .on('postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'sales_records' },
+        (payload) => {
+          const newRow = payload.new as any;
+          if (!newRow?.id) return;
+          // Bulk upload (or any non-single source) → silent, always.
+          if (newRow.source_file !== 'manual-entry' && newRow.source_file !== 'pending-gate') return;
+          if (deriveSaleStatus(newRow.final_remarks, newRow.remarks) !== 'Confirm') return;
+          celebrateSaleRow(newRow);
+        }
+      )
       .on('postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'sales_records' },
         (payload) => {
@@ -450,17 +478,7 @@ const CelebrationSystem: React.FC = () => {
           // available) → not a new closure, ignore.
           if (oldRow?.final_remarks !== undefined &&
               deriveSaleStatus(oldRow.final_remarks, oldRow.remarks) === 'Confirm') return;
-          const key = `sale:${newRow.id}`;
-          if (seenIds.current.has(key)) return;
-          seenIds.current.add(key);
-
-          const empName = (newRow.employee_name || '').trim() || 'Someone';
-          const customerName = (newRow.customer_name || '').trim() || 'a sale';
-          setCelebration({ uid: newRow.id, employeeName: empName, leadName: customerName });
-          if (newRow.employee_id !== profile.id) {
-            const destUrl = saleRecordNotificationUrl(profile.role, newRow.id, empName, customerName);
-            showNativeNotification('🏆 Team Update', `${empName} closed a sale: "${customerName}"`, { url: destUrl, tag: `team-sale-record-${newRow.id}`, type: 'sale' });
-          }
+          celebrateSaleRow(newRow);
         }
       ).subscribe();
 

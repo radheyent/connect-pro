@@ -16,8 +16,12 @@ a Vercel env var.**
   - `leads` INSERT / re-assign → the assigned employee (`/employee/leads`)
   - `sales_records` UPDATE into Confirm → all admins (`/admin/sales`
     with `?celebrate=…`, so tapping replays the celebration overlay)
-  - `sales_records` INSERT is **deliberately skipped** — a bulk upload
-    would otherwise push once per row.
+  - `sales_records` INSERT of a **single** Confirm sale → all admins
+    ("Sale closed"), only when `source_file` is `manual-entry`
+    (Add Sale) or `pending-gate` (Pending approve). A **bulk upload**
+    INSERT (`source_file` = the uploaded file name) is skipped — no
+    notification to anyone. A single Pending insert stays silent and
+    pushes later via the UPDATE into Confirm. (2026-12-18)
   - Expired subscriptions (browser returns 404/410) are deleted.
 - `public/sw.js` — already has the `push` handler (shows the notification)
   and the `notificationclick` handler (opens/focuses the app). No change.
@@ -99,8 +103,11 @@ next login (`ensurePushSubscription`); new users get it when they tap Allow.
 
 **Sales project (`connect-pro-sales`)** — same screen, second webhook:
 - Name: `push-sale-confirmed`
-- Table: `public.sales_records`, Events: UPDATE only (not INSERT —
-  bulk uploads must not push)
+- Table: `public.sales_records`, Events: **INSERT + UPDATE**
+  (changed 2026-12-18 — INSERT is needed so a single Add Sale /
+  Pending-approve Confirm sale pushes; the function itself filters
+  out bulk-upload INSERTs by `source_file`, so a bulk upload still
+  sends no notification to anyone)
 - Same URL and headers as above (the function lives in the Calling
   project; the sales project just calls it).
 
@@ -174,3 +181,24 @@ closed, and confirm a sale while the admin's app is closed.
   secret itself is not stored in the repo.
 - Until this is deployed, announcements only appear inside the app (the
   Announcements page and the Recent Activity list on login).
+
+## Single sale pushes, bulk upload silent (2026-12-18)
+
+- Ricky's rule: **bulk upload = no notification to anyone; single
+  sale = notification.** Implemented with the existing `source_file`
+  markers — no schema change: `manual-entry` (Add Sale) and
+  `pending-gate` (Pending approve) INSERTs push "Sale closed" to all
+  admins when the sale is Confirm; any other `source_file` (a bulk
+  file name) is skipped with a clear reason in the function response.
+  A single Pending insert does not push yet — it pushes on the later
+  UPDATE into Confirm (existing path, unchanged).
+- App-open celebration (`CelebrationSystem`) follows the same rule and
+  works as soon as the frontend (Test) is deployed.
+- ⚠ **Not live until redeployed:** the push change needs (1) this
+  function redeployed in Supabase (Calling project, dashboard editor
+  or CLI, JWT verification OFF) and (2) the `push-sale-confirmed`
+  webhook in the sales project changed from UPDATE-only to
+  **INSERT + UPDATE**. Until both are done, single-sale INSERTs will
+  not push with the app closed (the old deployed function skips all
+  INSERTs, and the old webhook never sends them). Nothing here has
+  been deployed as part of this change.
