@@ -1,30 +1,35 @@
 -- ============================================================
--- Connect Pro — Duplicate sale number: DB backstop (optional)
+-- Connect Pro — Duplicate sale numbers: read-only check ONLY
 -- ============================================================
--- ⚠ DO NOT RUN THIS FILE without Ricky's explicit approval.
--- ⚠ DO NOT RUN the unique index (step 2) until step 1 shows ZERO
---    duplicate phones — it will FAIL while duplicates exist, and
---    cleaning them up is a manual decision (which row to keep),
---    never an automatic delete.
+-- ⚠ DO NOT add a unique index on customer_phone alone.
+-- ⚠ Nothing in this file has been run. The SELECT below is
+--    read-only and safe, but run it only if Ricky asks.
 --
--- Context (Ricky, 2026-12-18): a customer number that already
--- exists in sales_records (ANY date) must never be entered again.
--- The app already enforces this as a hard stop:
+-- Context (Ricky, corrected 2026-12-18): duplicate entry par
+-- notification zaroor aayega, lekin hard stop sirf SAME DATE par
+-- hai. Same number dusri date par admin confirmation ke baad
+-- enter ho sakta hai — admin ke paas hi rights hai ki duplicate
+-- entry system mein ho ya nahi.
+--
+-- Isiliye customer_phone par unique index GALAT hoga: wo
+-- admin-confirmed different-date duplicates ko bhi block kar
+-- dega. App hi rule enforce karta hai:
 --   - Add Sale / Edit / Pending approve (SalesRecordForm):
---     live warning + fresh re-check before save, blocked for
---     everyone including admin.
---   - Bulk upload (SalesUploadPage): duplicate rows are skipped.
--- This file is only the future database-level backstop so even a
--- direct insert / race cannot create a duplicate number.
+--     same phone + same date = hard stop (sab ke liye);
+--     same phone, dusri date = warning + admin confirmation
+--     checkbox, non-admin blocked.
+--   - Bulk upload (SalesUploadPage): same-date duplicate rows
+--     hard skip; dusri-date duplicate rows sirf admin
+--     confirmation tick karne par upload hoti hain.
 --
--- Run in the SALES project (connect-pro-sales), SQL editor.
--- Nothing in this file has been run.
+-- Run in the SALES project (connect-pro-sales), SQL editor,
+-- only to SEE existing duplicate numbers (e.g. purani entries
+-- check karne ke liye). Koi data change nahi hota.
 -- ============================================================
 
--- ── Step 1 (read-only check): find existing duplicate phones ──
--- Safe to run any time. Returns one row per duplicated number,
--- with every sale that shares it, so Ricky can decide which
--- entry is the real one before anything is deleted/merged.
+-- Read-only: existing duplicate phones, with every sale that
+-- shares the number. Same-date duplicates alag se dikhne ke
+-- liye sale_date bhi list mein hai.
 SELECT
   customer_phone,
   COUNT(*) AS entries,
@@ -43,22 +48,8 @@ GROUP BY customer_phone
 HAVING COUNT(*) > 1
 ORDER BY entries DESC, customer_phone;
 
--- ── Step 2 (ONLY after step 1 returns 0 rows AND Ricky approves) ──
--- Unique index on the phone alone: one number = one sale entry,
--- forever. NULL/blank phones stay allowed (partial index), matching
--- how the app treats a missing number.
---
--- Before uncommenting, also check the OLD exact-duplicate unique
--- index (employee_id + sale_date + customer_phone + expense, if it
--- exists): this new index makes it redundant, but dropping the old
--- one is a separate decision — do not drop anything in the same
--- sitting without Ricky saying so.
---
--- CREATE UNIQUE INDEX IF NOT EXISTS sales_records_customer_phone_unique
---   ON public.sales_records (customer_phone)
---   WHERE customer_phone IS NOT NULL AND customer_phone <> '';
---
--- After this index exists, a duplicate insert fails with 23505 and
--- the app shows: "⚠ Ye number already system mein hai — duplicate
--- entry save nahi hogi" (already wired in SalesEntryPage /
--- SalesPendingPage).
+-- NOTE: Iske aage koi index/DDL nahi hai, jaan-bujh kar.
+-- customer_phone par unique index kabhi mat lagana — upar
+-- wala reason dekho. Agar kabhi DB-level same-date guard
+-- chahiye ho to wo alag decision hoga, Ricky ki approval ke
+-- saath, is file se nahi.

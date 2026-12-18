@@ -357,35 +357,47 @@ more than once). New projects get everything from the main script.
   pending list: customer name, phone, pending amount (= expense),
   status.
 
-### 8.4 Duplicate number — HARD STOP (by phone, any date)
+### 8.4 Duplicate number — same date hard stop, dusri date admin confirmation
 
-Updated 2026-12-18 (Ricky) — this replaces every older duplicate
-rule (same-day warning, admin "Save anyway", upload warning-only):
+Corrected 2026-12-18 (Ricky): duplicate entry par notification
+zaroor aayega, lekin hard stop sirf same date par hai. Admin ke
+paas hi rights hai ki duplicate entry system mein ho ya nahi.
 
-- A customer number that already exists in `sales_records` on
-  **any date** can never be entered again. Ek number ki sirf ek
-  hi entry hogi.
-- **Add Sale / Edit / Pending approve** (`SalesRecordForm`): as soon
-  as a 10-digit number is typed, a red warning lists the existing
-  sale(s) — "⚠ Ye number already system mein hai — duplicate entry
-  save nahi hogi" — and saving is **blocked for everyone, admin
-  included** (no "Save anyway"). A fresh re-check runs right before
-  save; if that check itself fails, the save is blocked with
-  "Duplicate check fail ho gaya — dobara try karo". In Edit mode the
-  row being edited keeps its own number; changing to another
-  existing number is blocked.
-- **Bulk upload** (`SalesUploadPage`): rows whose number already
-  exists in the system, or repeats within the file (first
-  occurrence kept), are **skipped** in the preview and again
-  re-checked at upload; the admin gets a warning with the duplicate
-  count and example numbers. Bulk upload also sends **no
-  notification to anyone** — only a single sale notifies (see
-  PUSH_SETUP.md / NOTIFICATIONS.md).
-- **Pending Sales "Add another number"** is only for a new/different
-  number for the same customer; the same number is blocked.
-- DB backstop (future, NOT run): `sales-duplicate-phone-unique.sql`
-  — first find existing duplicate phones, clean them with Ricky's
-  decision, only then add the unique index on `customer_phone`.
+- **Same phone + SAME sale_date** already in `sales_records` →
+  immediate **hard stop** for everyone, admin included, no
+  override. Red warning: "⚠ Same date par ye number already hai
+  — duplicate entry save nahi hogi (hard stop)".
+- **Same phone, DIFFERENT date** → amber warning listing the
+  existing sale(s) (customer / date / employee / activation).
+  Only an **admin** may tick "Admin confirmation — duplicate
+  number ki entry save karo" and save; without ticking, save is
+  blocked with a toast. Non-admin (employee / field boy) is
+  blocked entirely, no checkbox.
+- **Add Sale / Edit / Pending approve** (`SalesRecordForm`): live
+  warning as soon as a 10-digit number is typed, classified by
+  the current sale date (date badalne par reclassify hota hai),
+  plus a fresh re-check right before save; if that check itself
+  fails, the save is blocked with "Duplicate check fail ho gaya
+  — dobara try karo". In Edit mode the row being edited keeps
+  its own number; changing to another existing number follows
+  the same two rules by date.
+- **Bulk upload** (`SalesUploadPage`): same phone + same date
+  (system mein ya file mein repeat) rows are **hard skipped**.
+  Dusri-date duplicate rows preview mein warning ke saath
+  dikhti hain aur sirf tab upload hoti hain jab admin preview
+  mein "Admin confirmation — duplicate number wali rows bhi
+  upload karo" tick kare; tick nahi to wo rows skip, count +
+  example numbers ke saath warning/result. Upload ke time
+  re-check bhi hota hai. Bulk upload sends **no notification to
+  anyone** — only a single sale notifies (see PUSH_SETUP.md /
+  NOTIFICATIONS.md).
+- **Pending Sales "Add another number"**: naya number best hai;
+  same number same date par hard stop, dusri date par admin
+  confirmation lagega.
+- **No unique index on `customer_phone` alone** — it would block
+  admin-confirmed different-date duplicates.
+  `sales-duplicate-phone-unique.sql` is now only a read-only
+  duplicate-finder query (NOT run).
 
 ### 8.5 Incentive Auto-Calculation (`sales_incentive_rates`)
 
