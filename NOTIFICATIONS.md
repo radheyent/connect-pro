@@ -34,7 +34,14 @@ Needs a backend / push server (DEPLOYED 2026-12-08 — see PUSH_SETUP.md):
 - ✅ New lead assigned to you while the app is closed — `supabase/functions/send-push/`
   reads `push_subscriptions` and sends Web Push on `leads` inserts/re-assigns.
 - ✅ New sale added by a team member, for the admin, while the app is closed —
-  the same function pushes on a `sales_records` status change into Confirm.
+  the same function pushes on a `sales_records` status change into Confirm,
+  and (2026-12-18) on a **single** Confirm sale INSERT (`source_file`
+  `manual-entry` / `pending-gate`). **Bulk upload sends no notification
+  to anyone** — its INSERTs (`source_file` = file name) are filtered out
+  in both the push function and the app-open celebration. ⚠ Push side is
+  not live until the function is redeployed in Supabase AND the sales
+  webhook is changed to INSERT + UPDATE (see PUSH_SETUP.md); the
+  app-open celebration works with the frontend deploy.
 - ✅ Lead completed on the Calling page — the same function pushes "Sale
   closed" to all admins (employee name + customer name + phone) and opens
   the Pending Sales gate tab, where the admin reviews it before it becomes
@@ -52,7 +59,8 @@ Deployed 2026-12-08: fresh VAPID pair generated; `VAPID_PUBLIC_KEY` in Vercel
 `VAPID_PRIVATE_KEY` + `PUSH_WEBHOOK_SECRET` as Supabase secrets in the
 Calling project; send-push deployed via the dashboard editor with JWT
 verification OFF; two database webhooks live (leads INSERT+UPDATE in the
-Calling project, sales_records UPDATE only in connect-pro-sales). A manual
+Calling project, sales_records UPDATE only in connect-pro-sales — since
+2026-12-18 this webhook must become INSERT + UPDATE, see above). A manual
 test call returned HTTP 200. Full steps in PUSH_SETUP.md. End-to-end live
 test with a real user and the app closed is still pending — each user must
 open the Test app and allow notifications once so their subscription is

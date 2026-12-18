@@ -12,8 +12,16 @@
 //   leads UPDATE where status → Complete     → all admins ("sale closed",
 //                                              from the calling page)
 //   sales_records UPDATE, status → Confirm  → all admins (role = 'admin')
-//   sales_records INSERT                     → SKIPPED on purpose: a bulk
-//                                              upload would push once per row
+//   sales_records INSERT, single sale        → all admins, ONLY when
+//     (source_file 'manual-entry' = Add Sale,  source_file marks a single
+//      or 'pending-gate' = Pending approve)    entry AND status is Confirm.
+//                                              Bulk upload INSERTs (source_file
+//                                              = the uploaded file name) are
+//                                              SKIPPED — no notification to
+//                                              anyone for a bulk upload. A
+//                                              single Pending insert stays
+//                                              silent; it pushes later via
+//                                              the UPDATE → Confirm path.
 //   announcements INSERT                     → every active user except the
 //                                              admin who posted it
 // Manual test calls are also accepted:
@@ -183,13 +191,9 @@ async function resolveTarget(
     };
   }
 
-  // Sale confirmed → every admin. Only the transition INTO Confirm counts,
-  // so edits to an already-Confirmed sale (notes, amounts) stay silent —
-  // and bulk uploads (INSERTs) never push, one row would mean one push.
-  if (table === "sales_records" && type === "UPDATE") {
-    const before = deriveSaleStatus(oldRecord.final_remarks as string | null);
-    const after = deriveSaleStatus(record.final_remarks as string | null);
-    if (after !== "Confirm" || before === "Confirm") return null;
+  // Shared: sale → every admin (used by single-sale INSERT and by the
+  // UPDATE into Confirm below — same payload, only the title differs).
+  const saleToAdmins = async (title: string): Promise<PushTarget | null> => {
     const { data: admins, error } = await supabase
       .from("user_profiles")
       .select("id")
@@ -204,7 +208,7 @@ async function resolveTarget(
     return {
       userIds: admins.map((a) => a.id as string),
       payload: {
-        title: "Sale confirmed",
+        title,
         body: activation
           ? `${empName} — ${customer} (${activation})`
           : `${empName} — ${customer}`,
@@ -217,12 +221,35 @@ async function resolveTarget(
         tag: `sale-${record.id as string}`,
       },
     };
+  };
+
+  // Sale confirmed → every admin. Only the transition INTO Confirm counts,
+  // so edits to an already-Confirmed sale (notes, amounts) stay silent.
+  if (table === "sales_records" && type === "UPDATE") {
+    const before = deriveSaleStatus(oldRecord.final_remarks as string | null);
+    const after = deriveSaleStatus(record.final_remarks as string | null);
+    if (after !== "Confirm" || before === "Confirm") return null;
+    return saleToAdmins("Sale confirmed");
   }
 
   if (table === "sales_records" && type === "INSERT") {
-    // Deliberate: bulk uploads insert one row per sale; pushing per row
-    // would spam every admin. Confirms still push via the UPDATE path.
-    return { skipped: "sales_records INSERT skipped (bulk-upload guard)" };
+    // Single sale vs bulk upload is decided by source_file (existing
+    // markers, no schema change): 'manual-entry' = Add Sale,
+    // 'pending-gate' = Pending Sales approve. Anything else is a bulk
+    // upload file name → NO notification to anyone (Ricky, 2026-12-18).
+    const sourceFile = (record.source_file as string | undefined) || "";
+    if (sourceFile !== "manual-entry" && sourceFile !== "pending-gate") {
+      return {
+        skipped:
+          `sales_records INSERT skipped (bulk upload, source_file="${sourceFile}" — no notification for bulk uploads)`,
+      };
+    }
+    // A single Pending/Cancel sale stays silent for now; if it later
+    // moves to Confirm, the UPDATE path above pushes then.
+    if (deriveSaleStatus(record.final_remarks as string | null) !== "Confirm") {
+      return { skipped: "sales_records INSERT skipped (single sale not Confirm yet)" };
+    }
+    return saleToAdmins("Sale closed");
   }
 
   // New announcement → every active user except the admin who posted it.

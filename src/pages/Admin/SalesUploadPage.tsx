@@ -53,8 +53,12 @@ import {
         (YYYY-MM), not from the picker month — the picker is
         only the default/source label, and rows whose month
         differs are flagged in the preview.
-     7. Insert in batches; duplicates (same employee_id +
-        sale_date + customer_phone + expense) are skipped.
+     7. Insert in batches. Duplicate rule (Ricky, corrected
+        2026-12-18): same phone + SAME date (in system or repeated
+        in file) = hard skip, never uploaded. Same phone on a
+        DIFFERENT date = warning row — uploads only if the admin
+        ticks the confirmation checkbox in the preview, otherwise
+        skipped. Bulk upload sends NO notification to anyone.
      8. A row is written to sales_uploads with the counts.
 
    Employee resolution uses user_profiles from the CALLING
@@ -159,10 +163,13 @@ interface PreviewRow {
   revenue_remarks: string; // shown as "Expense Remarks"; DB column name unchanged
   raw: Record<string, unknown>;
   skipNote?: string;
-  /** Feature 4 / C-S5 — this phone already has a sale on the SAME
-      date (warning only, see below). All matching sales are listed,
-      not just the most recent one. */
-  duplicates?: Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>;
+  /** Existing sales with this phone (any date), for the duplicate
+      warning. All matches are listed in the preview pill. */
+  duplicates?: Array<{ customer_name: string | null; sale_date: string; employee_name: string | null; activation_type: string | null }>;
+  /** 'same-date' = hard skip (skipNote set, never uploads).
+      'other-date' = warning row, uploads only with the admin
+      confirmation checkbox ticked. Undefined = not a duplicate. */
+  duplicateKind?: 'same-date' | 'other-date';
 }
 
 const SalesUploadPage: React.FC = () => {
@@ -176,63 +183,60 @@ const SalesUploadPage: React.FC = () => {
   const [mapping, setMapping] = useState<Record<string, FieldKey>>({});
   const [uploading, setUploading] = useState(false);
   const [sheetNames, setSheetNames] = useState<string[]>([]); // all tabs in the file
-  const [result, setResult] = useState<{ inserted: number; skipped: number; total: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; skipped: number; duplicates: number; hardDuplicates: number; otherDateSkipped: number; otherDateInserted: number; total: number } | null>(null);
+  // Admin confirmation for different-date duplicate rows (Ricky,
+  // corrected 2026-12-18): ticked = those rows upload, unticked =
+  // they are skipped. Same-date duplicates never upload either way.
+  const [allowDuplicateOtherDate, setAllowDuplicateOtherDate] = useState(false);
   // Search inside the preview table (customer / employee / phone / Closed By / activation / remarks).
   const [previewSearch, setPreviewSearch] = useState('');
-  // ── Feature 4 / C-S5 — existing sales, for the duplicate
-  // warning in the preview. Map: "<10-digit phone>|<sale_date>" ->
-  // ALL existing rows with that phone on that date (date /
-  // employee / activation type). Duplicate = same phone + same
-  // day, regardless of employee or expense — NEVER the customer
-  // name. Best-effort: a failed lookup only hides the warning,
-  // never blocks upload.
-  // C-S7: only the phones + dates that are actually IN THE FILE
-  // are looked up (batched .in('customer_phone', …)) — the whole
-  // sales table is never downloaded for this any more.
-  const [existingSameDay, setExistingSameDay] = useState<Map<string, Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>>>(new Map());
+  // ── Duplicate rule (Ricky, corrected 2026-12-18) — existing
+  // sales for the preview. Map: "<10-digit phone>" -> ALL existing
+  // rows with that phone. Same phone + same date (system or file
+  // repeat) = hard skip; same phone, different date = warning row
+  // needing the admin confirmation checkbox. Only phones actually
+  // IN THE FILE are looked up (batched .in('customer_phone', …)).
+  // handleUpload re-checks before inserting, so a failed preview
+  // lookup can never let a same-date duplicate through.
+  const [existingByPhone, setExistingByPhone] = useState<Map<string, Array<{ customer_name: string | null; sale_date: string; employee_name: string | null; activation_type: string | null }>>>(new Map());
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
 
   useEffect(() => {
-    if (rows.length === 0) { setExistingSameDay(new Map()); setCheckingDuplicates(false); return; }
+    if (rows.length === 0) { setExistingByPhone(new Map()); setCheckingDuplicates(false); return; }
     let cancelled = false;
     (async () => {
       setCheckingDuplicates(true);
       try {
-        // Derive the (phone, date) pairs from the file itself, using
-        // the current column mapping — same parse rules as the preview.
         const get = (row: Record<string, unknown>, field: FieldKey): unknown => {
           const header = headers.find((h) => mapping[h] === field);
           return header === undefined ? '' : row[header];
         };
-        const pairs = new Set<string>();
         const phones = new Set<string>();
         rows.forEach((row) => {
           const ph = String(get(row, 'customer_phone') ?? '').replace(/\D/g, '');
-          const d = parseDate(get(row, 'sale_date'));
-          if (ph.length === 10 && d) { pairs.add(`${ph}|${d}`); phones.add(ph); }
+          if (ph.length === 10) phones.add(ph);
         });
-        const map = new Map<string, Array<{ sale_date: string; employee_name: string | null; activation_type: string | null }>>();
+        const map = new Map<string, Array<{ customer_name: string | null; sale_date: string; employee_name: string | null; activation_type: string | null }>>();
         const phoneList = [...phones];
         for (let i = 0; i < phoneList.length; i += 200) {
           const chunk = phoneList.slice(i, i + 200);
           const { data, error } = await supabaseSales
             .from('sales_records')
-            .select('customer_phone,sale_date,employee_name,activation_type')
+            .select('customer_phone,customer_name,sale_date,employee_name,activation_type')
             .in('customer_phone', chunk);
           if (error) throw error;
           (data || []).forEach((r: any) => {
             const ph = String(r.customer_phone || '').replace(/\D/g, '');
-            if (!ph || !r.sale_date) return;
-            const key = `${ph}|${r.sale_date}`;
-            if (!pairs.has(key)) return; // only same-day pairs in this file
-            const list = map.get(key) || [];
-            list.push({ sale_date: r.sale_date, employee_name: r.employee_name ?? null, activation_type: r.activation_type ?? null });
-            map.set(key, list);
+            if (!ph) return;
+            const list = map.get(ph) || [];
+            list.push({ customer_name: r.customer_name ?? null, sale_date: r.sale_date, employee_name: r.employee_name ?? null, activation_type: r.activation_type ?? null });
+            map.set(ph, list);
           });
         }
-        if (!cancelled) setExistingSameDay(map);
+        if (!cancelled) setExistingByPhone(map);
       } catch {
-        // Warning is best-effort — never block the upload.
+        // Preview warning is best-effort — handleUpload re-checks
+        // and enforces the duplicate rule even if this lookup failed.
       } finally {
         if (!cancelled) setCheckingDuplicates(false);
       }
@@ -281,6 +285,7 @@ const SalesUploadPage: React.FC = () => {
 
   const handleFile = async (file: File) => {
     setResult(null);
+    setAllowDuplicateOtherDate(false); // fresh file = fresh admin confirmation
     setFileName(file.name);
     try {
       const buf = await file.arrayBuffer();
@@ -314,6 +319,10 @@ const SalesUploadPage: React.FC = () => {
 
   const preview: PreviewRow[] = useMemo(() => {
     if (rows.length === 0) return [];
+    // Phones/dates claimed by earlier candidate rows in this file —
+    // a later row repeating phone+same date is a hard skip, phone
+    // on a different date is a warning row (admin confirmation).
+    const seenInFile = new Map<string, Set<string>>();
     return rows.map((row) => {
       const get = (field: FieldKey): unknown => {
         const header = headers.find((h) => mapping[h] === field);
@@ -356,12 +365,34 @@ const SalesUploadPage: React.FC = () => {
       }
 
       const rowMonth = saleDate.slice(0, 7);
-      // C-S5 — duplicate = same phone + SAME day (regardless of
-      // employee or expense). Warning only: the row still uploads
-      // unless the identical-row guard in handleUpload skips it.
+      // Duplicate rule: same phone + SAME date (system or earlier
+      // file row) = hard skip. Same phone, different date = warning
+      // row (duplicateKind 'other-date', no skipNote) — uploads only
+      // if the admin confirmation checkbox is ticked.
       const duplicates = phoneDigits.length === 10
-        ? existingSameDay.get(`${phoneDigits}|${saleDate}`)
+        ? existingByPhone.get(phoneDigits)
         : undefined;
+      let duplicateKind: PreviewRow['duplicateKind'];
+      if (!skipNote && phoneDigits.length === 10) {
+        const seenDates = seenInFile.get(phoneDigits);
+        const sameDate = duplicates?.some((d) => d.sale_date === saleDate) || seenDates?.has(saleDate);
+        const otherDate = duplicates?.some((d) => d.sale_date !== saleDate) || (!!seenDates && seenDates.size > 0);
+        if (sameDate) {
+          duplicateKind = 'same-date';
+          skipNote = duplicates?.some((d) => d.sale_date === saleDate)
+            ? 'Duplicate number — same date par already system mein hai (hard stop)'
+            : 'Duplicate number — file mein same date par repeat hai (hard stop)';
+        } else if (otherDate) {
+          duplicateKind = 'other-date';
+        }
+        // Candidate rows (incl. other-date warnings) claim their
+        // phone+date for later within-file classification.
+        if (duplicateKind !== 'same-date') {
+          const dates = seenInFile.get(phoneDigits) || new Set<string>();
+          dates.add(saleDate);
+          seenInFile.set(phoneDigits, dates);
+        }
+      }
       return {
         sale_date: saleDate,
         month: rowMonth,
@@ -376,6 +407,7 @@ const SalesUploadPage: React.FC = () => {
         remarks: String(get('remarks') ?? '').trim(),
         final_remarks: String(get('final_remarks') ?? '').trim(),
         duplicates,
+        duplicateKind,
         // Sheet visit-charge column -> Expense, sheet Credit column
         // -> Credit (0 when the file has no Credit column — see
         // sheetRowToExpenseCredit). NO negative amounts in Sales:
@@ -389,12 +421,22 @@ const SalesUploadPage: React.FC = () => {
         skipNote,
       };
     });
-  }, [rows, headers, mapping, month, empByName, existingSameDay]);
+  }, [rows, headers, mapping, month, empByName, existingByPhone]);
 
-  const previewCounts = useMemo(() => ({
-    ok: preview.filter((r) => !r.skipNote).length,
-    skipped: preview.filter((r) => r.skipNote).length,
-  }), [preview]);
+  const previewCounts = useMemo(() => {
+    const hardDuplicates = preview.filter((r) => r.duplicateKind === 'same-date').length;
+    const otherDateDuplicates = preview.filter((r) => r.duplicateKind === 'other-date' && !r.skipNote).length;
+    // Other-date duplicate rows count as "will insert" only when the
+    // admin has ticked the confirmation checkbox.
+    const ok = preview.filter((r) => !r.skipNote && (r.duplicateKind !== 'other-date' || allowDuplicateOtherDate)).length;
+    return {
+      ok,
+      skipped: preview.length - ok,
+      duplicates: hardDuplicates + otherDateDuplicates,
+      hardDuplicates,
+      otherDateDuplicates,
+    };
+  }, [preview, allowDuplicateOtherDate]);
 
   // True when a sheet column is mapped to Credit — only then does
   // the preview show real Credit values; otherwise every row gets
@@ -418,13 +460,15 @@ const SalesUploadPage: React.FC = () => {
     setUploading(true);
     setResult(null);
     try {
-      // ── Duplicate protection: existing keys, scoped by sale_date
-      // (not by the picker month — a row's month comes from its own
-      // date, so the same sale uploaded under another picked month
-      // must still be caught as a duplicate). C-S7: only the phones
-      // in this file are looked up (batched .in()), never the whole
-      // table. ──
-      const candidatePhones = [...new Set(preview.filter((r) => !r.skipNote).map((r) => r.customer_phone))];
+      // ── Duplicate rule re-checked at upload time (never trust
+      // preview state alone): same phone + SAME date (system or
+      // earlier file row) = hard skip; same phone, different date =
+      // insert only if the admin confirmation checkbox is ticked,
+      // otherwise skip. Only phones in this file are looked up
+      // (batched .in()), never the whole table. The old exact key
+      // (employee+date+phone+expense) is a subset of same-date. ──
+      const candidatePhones = [...new Set(preview.map((r) => r.customer_phone).filter((ph) => ph.length === 10))];
+      const existingDatesByPhone = new Map<string, Set<string>>();
       const existing = new Set<string>();
       for (let i = 0; i < candidatePhones.length; i += 200) {
         const chunk = candidatePhones.slice(i, i + 200);
@@ -434,17 +478,52 @@ const SalesUploadPage: React.FC = () => {
           .in('customer_phone', chunk);
         if (error) throw error;
         (data || []).forEach((r: any) => {
+          const ph = String(r.customer_phone || '').replace(/\D/g, '');
+          if (ph && r.sale_date) {
+            const dates = existingDatesByPhone.get(ph) || new Set<string>();
+            dates.add(r.sale_date);
+            existingDatesByPhone.set(ph, dates);
+          }
           existing.add(`${r.employee_id}|${r.sale_date}|${r.customer_phone || ''}|${Number(r.expense) || 0}`);
         });
       }
 
       const toInsert: any[] = [];
       let skipped = 0;
+      let hardDuplicateCount = 0;
+      let otherDateSkipped = 0;
+      let otherDateInserted = 0;
+      const duplicateExamples: string[] = [];
+      const seenInFile = new Map<string, Set<string>>();
+      const noteExample = (phone: string) => {
+        if (duplicateExamples.length < 5 && !duplicateExamples.includes(phone)) duplicateExamples.push(phone);
+      };
       preview.forEach((r) => {
-        if (r.skipNote) { skipped += 1; return; }
+        // Non-duplicate skip reasons (employee/date/phone…) stay skipped.
+        // Duplicate skipNotes are re-evaluated fresh below.
+        if (r.skipNote && !r.skipNote.startsWith('Duplicate number')) { skipped += 1; return; }
+        const sysDates = existingDatesByPhone.get(r.customer_phone);
+        const seenDates = seenInFile.get(r.customer_phone);
+        const sameDate = !!sysDates?.has(r.sale_date || '') || !!seenDates?.has(r.sale_date || '');
+        const otherDate = (!!sysDates && sysDates.size > 0) || (!!seenDates && seenDates.size > 0);
         const key = `${r.employee_id}|${r.sale_date}|${r.customer_phone}|${r.expense}`;
-        if (existing.has(key)) { skipped += 1; return; }
+        if (sameDate || existing.has(key)) {
+          skipped += 1; hardDuplicateCount += 1; noteExample(r.customer_phone); return;
+        }
+        if (otherDate && !allowDuplicateOtherDate) {
+          skipped += 1; otherDateSkipped += 1; noteExample(r.customer_phone);
+          // Still claim phone+date so later repeats classify the
+          // same way as the preview showed.
+          const dates = seenInFile.get(r.customer_phone) || new Set<string>();
+          if (r.sale_date) dates.add(r.sale_date);
+          seenInFile.set(r.customer_phone, dates);
+          return;
+        }
+        if (otherDate) otherDateInserted += 1;
         existing.add(key);
+        const dates = seenInFile.get(r.customer_phone) || new Set<string>();
+        if (r.sale_date) dates.add(r.sale_date);
+        seenInFile.set(r.customer_phone, dates);
         toInsert.push({
           sale_date: r.sale_date,
           month: r.month, // this row's own month, from its sale_date
@@ -486,8 +565,20 @@ const SalesUploadPage: React.FC = () => {
         uploaded_by: user?.id || null,
       });
 
-      setResult({ inserted, skipped, total: preview.length });
-      toast.success(`Uploaded: ${inserted} inserted, ${skipped} skipped`);
+      const duplicateCount = hardDuplicateCount + otherDateSkipped;
+      setResult({ inserted, skipped, duplicates: duplicateCount, hardDuplicates: hardDuplicateCount, otherDateSkipped, otherDateInserted, total: preview.length });
+      // This toast is only for the uploader himself — a bulk upload
+      // sends NO notification to anyone else.
+      toast.success(`Uploaded: ${inserted} inserted, ${skipped} skipped (bulk upload — kisi ko notification nahi gaya)`);
+      if (hardDuplicateCount > 0) {
+        toast.warning(`⚠ ${hardDuplicateCount} duplicate number skip hue — same date par already hai (hard stop)${duplicateExamples.length ? `: ${duplicateExamples.join(', ')}` : ''}`);
+      }
+      if (otherDateSkipped > 0) {
+        toast.warning(`⚠ ${otherDateSkipped} duplicate number (dusri date par already hai) skip hue — admin confirmation tick nahi tha${duplicateExamples.length ? `: ${duplicateExamples.join(', ')}` : ''}`);
+      }
+      if (otherDateInserted > 0) {
+        toast.info(`Admin confirmation se ${otherDateInserted} duplicate number wali rows (dusri date) upload hue`);
+      }
     } catch (e: any) {
       toast.error('Upload failed: ' + e.message);
     } finally {
@@ -560,6 +651,12 @@ const SalesUploadPage: React.FC = () => {
               <span className="inline-flex items-center px-2 py-1 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 font-semibold">{rows.length} rows in file</span>
               <span className="inline-flex items-center px-2 py-1 rounded-full bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 font-semibold">{previewCounts.ok} will be inserted</span>
               <span className="inline-flex items-center px-2 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold">{previewCounts.skipped} will be skipped</span>
+              {previewCounts.hardDuplicates > 0 && (
+                <span className="inline-flex items-center px-2 py-1 rounded-full bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 font-semibold">⚠ {previewCounts.hardDuplicates} duplicate — same date, hard skip</span>
+              )}
+              {previewCounts.otherDateDuplicates > 0 && (
+                <span className="inline-flex items-center px-2 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold">⚠ {previewCounts.otherDateDuplicates} duplicate — dusri date, admin confirmation chahiye</span>
+              )}
             </div>
           )}
           <p className="text-[11px] text-slate-400">
@@ -663,11 +760,26 @@ const SalesUploadPage: React.FC = () => {
                 Checking existing sales for duplicates…
               </p>
             )}
-            {preview.some((r) => r.duplicates?.length && !r.skipNote) && (
-              <p className="text-xs text-amber-600 flex items-center gap-1.5">
+            {previewCounts.hardDuplicates > 0 && (
+              <p className="text-xs font-semibold text-red-600 dark:text-red-400 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {preview.filter((r) => r.duplicates?.length && !r.skipNote).length} rows have a customer phone that already has a sale on the same date (see the date / employee / activation type in the pill) — these rows will still be uploaded; only an exactly identical sale (same employee + date + phone + expense) is skipped.
+                ⚠ {previewCounts.hardDuplicates} rows duplicate number hain — same date par already hai (system ya file mein). Ye rows hard SKIP honge, upload nahi honge.
               </p>
+            )}
+            {previewCounts.otherDateDuplicates > 0 && (
+              <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
+                <p className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  ⚠ {previewCounts.otherDateDuplicates} rows duplicate number hain — ye number dusri date par already system mein hai (ya file mein repeat hai).
+                </p>
+                <label className="flex items-start gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                  <input type="checkbox" className="mt-0.5" checked={allowDuplicateOtherDate} onChange={(e) => setAllowDuplicateOtherDate(e.target.checked)} />
+                  Admin confirmation — duplicate number wali rows bhi upload karo
+                </label>
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                  Tick karne par ye rows upload hongi; tick nahi kiya to ye rows skip ho jayengi. Same-date duplicate rows har haal mein skip hongi.
+                </p>
+              </div>
             )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
               <table className="w-full text-xs">
@@ -693,9 +805,9 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5 pr-2 text-right"><MoneyCell value={r.credit} /></td>
                       <td className="py-1.5 pr-2">{r.remarks || '—'}</td>
                       <td className="py-1.5">{r.skipNote
-                        ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">Skip — {r.skipNote}</span>
-                        : r.duplicates?.length
-                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800" title="This phone already has a sale on the same date — the row will still be uploaded (only an exactly identical sale is skipped)">⚠ Duplicate — same phone + same day: {r.duplicates.map((d) => `${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}</span>
+                        ? <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${r.duplicateKind === 'same-date' ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800' : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'}`}>Skip — {r.skipNote}{r.duplicates?.length ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}` : ''}</span>
+                        : r.duplicateKind === 'other-date'
+                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">⚠ Duplicate — dusri date par already hai{r.duplicates?.length ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}` : ' (file mein repeat)'} — {allowDuplicateOtherDate ? 'admin confirmation hai, upload hoga' : 'admin confirmation tick karne par hi upload hoga, warna skip'}</span>
                           : r.monthMismatch
                             ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
                             : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
@@ -707,14 +819,14 @@ const SalesUploadPage: React.FC = () => {
             {previewCounts.skipped > 0 && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {previewCounts.skipped} rows will be skipped (unmatched employee / bad date / bad ActivationType / blank customer name / bad phone).
+                {previewCounts.skipped} rows will be skipped (same-date duplicate / bina admin confirmation ke dusri-date duplicate / unmatched employee / bad date / bad ActivationType / blank customer name / bad phone).
                 Fix the sheet or the mapping and re-upload — skipped rows are never guessed.
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-400">
                 <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-blue-600 text-white text-[10px] font-bold mr-1.5">4</span>
-                Step 4 — Upload: duplicates are skipped automatically.
+                Step 4 — Upload: same-date duplicates hard skip honge, dusri-date duplicates sirf admin confirmation tick karne par upload honge, and a bulk upload sends no notification to anyone.
               </p>
               <Button onClick={handleUpload} disabled={uploading || previewCounts.ok === 0}>
                 <Upload className="h-4 w-4 mr-1.5" />
@@ -731,8 +843,13 @@ const SalesUploadPage: React.FC = () => {
           <CardContent className="p-4 flex items-center gap-3 text-sm">
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>
-              <strong>{result.inserted} inserted</strong>, {result.skipped} skipped, out of {result.total} rows
+              <strong>{result.inserted} inserted</strong>, {result.skipped} skipped
+              {result.hardDuplicates > 0 ? <> (⚠ {result.hardDuplicates} same-date duplicate — hard stop, skip hue)</> : null}
+              {result.otherDateSkipped > 0 ? <> (⚠ {result.otherDateSkipped} dusri-date duplicate — admin confirmation nahi tha, skip hue)</> : null}
+              {result.otherDateInserted > 0 ? <> (admin confirmation se {result.otherDateInserted} dusri-date duplicate rows upload hue)</> : null},
+              out of {result.total} rows
               (batch: {month} — each row saved under its own date's month).
+              Bulk upload hai, isliye kisi ko notification nahi gaya.
               Upload is recorded in sales_uploads.{' '}
               <Link to="/admin/sales" className="text-blue-600 underline">View Sales Dashboard</Link>
             </span>

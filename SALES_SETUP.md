@@ -357,24 +357,47 @@ more than once). New projects get everything from the main script.
   pending list: customer name, phone, pending amount (= expense),
   status.
 
-### 8.4 Duplicate Customer Warning (by phone)
+### 8.4 Duplicate number — same date hard stop, dusri date admin confirmation
 
-- When a phone number is typed in Add Sale / Edit, the form checks
-  `sales_records` by `customer_phone` (any month). If it already
-  exists, an amber warning appears: **"This customer already exists —
-  \<date\>, \<employee\>, \<activation_type\>"** with the most
-  recent existing row's details.
-- Saving is still allowed — admin's choice — but only after
-  ticking **"Save anyway"** under the warning. In Edit mode
-  the row being edited is not its own duplicate.
-- In the **Upload preview**, rows whose phone already exists get
-  an amber **"Duplicate phone"** pill with the same existing-row
-  details. They are **not auto-skipped** — the existing
-  duplicate-guard (identical rows: same employee + date + phone +
-  expense) still applies in `handleUpload` and still skips only
-  truly identical sales.
-- The duplicate check is best-effort: if the lookup fails, the
-  warning is hidden but saving / uploading is never blocked.
+Corrected 2026-12-18 (Ricky): duplicate entry par notification
+zaroor aayega, lekin hard stop sirf same date par hai. Admin ke
+paas hi rights hai ki duplicate entry system mein ho ya nahi.
+
+- **Same phone + SAME sale_date** already in `sales_records` →
+  immediate **hard stop** for everyone, admin included, no
+  override. Red warning: "⚠ Same date par ye number already hai
+  — duplicate entry save nahi hogi (hard stop)".
+- **Same phone, DIFFERENT date** → amber warning listing the
+  existing sale(s) (customer / date / employee / activation).
+  Only an **admin** may tick "Admin confirmation — duplicate
+  number ki entry save karo" and save; without ticking, save is
+  blocked with a toast. Non-admin (employee / field boy) is
+  blocked entirely, no checkbox.
+- **Add Sale / Edit / Pending approve** (`SalesRecordForm`): live
+  warning as soon as a 10-digit number is typed, classified by
+  the current sale date (date badalne par reclassify hota hai),
+  plus a fresh re-check right before save; if that check itself
+  fails, the save is blocked with "Duplicate check fail ho gaya
+  — dobara try karo". In Edit mode the row being edited keeps
+  its own number; changing to another existing number follows
+  the same two rules by date.
+- **Bulk upload** (`SalesUploadPage`): same phone + same date
+  (system mein ya file mein repeat) rows are **hard skipped**.
+  Dusri-date duplicate rows preview mein warning ke saath
+  dikhti hain aur sirf tab upload hoti hain jab admin preview
+  mein "Admin confirmation — duplicate number wali rows bhi
+  upload karo" tick kare; tick nahi to wo rows skip, count +
+  example numbers ke saath warning/result. Upload ke time
+  re-check bhi hota hai. Bulk upload sends **no notification to
+  anyone** — only a single sale notifies (see PUSH_SETUP.md /
+  NOTIFICATIONS.md).
+- **Pending Sales "Add another number"**: naya number best hai;
+  same number same date par hard stop, dusri date par admin
+  confirmation lagega.
+- **No unique index on `customer_phone` alone** — it would block
+  admin-confirmed different-date duplicates.
+  `sales-duplicate-phone-unique.sql` is now only a read-only
+  duplicate-finder query (NOT run).
 
 ### 8.5 Incentive Auto-Calculation (`sales_incentive_rates`)
 

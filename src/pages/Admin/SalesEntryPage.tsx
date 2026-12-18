@@ -114,10 +114,10 @@ const SalesEntryPage: React.FC = () => {
         raw: {},
       });
       if (error) {
-        // Duplicate guard (unique index on employee_id + sale_date +
-        // customer_phone + expense) — same sale already saved.
+        // Duplicate guard backstop (unique index) — the form's
+        // same-date duplicate hard stop should catch this first.
         if ((error as any).code === '23505' || /duplicate/i.test(error.message)) {
-          toast.error('This sale already exists — the same employee, date, customer phone and expense are already saved.');
+          toast.error('⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop)');
         } else {
           toast.error('Save failed: ' + error.message);
         }

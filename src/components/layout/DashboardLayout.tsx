@@ -18,7 +18,7 @@ import {
   LayoutDashboard, Users, Share2, PhoneMissed,
   BarChart3, Database, LogOut, Menu, Sun, Moon,
   Bell, Wallet, Car, Receipt, ExternalLink, Truck, BookOpenText, IndianRupee, ChevronDown, CalendarClock,
-  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Search
+  CalendarCheck, FileText, FolderOpen, IdCard, Archive, Search, Phone
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -311,6 +311,51 @@ const DashboardLayout: React.FC = () => {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
+  // ── Phone-only bottom navigation (liquid-glass pill, < lg only) ──────
+  // Desktop sidebar/header stay as-is. Max 5 tabs per role: 4 primary
+  // destinations + "More", which opens the same mobile Sheet as the
+  // hamburger (all items incl. sign-out). No Search tab. Selected tab
+  // expands into a labeled pill, the rest stay icon-only.
+  const bottomTabs = React.useMemo(() => {
+    switch (profile?.role) {
+      case 'admin':
+        return [
+          { label: 'Home', path: '/admin', icon: LayoutDashboard, exact: true },
+          { label: 'Leads', path: '/admin/leads', icon: Share2, exact: false },
+          { label: 'Sales', path: '/admin/sales', icon: IndianRupee, exact: false },
+          { label: 'Attendance', path: '/admin/attendance', icon: CalendarCheck, exact: false },
+        ];
+      case 'employee':
+        // Ricky's order (2026-12-18): Calling first (jahan se call
+        // kar sake), then Attendance, Sales, Home, More. No Profile
+        // tab — profile/expenses/salary/documents/announcements/
+        // sign-out stay inside the More Sheet.
+        return [
+          { label: 'Calling', path: '/employee/leads', icon: Phone, exact: false },
+          { label: 'Attendance', path: '/employee/attendance', icon: CalendarCheck, exact: false },
+          { label: 'Sales', path: '/employee/sales', icon: IndianRupee, exact: false },
+          { label: 'Home', path: '/employee', icon: LayoutDashboard, exact: true },
+        ];
+      case 'field_boy':
+        return [
+          { label: 'Home', path: '/field-boy', icon: LayoutDashboard, exact: true },
+          { label: 'Conveyance', path: '/field-boy/conveyance', icon: Car, exact: false },
+          { label: 'Sales', path: '/field-boy/sales', icon: IndianRupee, exact: false },
+          { label: 'Alerts', path: '/announcements', icon: Bell, exact: false },
+        ];
+      default:
+        return [];
+    }
+  }, [profile?.role]);
+
+  const isBottomTabActive = (tab: { path: string; exact: boolean }) =>
+    tab.exact
+      ? location.pathname === tab.path
+      : location.pathname === tab.path || location.pathname.startsWith(tab.path + '/');
+  // "More" is active whenever the current page is not a primary tab
+  // (e.g. /announcements for admin/employee, expenses, payroll…).
+  const isMoreActive = bottomTabs.length > 0 && !bottomTabs.some(isBottomTabActive);
+
   const handleSignOut = async () => { await signOut(); navigate('/login'); };
 
   // ── Sidebar content ───────────────────────────────────────────────────────
@@ -582,7 +627,9 @@ const DashboardLayout: React.FC = () => {
 
         {/* Page content */}
         <main className={cn(
-          'flex-1 overflow-y-auto p-3 sm:p-6 transition-colors',
+          // Extra bottom padding on phone only, so page content is never
+          // hidden behind the floating bottom navigation pill.
+          'flex-1 overflow-y-auto px-3 pt-3 pb-28 sm:px-6 sm:pt-6 lg:pb-6 transition-colors',
           'bg-slate-50/50',
           'dark:bg-slate-950/70'
         )}>
@@ -626,6 +673,77 @@ const DashboardLayout: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Phone-only liquid-glass bottom navigation (< lg). Desktop
+          keeps the sidebar exactly as before. */}
+      {bottomTabs.length > 0 && (
+        <nav
+          aria-label="Primary"
+          className="fixed inset-x-0 bottom-0 z-40 px-3 pointer-events-none lg:hidden"
+          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
+        >
+          <div className={cn(
+            'pointer-events-auto mx-auto flex max-w-md items-center justify-between gap-1 rounded-full p-1.5',
+            'border border-white/50 bg-white/70 shadow-2xl shadow-slate-900/20 backdrop-blur-xl backdrop-saturate-150',
+            'dark:border-white/10 dark:bg-slate-900/70 dark:shadow-black/50'
+          )}>
+            {bottomTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = isBottomTabActive(tab);
+              return (
+                <Link
+                  key={tab.path}
+                  to={tab.path}
+                  aria-label={tab.label}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full transition-all duration-300',
+                    active
+                      ? 'bg-blue-600 px-4 text-white shadow-lg shadow-blue-600/30'
+                      : 'w-11 px-0 text-slate-600 hover:bg-slate-900/5 dark:text-slate-300 dark:hover:bg-white/10'
+                  )}
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span
+                    aria-hidden={!active}
+                    className={cn(
+                      'overflow-hidden whitespace-nowrap text-[13px] font-semibold transition-all duration-300',
+                      active ? 'max-w-28 opacity-100' : 'max-w-0 opacity-0'
+                    )}
+                  >
+                    {tab.label}
+                  </span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setIsMobileOpen(true)}
+              aria-label="More"
+              aria-haspopup="dialog"
+              aria-expanded={isMobileOpen}
+              aria-current={isMoreActive ? 'page' : undefined}
+              className={cn(
+                'flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full transition-all duration-300',
+                isMoreActive
+                  ? 'bg-blue-600 px-4 text-white shadow-lg shadow-blue-600/30'
+                  : 'w-11 px-0 text-slate-600 hover:bg-slate-900/5 dark:text-slate-300 dark:hover:bg-white/10'
+              )}
+            >
+              <Menu className="h-5 w-5 shrink-0" />
+              <span
+                aria-hidden={!isMoreActive}
+                className={cn(
+                  'overflow-hidden whitespace-nowrap text-[13px] font-semibold transition-all duration-300',
+                  isMoreActive ? 'max-w-28 opacity-100' : 'max-w-0 opacity-0'
+                )}
+              >
+                More
+              </span>
+            </button>
+          </div>
+        </nav>
       )}
 
       <CelebrationSystem />
