@@ -357,24 +357,35 @@ more than once). New projects get everything from the main script.
   pending list: customer name, phone, pending amount (= expense),
   status.
 
-### 8.4 Duplicate Customer Warning (by phone)
+### 8.4 Duplicate number — HARD STOP (by phone, any date)
 
-- When a phone number is typed in Add Sale / Edit, the form checks
-  `sales_records` by `customer_phone` (any month). If it already
-  exists, an amber warning appears: **"This customer already exists —
-  \<date\>, \<employee\>, \<activation_type\>"** with the most
-  recent existing row's details.
-- Saving is still allowed — admin's choice — but only after
-  ticking **"Save anyway"** under the warning. In Edit mode
-  the row being edited is not its own duplicate.
-- In the **Upload preview**, rows whose phone already exists get
-  an amber **"Duplicate phone"** pill with the same existing-row
-  details. They are **not auto-skipped** — the existing
-  duplicate-guard (identical rows: same employee + date + phone +
-  expense) still applies in `handleUpload` and still skips only
-  truly identical sales.
-- The duplicate check is best-effort: if the lookup fails, the
-  warning is hidden but saving / uploading is never blocked.
+Updated 2026-12-18 (Ricky) — this replaces every older duplicate
+rule (same-day warning, admin "Save anyway", upload warning-only):
+
+- A customer number that already exists in `sales_records` on
+  **any date** can never be entered again. Ek number ki sirf ek
+  hi entry hogi.
+- **Add Sale / Edit / Pending approve** (`SalesRecordForm`): as soon
+  as a 10-digit number is typed, a red warning lists the existing
+  sale(s) — "⚠ Ye number already system mein hai — duplicate entry
+  save nahi hogi" — and saving is **blocked for everyone, admin
+  included** (no "Save anyway"). A fresh re-check runs right before
+  save; if that check itself fails, the save is blocked with
+  "Duplicate check fail ho gaya — dobara try karo". In Edit mode the
+  row being edited keeps its own number; changing to another
+  existing number is blocked.
+- **Bulk upload** (`SalesUploadPage`): rows whose number already
+  exists in the system, or repeats within the file (first
+  occurrence kept), are **skipped** in the preview and again
+  re-checked at upload; the admin gets a warning with the duplicate
+  count and example numbers. Bulk upload also sends **no
+  notification to anyone** — only a single sale notifies (see
+  PUSH_SETUP.md / NOTIFICATIONS.md).
+- **Pending Sales "Add another number"** is only for a new/different
+  number for the same customer; the same number is blocked.
+- DB backstop (future, NOT run): `sales-duplicate-phone-unique.sql`
+  — first find existing duplicate phones, clean them with Ricky's
+  decision, only then add the unique index on `customer_phone`.
 
 ### 8.5 Incentive Auto-Calculation (`sales_incentive_rates`)
 
