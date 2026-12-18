@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
 import { ACTIVATION_TYPES, deriveSaleStatus, supabaseSales, todayLocal } from '@/lib/supabaseSales';
 
 /* ─────────────────────────────────────────────────────────────
@@ -30,15 +31,17 @@ import { ACTIVATION_TYPES, deriveSaleStatus, supabaseSales, todayLocal } from '@
    - Follow-up date: only applies to Pending sales (C-S9) — on a
      Confirm / Cancel sale it is stripped (saved as null) with a
      toast, never blocking the save.
-   - Duplicate (Ricky, 2026-12-18 — replaces the old C-S5 same-day
-     rule): the SAME customer phone (10 digits) already exists in
-     sales_records on ANY date — HARD STOP for everyone, admin
-     included, no "Save anyway". All matching sales are listed in
-     the warning. Editing a row keeps its own number allowed
-     (excludeId); changing to another existing number is blocked.
-     The unique index (23505) stays as the backstop, and
-     sales-duplicate-phone-unique.sql (NOT run) is the future DB
-     backstop.
+   - Duplicate (Ricky, corrected 2026-12-18): notification hamesha
+     aayega. SAME customer phone + SAME sale_date already exists ->
+     immediate HARD STOP for everyone, admin included, no override.
+     Same phone on a DIFFERENT date -> warning listing the existing
+     sale(s); only an ADMIN may confirm (checkbox) and save, a
+     non-admin is blocked entirely. Editing a row keeps its own
+     number allowed (excludeId); changing to another existing
+     number follows the same two rules by date. The unique index
+     (23505) stays as the same-date backstop. No unique index on
+     customer_phone alone — it would block admin-confirmed
+     different-date duplicates (see sales-duplicate-phone-unique.sql).
    ───────────────────────────────────────────────────────────── */
 
 export interface SalesFormEmp {
@@ -109,15 +112,29 @@ const SalesRecordForm: React.FC<Props> = ({
   const [credit, setCredit] = useState(numInput(initial?.credit));
   const [expenseRemarks, setExpenseRemarks] = useState(initial?.revenue_remarks || '');
   const [followUpDate, setFollowUpDate] = useState(initial?.follow_up_date || '');
-  // ── Duplicate number hard stop (Ricky, 2026-12-18) ───────────
-  // Duplicate = SAME customer phone (10 digits) already in
-  // sales_records on ANY date — regardless of employee, expense or
-  // customer name. BLOCKED for everyone, admin included; there is
-  // no "Save anyway" any more. ALL matching sales are listed
-  // (customer / date / employee / activation type). The row being
-  // edited (excludeId) never counts as its own duplicate.
+  // ── Duplicate number rule (Ricky, corrected 2026-12-18) ──────
+  // Notification hamesha aayega, hard stop sirf same date par:
+  //  1. Same phone + SAME sale_date in sales_records -> immediate
+  //     HARD STOP, everyone incl. admin, no override.
+  //  2. Same phone on a DIFFERENT date -> warning + only an ADMIN
+  //     may tick the confirmation checkbox and save; non-admin
+  //     (employee / field boy) blocked entirely. Admin ke paas hi
+  //     rights hai ki duplicate entry system mein ho ya nahi.
+  // ALL matching sales are listed (customer / date / employee /
+  // activation). The row being edited (excludeId) never counts as
+  // its own duplicate. Classification is derived at render/submit
+  // from the stored list + current saleDate, so changing the date
+  // after the lookup reclassifies correctly.
+  const { profile } = useAuth();
+  const isAdmin = profile?.role === 'admin';
   interface DuplicateMatch { customer_name: string | null; sale_date: string; employee_name: string | null; activation_type: string | null }
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [dupConfirmed, setDupConfirmed] = useState(false);
+  const sameDateDups = duplicates.filter((d) => !!saleDate && d.sale_date === saleDate);
+  const otherDateDups = duplicates.filter((d) => !(saleDate && d.sale_date === saleDate));
+
+  // A fresh number/date needs a fresh admin confirmation.
+  useEffect(() => { setDupConfirmed(false); }, [customerPhone, saleDate]);
 
   // Shared lookup: every existing sale with this exact phone
   // (any date), excluding the row being edited. Throws on query
@@ -128,7 +145,7 @@ const SalesRecordForm: React.FC<Props> = ({
       .select('id,customer_name,sale_date,employee_name,activation_type')
       .eq('customer_phone', phone)
       .order('created_at', { ascending: false })
-      .limit(5);
+      .limit(20);
     if (error) throw error;
     return (data || [])
       .filter((d: any) => d.id !== excludeId)
@@ -141,7 +158,8 @@ const SalesRecordForm: React.FC<Props> = ({
   };
 
   // Live warning (debounced) as soon as the phone is a full
-  // 10 digits — no sale date needed any more.
+  // 10 digits. Any-date lookup; same/other-date classification
+  // happens at render from the current saleDate.
   useEffect(() => {
     const phone = customerPhone.replace(/\D/g, '');
     setDuplicates([]);
@@ -153,7 +171,7 @@ const SalesRecordForm: React.FC<Props> = ({
         if (!cancelled && hits.length > 0) setDuplicates(hits);
       } catch {
         // Live warning is best-effort; the submit re-check below is
-        // the hard gate and blocks if its query fails.
+        // the real gate and blocks if its query fails.
       }
     }, 400);
     return () => { cancelled = true; clearTimeout(t); };
@@ -177,6 +195,7 @@ const SalesRecordForm: React.FC<Props> = ({
     setExpenseRemarks(initial?.revenue_remarks || '');
     setFollowUpDate(initial?.follow_up_date || '');
     setDuplicates([]);
+    setDupConfirmed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.sale_date, initial?.employee_id, initial?.closed_by, initial?.customer_name, initial?.customer_phone, initial?.follow_up_date]);
 
@@ -228,19 +247,32 @@ const SalesRecordForm: React.FC<Props> = ({
     const creditNum = credit.trim() === '' ? 0 : parseFloat(credit.replace(/[₹,\s]/g, ''));
     if (!Number.isFinite(creditNum)) { toast.error('Enter a valid number for Credit'); return; }
     if (creditNum < 0) { toast.error('Negative values are not allowed — Credit must be 0 or more'); return; }
-    // Duplicate number hard stop: fresh re-check right before saving
+    // Duplicate check: fresh re-check right before saving
     // (race-proof if the user submits before the debounced warning
-    // returns, or the number was entered in the meantime). Blocked
-    // for everyone, admin included. If the re-check query itself
-    // fails, block too — a hard stop must not silently allow a save
-    // it could not verify (the insert would fail anyway if the
-    // sales project is unreachable).
+    // returns, or the number was entered in the meantime),
+    // classified with the FINAL sale date. Same date = hard stop
+    // for everyone. Different date = admin confirmation checkbox
+    // zaroori hai, non-admin blocked. If the re-check query itself
+    // fails, block too — never silently allow a save that could
+    // not be verified.
     try {
       const hits = await findDuplicates(phone);
       if (hits.length > 0) {
         setDuplicates(hits);
-        toast.error('⚠ Ye number already system mein hai — duplicate entry save nahi hogi');
-        return;
+        const sameDate = hits.filter((d) => d.sale_date === saleDate);
+        if (sameDate.length > 0) {
+          toast.error('⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop)');
+          return;
+        }
+        if (!isAdmin) {
+          toast.error('⚠ Ye number already system mein hai (dusri date par) — duplicate entry sirf admin confirm karke save kar sakta hai');
+          return;
+        }
+        if (!dupConfirmed) {
+          toast.error('⚠ Ye number already system mein hai (dusri date par) — admin confirmation tick karo tabhi save hoga');
+          return;
+        }
+        // Admin ne confirm kar diya — different-date duplicate save hoga.
       }
     } catch {
       toast.error('Duplicate check fail ho gaya — dobara try karo');
@@ -352,24 +384,42 @@ const SalesRecordForm: React.FC<Props> = ({
               onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               className="text-sm"
             />
-            {duplicates.length > 0 && (
+            {sameDateDups.length > 0 ? (
               <div role="alert" className="mt-2 rounded-lg border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-950/40 p-3">
                 <p className="text-xs font-bold text-red-800 dark:text-red-300">
-                  ⚠ Ye number already system mein hai — duplicate entry save nahi hogi.
-                </p>
-                <p className="mt-0.5 text-xs font-semibold text-red-700 dark:text-red-300">
-                  This number already exists in the system ({duplicates.length === 1 ? '1 sale' : `${duplicates.length} sales`}):
+                  ⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop).
                 </p>
                 <ul className="mt-1 space-y-0.5 text-xs font-semibold text-red-800 dark:text-red-300 list-disc pl-4">
                   {duplicates.map((d, i) => (
-                    <li key={i}>{d.customer_name || '—'}, {d.sale_date}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+                    <li key={i}>{d.customer_name || '—'}, {d.sale_date}{d.sale_date === saleDate ? ' (same date)' : ''}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
                   ))}
                 </ul>
                 <p className="mt-2 text-xs font-bold text-red-800 dark:text-red-300">
-                  Saving is blocked for everyone (admin included) — ek number ki sirf ek hi entry hogi.
+                  Saving is blocked for everyone (admin included) — same date par ek number ki dusri entry nahi hogi.
                 </p>
               </div>
-            )}
+            ) : otherDateDups.length > 0 ? (
+              <div role="alert" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
+                <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                  ⚠ Ye number already system mein hai (dusri date par) — duplicate entry hai.
+                </p>
+                <ul className="mt-1 space-y-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 list-disc pl-4">
+                  {otherDateDups.map((d, i) => (
+                    <li key={i}>{d.customer_name || '—'}, {d.sale_date}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+                  ))}
+                </ul>
+                {isAdmin ? (
+                  <label className="flex items-start gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                    <input type="checkbox" className="mt-0.5" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
+                    Admin confirmation — duplicate number ki entry save karo
+                  </label>
+                ) : (
+                  <p className="mt-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    Saving is blocked — duplicate entry sirf admin confirm karke save kar sakta hai.
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
 

@@ -218,7 +218,7 @@ const SalesPendingPage: React.FC = () => {
       });
       if (error) {
         if ((error as any).code === '23505' || /duplicate/i.test(error.message)) {
-          toast.error('⚠ Ye number already system mein hai — duplicate entry save nahi hogi');
+          toast.error('⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop)');
         } else {
           toast.error('Save failed: ' + error.message);
         }
@@ -316,13 +316,13 @@ const SalesPendingPage: React.FC = () => {
                 <span>Saved: <strong>{lastSaved}</strong></span>
               </p>
               <p className="text-slate-500">
-                This lead has left the gate. If the customer took another number, add it now with the same details — sirf naya / different number hi chalega, same number duplicate hai aur save nahi hoga.
+                This lead has left the gate. If the customer took another number, add it now with the same details — naya number best hai. Same number same date par hard stop hoga; dusri date par admin confirmation lagega.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
                   onClick={() => { setLastSaved(null); setFormKey((k) => k + 1); }}
                 >
-                  Add another (different) number for this customer
+                  Add another number for this customer
                 </Button>
                 <Button
                   variant="outline"
@@ -343,7 +343,7 @@ const SalesPendingPage: React.FC = () => {
               saving={saving}
               onSubmit={handleApprove}
               onCancel={() => { setReviewLead(null); setAnotherPrefill(null); }}
-              cardTitle={anotherPrefill ? 'Add another number — same customer, naya number hi dalna hai' : 'Sale details'}
+              cardTitle={anotherPrefill ? 'Add another number — same customer (naya number best hai)' : 'Sale details'}
             />
             <p className="text-[11px] text-slate-400">
               Leave Final Remarks blank for a Confirm sale. Type “Pending” in Final Remarks if something is still awaited — the sale stays Pending in Sales until the admin confirms it there.

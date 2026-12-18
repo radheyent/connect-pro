@@ -115,9 +115,9 @@ const SalesEntryPage: React.FC = () => {
       });
       if (error) {
         // Duplicate guard backstop (unique index) — the form's
-        // duplicate-number hard stop should catch this first.
+        // same-date duplicate hard stop should catch this first.
         if ((error as any).code === '23505' || /duplicate/i.test(error.message)) {
-          toast.error('⚠ Ye number already system mein hai — duplicate entry save nahi hogi');
+          toast.error('⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop)');
         } else {
           toast.error('Save failed: ' + error.message);
         }
