@@ -44,7 +44,7 @@ export const ActivationBadge: React.FC<{ type?: string | null }> = ({ type }) =>
           ? 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800'
           : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${cls}`}>
+    <span className={`inline-flex min-w-[64px] items-center justify-center px-2.5 py-1 text-[11px] font-bold leading-none rounded-full border ${cls}`}>
       {type || '—'}
     </span>
   );
@@ -62,7 +62,7 @@ export const StatusBadge: React.FC<{ status: 'Confirm' | 'Cancel' | 'Pending' }>
         : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${cls}`}
+      className={`inline-flex min-w-[64px] items-center justify-center px-2.5 py-1 text-[11px] font-bold leading-none rounded-full border ${cls}`}
       title="Derived from Final Remarks — not stored in the database"
     >
       {status}
@@ -94,7 +94,7 @@ export const MoneyCell: React.FC<{ value: number | null | undefined; className?:
     );
   }
   return (
-    <span className={`tabular-nums font-bold ${className}`}>
+    <span className={`tabular-nums ${raw === 0 ? 'font-normal text-slate-300 dark:text-slate-600' : 'font-bold text-slate-800 dark:text-slate-100'} ${className}`}>
       ₹{raw.toFixed(0)}
     </span>
   );
