@@ -19,6 +19,7 @@ import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats, SalesTabs,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
   formatSaleDateShort, downloadSalesCsv, StatusBadge,
+  salesTableCls,
 } from '@/components/sales/SalesUi';
 import {
   currentMonth, monthRange, escapeLike, emptyStatus, applyStatusFilter,
@@ -378,7 +379,7 @@ const SalesDashboardPage: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <SalesPageHeader
           title="Sales Dashboard"
           subtitle="All employees · Expense (visit charge) and Credit are always positive — no minus amounts"
@@ -392,7 +393,7 @@ const SalesDashboardPage: React.FC = () => {
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of sales` : '—');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SalesPageHeader
         title="Sales Dashboard"
         subtitle={`${periodLabel} · All employees · Expense (visit charge) and Credit are always positive — no minus amounts`}
@@ -581,19 +582,19 @@ const SalesDashboardPage: React.FC = () => {
           />
         ) : (
           <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
-            <table className="w-full min-w-[880px] border-collapse text-[13px]">
+            <table className={`${salesTableCls} min-w-[820px]`}>
               <colgroup>
                 {selectMode && <col className="w-9" />}
-                <col className="w-[70px]" />
-                <col className="w-[148px]" />
-                <col className="w-[96px]" />
-                <col className="w-[164px]" />
-                <col className="w-[92px]" />
-                <col className="w-[92px]" />
-                <col className="w-[72px]" />
-                <col className="w-[72px]" />
+                <col className="w-[62px]" />
+                <col className="w-[152px]" />
+                <col className="w-[84px]" />
+                <col className="w-[150px]" />
+                <col className="w-[80px]" />
+                <col className="w-[80px]" />
+                <col className="w-[64px]" />
+                <col className="w-[64px]" />
                 <col />
-                <col className="w-[72px]" />
+                <col className="w-[58px]" />
               </colgroup>
               <thead className="sticky top-0 z-10">
                 <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
@@ -648,19 +649,19 @@ const SalesDashboardPage: React.FC = () => {
                     <td className="whitespace-nowrap px-2.5 py-1.5 text-slate-600 tabular-nums dark:text-slate-300" title={formatSaleDate(r.sale_date)}>
                       {formatSaleDateShort(r.sale_date)}
                     </td>
-                    <td className="px-2.5 py-1.5 font-medium text-slate-800 dark:text-slate-100">{empLabel(r)}</td>
-                    <td className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300">{r.closed_by || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
+                    <td className="max-w-[152px] truncate font-medium text-slate-800 dark:text-slate-100" title={empLabel(r)}>{empLabel(r)}</td>
+                    <td className="max-w-[84px] truncate text-slate-600 dark:text-slate-300" title={r.closed_by || undefined}>{r.closed_by || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                     <td className="px-2.5 py-1.5">
                       <span className="block truncate font-medium leading-tight text-slate-800 dark:text-slate-100">{r.customer_name || '—'}</span>
                       {r.customer_phone ? (
-                        <span className="block text-[11px] leading-tight text-slate-400 tabular-nums">{r.customer_phone}</span>
+                        <span className="block text-[10.5px] leading-tight text-slate-400 tabular-nums">{r.customer_phone}</span>
                       ) : null}
                     </td>
                     <td className="px-2.5 py-1.5"><ActivationBadge type={r.activation_type} /></td>
                     <td className="px-2.5 py-1.5"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
                     <td className="px-2.5 py-1.5 text-right"><MoneyCell value={r.expense} /></td>
                     <td className="px-2.5 py-1.5 text-right"><MoneyCell value={r.credit} /></td>
-                    <td className="max-w-[200px] px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400" title={remarkParts.join(' · ')}>
+                    <td className="max-w-[200px] text-[11.5px] text-slate-500 dark:text-slate-400" title={remarkParts.join(' · ')}>
                       {remarkParts.length > 0 ? (
                         <span className="block truncate">{remarkParts.join(' · ')}</span>
                       ) : (
@@ -668,10 +669,10 @@ const SalesDashboardPage: React.FC = () => {
                       )}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-1.5 text-right">
-                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-slate-500 hover:text-slate-800 dark:hover:text-slate-100" title="Edit sale" onClick={() => setEditingRow(r)}>
+                      <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-500 hover:text-slate-800 dark:hover:text-slate-100" title="Edit sale" onClick={() => setEditingRow(r)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40" title="Delete sale" onClick={() => handleDelete(r)}>
+                      <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40" title="Delete sale" onClick={() => handleDelete(r)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </td>

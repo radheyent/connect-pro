@@ -33,6 +33,19 @@ export const formatSaleDateShort = (iso: string): string => {
     return iso;
   }
 };
+/** ONE shared compact table design for every Sales data view
+    (Ricky, 24 Dec 2026): Admin Sales, Pending, Reports,
+    Follow-ups, My Sales, My Closed Sales, upload preview —
+    sab ek jaisa. Font/spacing/dividers `.sales-data-table`
+    (src/index.css) se aate hain; har Sales <table> par ye
+    class lagao, page-wise alag padding/font mat do. */
+export const salesTableCls = 'sales-data-table';
+
+/** Customer/employee naam — halka bold, ek line. */
+export const salesNameCls = 'block truncate font-medium leading-tight text-slate-800 dark:text-slate-100';
+/** Naam ke neeche number/code — chhota grey. */
+export const salesSubCls = 'block text-[10.5px] leading-tight text-slate-400 tabular-nums';
+
 export const ActivationBadge: React.FC<{ type?: string | null }> = ({ type }) => {
   const t = (type || '').toUpperCase();
   const cls =
@@ -44,7 +57,7 @@ export const ActivationBadge: React.FC<{ type?: string | null }> = ({ type }) =>
           ? 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800'
           : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
   return (
-    <span className={`inline-flex min-w-[64px] items-center justify-center px-2.5 py-1 text-[11px] font-bold leading-none rounded-full border ${cls}`}>
+    <span className={`inline-flex min-w-[56px] items-center justify-center px-2 py-[3px] text-[10.5px] font-semibold leading-none rounded-full border ${cls}`}>
       {type || '—'}
     </span>
   );
@@ -62,7 +75,7 @@ export const StatusBadge: React.FC<{ status: 'Confirm' | 'Cancel' | 'Pending' }>
         : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
   return (
     <span
-      className={`inline-flex min-w-[64px] items-center justify-center px-2.5 py-1 text-[11px] font-bold leading-none rounded-full border ${cls}`}
+      className={`inline-flex min-w-[56px] items-center justify-center px-2 py-[3px] text-[10.5px] font-semibold leading-none rounded-full border ${cls}`}
       title="Derived from Final Remarks — not stored in the database"
     >
       {status}
@@ -86,7 +99,7 @@ export const MoneyCell: React.FC<{ value: number | null | undefined; className?:
   if (raw < 0) {
     return (
       <span
-        className={`tabular-nums font-bold text-red-600 dark:text-red-400 ${className}`}
+        className={`tabular-nums font-semibold text-red-600 dark:text-red-400 ${className}`}
         title="⚠️ Negative amount in the data — this should not happen. Please check this row."
       >
         ⚠️ -₹{Math.abs(raw).toFixed(0)}
@@ -94,7 +107,7 @@ export const MoneyCell: React.FC<{ value: number | null | undefined; className?:
     );
   }
   return (
-    <span className={`tabular-nums ${raw === 0 ? 'font-normal text-slate-300 dark:text-slate-600' : 'font-bold text-slate-800 dark:text-slate-100'} ${className}`}>
+    <span className={`tabular-nums ${raw === 0 ? 'font-normal text-slate-300 dark:text-slate-600' : 'font-semibold text-slate-800 dark:text-slate-100'} ${className}`}>
       ₹{raw.toFixed(0)}
     </span>
   );
@@ -108,8 +121,8 @@ export const SalesPageHeader: React.FC<{
 }> = ({ title, subtitle, actions }) => (
   <div className="flex items-start justify-between flex-wrap gap-3">
     <div>
-      <h1 className="text-2xl font-bold dark:text-white">{title}</h1>
-      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{subtitle}</p>
+      <h1 className="text-xl font-bold leading-tight dark:text-white">{title}</h1>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
     </div>
     {actions ? <div className="flex items-center gap-2 flex-wrap">{actions}</div> : null}
   </div>
@@ -146,15 +159,15 @@ export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
     {items.map(({ label, value, subtext, icon: Icon, tone }) => (
       <Card key={label} className="shadow-sm">
         <CardContent className="p-0">
-          <div className="flex h-[52px] items-center gap-2 px-2.5">
-            <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${TONE[tone].icon}`}>
-              <Icon className="h-4 w-4" />
+          <div className="flex h-[46px] items-center gap-2 px-2.5">
+            <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${TONE[tone].icon}`}>
+              <Icon className="h-3.5 w-3.5" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 {label}
               </p>
-              <p className={`truncate text-[15px] leading-tight font-bold tabular-nums ${TONE[tone].value}`}>
+              <p className={`truncate text-sm leading-tight font-bold tabular-nums ${TONE[tone].value}`}>
                 {value}
               </p>
               {subtext ? <p className="truncate text-[9px] leading-tight text-slate-400">{subtext}</p> : null}
@@ -212,8 +225,8 @@ export const SalesNotConfigured: React.FC<{ title: string; forEmployee?: boolean
 
 /** Empty table state — icon, title and a hint. */
 export const SalesEmptyState: React.FC<{ title: string; hint?: string }> = ({ title, hint }) => (
-  <div className="py-12 px-4 text-center space-y-2">
-    <span className="inline-flex items-center justify-center h-12 w-12 rounded-full bg-slate-100 text-slate-400 dark:bg-slate-800 mx-auto">
+  <div className="py-8 px-4 text-center space-y-1.5">
+    <span className="inline-flex items-center justify-center h-10 w-10 rounded-full bg-slate-100 text-slate-400 dark:bg-slate-800 mx-auto">
       <Inbox className="h-6 w-6" />
     </span>
     <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">{title}</p>
@@ -223,7 +236,7 @@ export const SalesEmptyState: React.FC<{ title: string; hint?: string }> = ({ ti
 
 /** Loading skeleton — pulsing table rows, same shape as the real table. */
 export const SalesTableSkeleton: React.FC<{ rows?: number }> = ({ rows = 6 }) => (
-  <div className="p-3 space-y-2.5" aria-label="Loading sales">
+  <div className="p-2.5 space-y-2" aria-label="Loading sales">
     {Array.from({ length: rows }).map((_, i) => (
       <div key={i} className="flex items-center gap-3 animate-pulse">
         <div className="h-3.5 w-20 rounded bg-slate-200 dark:bg-slate-700" />
@@ -359,7 +372,7 @@ export const SalesTabs: React.FC = () => {
             role="tab"
             aria-selected={active}
             className={cn(
-              'flex items-center gap-2 px-3 sm:px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap flex-1 sm:flex-none justify-center',
+              'flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap flex-1 sm:flex-none justify-center',
               active
                 ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
                 : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
