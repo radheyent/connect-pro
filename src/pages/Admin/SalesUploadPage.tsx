@@ -12,6 +12,7 @@ import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListCheck
 import {
   SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
   ActivationBadge, MoneyCell, formatSaleDate, formatSaleDateShort,
+  salesTableCls,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -614,7 +615,7 @@ const SalesUploadPage: React.FC = () => {
   // below is replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <SalesPageHeader
           title="Upload Sales"
           subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use the Add Sale tab instead."
@@ -629,7 +630,7 @@ const SalesUploadPage: React.FC = () => {
   const currentStep = result ? 4 : preview.length > 0 ? 3 : headers.length > 0 ? 2 : 1;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SalesPageHeader
         title="Upload Sales"
         subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use the Add Sale tab instead."
@@ -810,7 +811,7 @@ const SalesUploadPage: React.FC = () => {
                   Skipped rows — {skippedRows.length} rows upload nahi hongi, har row ka reason:
                 </p>
                 <div className="overflow-x-auto max-h-[40vh] overflow-y-auto rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900">
-                  <table className="w-full text-xs">
+                  <table className={salesTableCls}>
                     <thead className="sticky top-0 z-10">
                       <tr className="text-left text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
                         <th className="py-2 px-2">Row</th><th className="py-2 px-2">Customer</th>
@@ -839,7 +840,7 @@ const SalesUploadPage: React.FC = () => {
               </div>
             )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
-              <table className="w-full text-xs">
+              <table className={salesTableCls}>
                 <thead className="sticky top-0 z-10">
                   <tr className="text-left text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
                     <th className="py-2 px-2">Row</th>
@@ -853,7 +854,7 @@ const SalesUploadPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {filteredPreview.slice(0, 10).map((r, i) => (
-                    <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
+                    <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
                       <td className="py-1.5 px-2 tabular-nums text-slate-400">{r.rowNumber}</td>
                       <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
                       <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}{(() => { const e = employees.find((x) => x.id === r.employee_id); return e && e.is_active === false ? ' (Disabled)' : ''; })()}</td>
