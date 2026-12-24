@@ -16,6 +16,7 @@ import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesStats,
   SalesNotConfigured, SalesEmptyState, SalesTableSkeleton, formatSaleDate,
   formatSaleDateShort, StatusBadge,
+  salesTableCls,
 } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
@@ -318,7 +319,7 @@ const MySalesView: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <SalesPageHeader
           title="My Sales"
           subtitle="Only your own sales are shown here — never anyone else's"
@@ -331,7 +332,7 @@ const MySalesView: React.FC = () => {
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of your sales` : '—');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SalesPageHeader
         title="My Sales"
         subtitle={`${periodLabel} · Only your own sales are shown here — never anyone else's`}
@@ -407,7 +408,7 @@ const MySalesView: React.FC = () => {
             <p className="text-xs text-slate-400 py-1">No pending follow-ups.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-[13px]">
+              <table className={salesTableCls}>
                 <thead>
                   <tr className="text-left text-[11px] text-slate-400 border-b">
                     <th className="py-1.5 pr-2">Follow-up</th>
@@ -429,7 +430,7 @@ const MySalesView: React.FC = () => {
                           {overdue && <span className="ml-2 text-[10px] font-bold uppercase">Overdue</span>}
                         </td>
                         <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
-                        <td className="py-1.5 pr-2 font-medium">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-[11px] text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                        <td className="py-1.5 pr-2 font-medium"><span className="block truncate font-medium leading-tight text-slate-800 dark:text-slate-100">{r.customer_name || '—'}</span>{r.customer_phone ? <span className="block text-[10.5px] leading-tight text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                         <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>
                         <td className="py-1.5 pr-2"><ActivationBadge type={r.activation_type} /></td>
                         <td className="py-1.5 pr-2 text-right"><MoneyCell value={r.expense} /></td>
@@ -474,7 +475,7 @@ const MySalesView: React.FC = () => {
 
       {showFilters && (
         <Card>
-          <CardContent className="p-4 space-y-4">
+          <CardContent className="p-3 space-y-3">
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
@@ -538,7 +539,7 @@ const MySalesView: React.FC = () => {
           />
         ) : (
           <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
-            <table className="w-full text-[13px]">
+            <table className={salesTableCls}>
               <thead className="sticky top-0 z-10">
                 <tr className="text-left text-[11px] text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
                   <th className="py-2 px-2.5">Date</th>
@@ -553,18 +554,16 @@ const MySalesView: React.FC = () => {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
+                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
                     <td className="py-2 px-2.5 whitespace-nowrap tabular-nums font-medium" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
-                    <td className="py-2 px-2.5">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-[11px] text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                    <td className="py-2 px-2.5"><span className="block truncate font-medium leading-tight text-slate-800 dark:text-slate-100">{r.customer_name || '—'}</span>{r.customer_phone ? <span className="block text-[10.5px] leading-tight text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
                     <td className="py-2 px-2.5">{r.closed_by || '—'}</td>
                     <td className="py-2 px-2.5"><ActivationBadge type={r.activation_type} /></td>
                     <td className="py-2 px-2.5"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
                     <td className="py-2 px-2.5 text-right"><MoneyCell value={r.expense} /></td>
                     <td className="py-2 px-2.5 text-right"><MoneyCell value={r.credit} /></td>
-                    <td className="py-2 px-2.5 text-[11px] max-w-[200px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
-                      {r.remarks || '—'}
-                      {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
-                      {r.revenue_remarks ? <span className="block text-slate-400">Expense: {r.revenue_remarks}</span> : null}
+                    <td className="text-[11.5px] max-w-[200px] text-slate-500 dark:text-slate-400" title={[r.remarks, r.final_remarks, r.revenue_remarks ? `Expense: ${r.revenue_remarks}` : null].filter(Boolean).join(' · ')}>
+                      <span className="block truncate">{[r.remarks, r.final_remarks, r.revenue_remarks ? `Expense: ${r.revenue_remarks}` : null].filter(Boolean).join(' · ') || <span className="text-slate-300 dark:text-slate-600">—</span>}</span>
                     </td>
                   </tr>
                 ))}
