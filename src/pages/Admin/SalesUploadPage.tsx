@@ -144,6 +144,8 @@ const parseDate = (v: unknown): string | null => {
 interface Emp { id: string; name: string; employee_code: string | null; role: string; is_active?: boolean | null; }
 
 interface PreviewRow {
+  /** Row number as seen in the sheet (header = row 1, first data row = 2). */
+  rowNumber: number;
   sale_date: string | null;
   month: string; // derived from this row's own sale_date, never the picker
   monthMismatch: boolean; // row month differs from the picked month
@@ -323,7 +325,7 @@ const SalesUploadPage: React.FC = () => {
     // a later row repeating phone+same date is a hard skip, phone
     // on a different date is a warning row (admin confirmation).
     const seenInFile = new Map<string, Set<string>>();
-    return rows.map((row) => {
+    return rows.map((row, rowIndex) => {
       const get = (field: FieldKey): unknown => {
         const header = headers.find((h) => mapping[h] === field);
         return header === undefined ? '' : row[header];
@@ -394,6 +396,7 @@ const SalesUploadPage: React.FC = () => {
         }
       }
       return {
+        rowNumber: rowIndex + 2, // sheet row (header is row 1)
         sale_date: saleDate,
         month: rowMonth,
         monthMismatch: rowMonth !== month,
@@ -437,6 +440,25 @@ const SalesUploadPage: React.FC = () => {
       otherDateDuplicates,
     };
   }, [preview, allowDuplicateOtherDate]);
+
+  // Every row that will NOT upload, with its exact reason — shown as
+  // its own list under the summary so the admin can see why each row
+  // is skipped before uploading (the preview table only shows the
+  // first 10 rows, so skipped rows beyond that were invisible).
+  // Other-date duplicates are listed only while the admin
+  // confirmation checkbox is unticked; ticking it removes them here.
+  const skippedRows = useMemo(() => preview
+    .filter((r) => r.skipNote || (r.duplicateKind === 'other-date' && !allowDuplicateOtherDate))
+    .map((r) => ({
+      row: r,
+      reason: r.skipNote
+        ? r.skipNote + (r.duplicates?.length
+          ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}`
+          : '')
+        : `Duplicate number — dusri date par already hai${r.duplicates?.length
+          ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}`
+          : ' (file mein repeat)'} — admin confirmation tick karne par hi upload hoga`,
+    })), [preview, allowDuplicateOtherDate]);
 
   // True when a sheet column is mapped to Credit — only then does
   // the preview show real Credit values; otherwise every row gets
@@ -781,10 +803,46 @@ const SalesUploadPage: React.FC = () => {
                 </p>
               </div>
             )}
+            {skippedRows.length > 0 && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50/60 dark:border-amber-700 dark:bg-amber-950/20 p-3 space-y-2">
+                <p className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Skipped rows — {skippedRows.length} rows upload nahi hongi, har row ka reason:
+                </p>
+                <div className="overflow-x-auto max-h-[40vh] overflow-y-auto rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="text-left text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+                        <th className="py-2 px-2">Row</th><th className="py-2 px-2">Customer</th>
+                        <th className="py-2 px-2">Date</th><th className="py-2 px-2">Employee</th>
+                        <th className="py-2 px-2">Reason — kyun skip hogi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {skippedRows.map(({ row: r, reason }) => (
+                        <tr key={r.rowNumber} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                          <td className="py-1.5 px-2 tabular-nums font-semibold">{r.rowNumber}</td>
+                          <td className="py-1.5 px-2">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
+                          <td className="py-1.5 px-2 whitespace-nowrap tabular-nums">{formatSaleDate(r.sale_date)}</td>
+                          <td className="py-1.5 px-2">{r.employee_name || '—'}</td>
+                          <td className="py-1.5 px-2">
+                            <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${r.duplicateKind === 'same-date' ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800' : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'}`}>{reason}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                  Row number sheet ke hisaab se hai (header row 1). Sheet ya mapping theek karke file dobara choose karne par ye list update ho jayegi.
+                </p>
+              </div>
+            )}
             <div className="overflow-x-auto max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-10">
                   <tr className="text-left text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
+                    <th className="py-2 px-2">Row</th>
                     <th className="py-2 px-2">Date</th><th className="py-2 px-2">Employee</th>
                     <th className="py-2 px-2">Closed By</th><th className="py-2 px-2">Customer</th>
                     <th className="py-2 px-2">Activation</th><th className="py-2 px-2 text-right">Expense</th>
@@ -796,6 +854,7 @@ const SalesUploadPage: React.FC = () => {
                 <tbody>
                   {filteredPreview.slice(0, 10).map((r, i) => (
                     <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
+                      <td className="py-1.5 px-2 tabular-nums text-slate-400">{r.rowNumber}</td>
                       <td className="py-1.5 pr-2 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
                       <td className="py-1.5 pr-2">{r.employee_name}{r.employee_code ? ` (${r.employee_code})` : ''}{(() => { const e = employees.find((x) => x.id === r.employee_id); return e && e.is_active === false ? ' (Disabled)' : ''; })()}</td>
                       <td className="py-1.5 pr-2">{r.closed_by || '—'}</td>

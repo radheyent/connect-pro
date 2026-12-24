@@ -11,7 +11,7 @@ import { format } from 'date-fns';
 import {
   ChevronLeft, ChevronRight, Filter, Calendar, Search,
   Receipt, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
-  Pencil, Trash2, Download, CheckCircle2, XCircle, Clock,
+  Pencil, Trash2, Download, CheckCircle2, XCircle, Clock, CheckSquare,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SalesRecordForm, { type SalesFormValues } from '@/components/sales/SalesRecordForm';
@@ -73,6 +73,10 @@ const SalesDashboardPage: React.FC = () => {
   // Cleared on every data load (page / filter change), so selection
   // can never leak across pages — see fetchData below.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Checkbox column is hidden in normal view (Ricky, 24 Dec 2026:
+  // table looked messy with checkboxes always open). It appears
+  // only in Select mode; leaving Select mode clears selection.
+  const [selectMode, setSelectMode] = useState(false);
   const { employees, empLabel } = useSalesEmployees();
 
   // Opened from the Reports tab (click a month row) — apply that month.
@@ -443,6 +447,15 @@ const SalesDashboardPage: React.FC = () => {
             <X className="h-4 w-4" /> Clear filters
           </Button>
         )}
+        <Button
+          variant={selectMode ? 'default' : 'outline'}
+          size="sm"
+          className="h-9 gap-1.5"
+          title={selectMode ? 'Hide checkboxes' : 'Show checkboxes to select sales for bulk delete'}
+          onClick={() => { setSelectMode((v) => !v); setSelectedIds(new Set()); }}
+        >
+          <CheckSquare className="h-4 w-4" /> {selectMode ? 'Done' : 'Select'}
+        </Button>
         <span className="text-xs text-slate-400 ml-auto">{total} sales · Page {page} of {totalPages}</span>
       </div>
 
@@ -547,7 +560,7 @@ const SalesDashboardPage: React.FC = () => {
 
       {/* Bulk-delete bar — appears ONLY when 1+ rows are selected.
           No Delete button is shown while nothing is ticked. */}
-      {selectedIds.size > 0 && (
+      {selectMode && selectedIds.size > 0 && (
         <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30 px-3 py-2">
           <span className="text-sm font-medium text-red-700 dark:text-red-300">{selectedIds.size} selected</span>
           <Button variant="destructive" size="sm" className="h-8 gap-1.5" onClick={handleDeleteSelected}>
@@ -568,67 +581,103 @@ const SalesDashboardPage: React.FC = () => {
           />
         ) : (
           <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[880px] border-collapse text-[13px]">
+              <colgroup>
+                {selectMode && <col className="w-9" />}
+                <col className="w-[70px]" />
+                <col className="w-[148px]" />
+                <col className="w-[96px]" />
+                <col className="w-[164px]" />
+                <col className="w-[92px]" />
+                <col className="w-[92px]" />
+                <col className="w-[72px]" />
+                <col className="w-[72px]" />
+                <col />
+                <col className="w-[72px]" />
+              </colgroup>
               <thead className="sticky top-0 z-10">
-                <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b bg-slate-50 dark:bg-slate-900">
-                  <th className="py-2.5 px-3 w-9">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all sales on this page"
-                      title="Select all sales on this page"
-                      checked={allPageSelected}
-                      ref={(el) => { if (el) el.indeterminate = selectedIds.size > 0 && !allPageSelected; }}
-                      onChange={toggleSelectAll}
-                      className="h-4 w-4 accent-slate-700 dark:accent-slate-300 cursor-pointer align-middle"
-                    />
-                  </th>
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-3">Employee</th>
-                  <th className="py-2.5 px-3">Closed By</th>
-                  <th className="py-2.5 px-3">Customer</th>
-                  <th className="py-2.5 px-3">Activation</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Expense</th>
-                  <th className="py-2.5 px-3 text-right">Credit</th>
-                  <th className="py-2.5 px-3">Remarks</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id} className="border-b border-slate-100 dark:border-slate-700 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-700/40">
-                    <td className="py-2.5 px-3">
+                <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                  {selectMode && (
+                    <th className="px-2.5 py-1.5">
                       <input
                         type="checkbox"
-                        aria-label={`Select sale of ${r.customer_name || 'customer'}`}
-                        checked={selectedIds.has(r.id)}
-                        onChange={() => toggleRow(r.id)}
-                        className="h-4 w-4 accent-slate-700 dark:accent-slate-300 cursor-pointer align-middle"
+                        aria-label="Select all sales on this page"
+                        title="Select all sales on this page"
+                        checked={allPageSelected}
+                        ref={(el) => { if (el) el.indeterminate = selectedIds.size > 0 && !allPageSelected; }}
+                        onChange={toggleSelectAll}
+                        className="h-4 w-4 cursor-pointer align-middle accent-slate-700 dark:accent-slate-300"
                       />
+                    </th>
+                  )}
+                  <th className="px-2.5 py-1.5">Date</th>
+                  <th className="px-2.5 py-1.5">Employee</th>
+                  <th className="px-2.5 py-1.5">Closed By</th>
+                  <th className="px-2.5 py-1.5">Customer</th>
+                  <th className="px-2.5 py-1.5">Activation</th>
+                  <th className="px-2.5 py-1.5">Status</th>
+                  <th className="px-2.5 py-1.5 text-right">Expense</th>
+                  <th className="px-2.5 py-1.5 text-right">Credit</th>
+                  <th className="px-2.5 py-1.5">Remarks</th>
+                  <th className="px-2.5 py-1.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                {rows.map((r) => {
+                  const remarkParts = [
+                    r.remarks,
+                    r.final_remarks,
+                    r.revenue_remarks ? `Expense: ${r.revenue_remarks}` : null,
+                  ].filter(Boolean) as string[];
+                  return (
+                  <tr
+                    key={r.id}
+                    className={`align-middle transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/30 ${selectedIds.has(r.id) ? 'bg-blue-50/70 dark:bg-blue-950/30' : ''}`}
+                  >
+                    {selectMode && (
+                      <td className="px-2.5 py-1.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select sale of ${r.customer_name || 'customer'}`}
+                          checked={selectedIds.has(r.id)}
+                          onChange={() => toggleRow(r.id)}
+                          className="h-4 w-4 cursor-pointer align-middle accent-slate-700 dark:accent-slate-300"
+                        />
+                      </td>
+                    )}
+                    <td className="whitespace-nowrap px-2.5 py-1.5 text-slate-600 tabular-nums dark:text-slate-300" title={formatSaleDate(r.sale_date)}>
+                      {formatSaleDateShort(r.sale_date)}
                     </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap tabular-nums" title={formatSaleDate(r.sale_date)}>{formatSaleDateShort(r.sale_date)}</td>
-                    <td className="py-2.5 px-3 font-medium">{empLabel(r)}</td>
-                    <td className="py-2.5 px-3">{r.closed_by || '—'}</td>
-                    <td className="py-2.5 px-3">{r.customer_name || '—'}{r.customer_phone ? <span className="block text-xs text-slate-400 tabular-nums">{r.customer_phone}</span> : null}</td>
-                    <td className="py-2.5 px-3"><ActivationBadge type={r.activation_type} /></td>
-                    <td className="py-2.5 px-3"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
-                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.expense} /></td>
-                    <td className="py-2.5 px-3 text-right"><MoneyCell value={r.credit} /></td>
-                    <td className="py-2.5 px-3 text-xs max-w-[220px]" title={[r.remarks, r.final_remarks, r.revenue_remarks].filter(Boolean).join(' · ')}>
-                      {r.remarks || '—'}
-                      {r.final_remarks ? <span className="block text-slate-400">{r.final_remarks}</span> : null}
-                      {r.revenue_remarks ? <span className="block text-slate-400">Expense: {r.revenue_remarks}</span> : null}
+                    <td className="px-2.5 py-1.5 font-medium text-slate-800 dark:text-slate-100">{empLabel(r)}</td>
+                    <td className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300">{r.closed_by || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
+                    <td className="px-2.5 py-1.5">
+                      <span className="block truncate font-medium leading-tight text-slate-800 dark:text-slate-100">{r.customer_name || '—'}</span>
+                      {r.customer_phone ? (
+                        <span className="block text-[11px] leading-tight text-slate-400 tabular-nums">{r.customer_phone}</span>
+                      ) : null}
                     </td>
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Edit sale" onClick={() => setEditingRow(r)}>
+                    <td className="px-2.5 py-1.5"><ActivationBadge type={r.activation_type} /></td>
+                    <td className="px-2.5 py-1.5"><StatusBadge status={deriveSaleStatus(r.final_remarks, r.remarks)} /></td>
+                    <td className="px-2.5 py-1.5 text-right"><MoneyCell value={r.expense} /></td>
+                    <td className="px-2.5 py-1.5 text-right"><MoneyCell value={r.credit} /></td>
+                    <td className="max-w-[200px] px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400" title={remarkParts.join(' · ')}>
+                      {remarkParts.length > 0 ? (
+                        <span className="block truncate">{remarkParts.join(' · ')}</span>
+                      ) : (
+                        <span className="text-slate-300 dark:text-slate-600">—</span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-1.5 text-right">
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-slate-500 hover:text-slate-800 dark:hover:text-slate-100" title="Edit sale" onClick={() => setEditingRow(r)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40" title="Delete sale" onClick={() => handleDelete(r)}>
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40" title="Delete sale" onClick={() => handleDelete(r)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
