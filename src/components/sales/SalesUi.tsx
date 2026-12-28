@@ -362,7 +362,9 @@ export const SalesTabs: React.FC = () => {
     <div
       role="tablist"
       aria-label="Sales"
-      className="flex gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 w-full sm:w-fit overflow-x-auto"
+      // Sticky: lambi Reports/Sales page scroll karne par bhi tabs
+      // upar dikhte rahen — tab badalne ke liye upar nahi jana padta.
+      className="sticky top-2 z-20 flex gap-1 p-1 rounded-lg bg-slate-100/95 dark:bg-slate-800/95 backdrop-blur shadow-sm w-full sm:w-fit overflow-x-auto"
     >
       {SALES_TABS.map(({ label, path, icon: Icon }) => {
         const active = pathname === path;

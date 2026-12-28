@@ -205,7 +205,10 @@ const SalesUploadPage: React.FC = () => {
     </div>
   );
   const [employees, setEmployees] = useState<Emp[]>([]);
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
   const [sourceSheet, setSourceSheet] = useState('');
   const [fileName, setFileName] = useState('');
   const [headers, setHeaders] = useState<string[]>([]);

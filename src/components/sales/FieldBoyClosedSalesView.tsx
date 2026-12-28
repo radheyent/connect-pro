@@ -55,10 +55,16 @@ const PAGE_SIZE = 30;
 // Current month is the DEFAULT month on first load — the month
 // picker starts on this month and "All months" is off, so a
 // field boy always lands on the current month's closed sales.
-const currentMonth = () => new Date().toISOString().slice(0, 7);
+const currentMonth = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+// Inclusive [first, last] day — string-built, no UTC shift
+// (the old toISOString version started the month a day early in IST).
 const monthRange = (month: string): [string, string] => {
   const [y, m] = month.split('-').map(Number);
-  return [new Date(y, m - 1, 1).toISOString().slice(0, 10), new Date(y, m, 1).toISOString().slice(0, 10)];
+  const lastDay = new Date(y, m, 0).getDate();
+  return [`${month}-01`, `${month}-${String(lastDay).padStart(2, '0')}`];
 };
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
