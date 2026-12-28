@@ -23,6 +23,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import { SalesTabs } from '@/components/sales/SalesUi';
 import {
   applyTheme,
   getInitialTheme,
@@ -542,6 +543,14 @@ const DashboardLayout: React.FC = () => {
               </span>
             )}
           </div>
+
+          {/* Sales tabs — heading ke saath, beech wali khaali jagah
+              mein (Ricky, 28 Dec 2026). Sirf Sales pages par. */}
+          {location.pathname.startsWith('/admin/sales') && (
+            <div className="mx-3 hidden min-w-0 flex-1 justify-center md:flex">
+              <SalesTabs inHeader />
+            </div>
+          )}
 
           {/* Right side */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">

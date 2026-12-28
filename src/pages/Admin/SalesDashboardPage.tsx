@@ -2,14 +2,12 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabaseSales, isSalesConfigured, deriveSaleStatus, type SalesRecord } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
-  ChevronLeft, ChevronRight, Filter, Calendar, Search,
+  ChevronLeft, ChevronRight, Filter, Search,
   Receipt, RefreshCw, ArrowLeftRight, Sparkles, Repeat, X,
   Pencil, Trash2, Download, CheckCircle2, XCircle, Clock, CheckSquare,
 } from 'lucide-react';
@@ -22,7 +20,7 @@ import {
   salesTableCls,
 } from '@/components/sales/SalesUi';
 import {
-  currentMonth, monthRange, escapeLike, emptyStatus, applyStatusFilter,
+  currentMonth, prevMonth, monthRange, escapeLike, emptyStatus, applyStatusFilter,
   fetchPeriodSummary, useSalesEmployees,
   type SortKey, type StatusFilter,
 } from '@/components/sales/salesAdminShared';
@@ -123,8 +121,6 @@ const SalesDashboardPage: React.FC = () => {
   const [editingRow, setEditingRow] = useState<SalesRecord | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [exporting, setExporting] = useState(false);
-  // Search inside the long Employee filter dropdown (name / EMP code).
-  const [empFilterSearch, setEmpFilterSearch] = useState('');
 
   // Live search: type karte hi (400ms rukne par) results —
   // Search button / Enter dabana zaroori nahi.
@@ -151,14 +147,6 @@ const SalesDashboardPage: React.FC = () => {
     if (allMonths) return 'All months';
     return format(new Date(`${month}-01T00:00:00`), 'MMMM yyyy');
   }, [fromDate, toDate, allMonths, month]);
-
-  // Employees matching the dropdown search (name / EMP code / role).
-  const filteredEmployees = useMemo(() => {
-    const q = empFilterSearch.trim().toLowerCase();
-    if (!q) return employees;
-    return employees.filter((e) =>
-      `${e.name} ${e.employee_code || ''} ${e.role}`.toLowerCase().includes(q));
-  }, [employees, empFilterSearch]);
 
   /** How many filters are currently active (for the badge on the Filters button). */
   const activeFilterCount = useMemo(() => {
@@ -392,7 +380,7 @@ const SalesDashboardPage: React.FC = () => {
   const resetFilters = () => {
     setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate('');
     setEmpFilter('all'); setActivationFilter('all'); setClosedByFilter('all'); setStatusFilter('all'); setSearchInput(''); setSearch('');
-    setSort('date_desc'); setPage(1); setEmpFilterSearch('');
+    setSort('date_desc'); setPage(1);
   };
 
   // Header + tabs must ALWAYS render, even when the 2nd Supabase
@@ -438,147 +426,138 @@ const SalesDashboardPage: React.FC = () => {
         ]}
       />
 
-      {/* Search + Filters */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+      {/* Search + period + actions — ONE slim row (Ricky,
+          28 Dec 2026: puri screen search/filter na le).
+          Search live hai, alag Search button nahi. */}
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="relative flex-1 min-w-[170px]">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
           <Input
-            placeholder="Search customer / phone / employee / remarks / activation…"
+            placeholder="Search customer / phone / employee…"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setSearch(searchInput); } }}
-            className="h-9 pl-8 text-sm"
+            className="h-8 pl-7 text-xs"
           />
         </div>
-        <Button size="sm" onClick={() => { setPage(1); setSearch(searchInput); }} className="h-9">
-          Search
-        </Button>
-        <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-9 gap-2">
-          <Filter className="h-4 w-4" /> Filters
+        {([
+          { label: 'This Month', active: !allMonths && !fromDate && !toDate && month === currentMonth(),
+            apply: () => { setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate(''); setPage(1); } },
+          { label: 'Last Month', active: !allMonths && !fromDate && !toDate && month === prevMonth(),
+            apply: () => { setMonth(prevMonth()); setAllMonths(false); setFromDate(''); setToDate(''); setPage(1); } },
+          { label: 'All', active: allMonths && !fromDate && !toDate,
+            apply: () => { setAllMonths(true); setFromDate(''); setToDate(''); setPage(1); } },
+        ]).map((preset) => (
+          <button key={preset.label} type="button" onClick={preset.apply}
+            className={`h-8 px-2.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${preset.active
+              ? 'bg-blue-600 text-white'
+              : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'}`}>
+            {preset.label}
+          </button>
+        ))}
+        <Button variant={showFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} className="h-8 gap-1 px-2.5 text-xs">
+          <Filter className="h-3.5 w-3.5" /> Filters
           {activeFilterCount > 0 && (
-            <span className="ml-1 rounded-full bg-white/20 px-1.5 text-[10px] font-bold">{activeFilterCount}</span>
+            <span className="rounded-full bg-blue-600 px-1.5 text-[10px] font-bold text-white">{activeFilterCount}</span>
           )}
         </Button>
-        <Button variant="outline" size="sm" onClick={() => { fetchData(); }} className="h-9 gap-1.5" title="Refresh">
-          <RefreshCw className="h-4 w-4" /> Refresh
+        <Button variant="outline" size="sm" onClick={() => { fetchData(); }} className="h-8 w-8 p-0" title="Refresh">
+          <RefreshCw className="h-3.5 w-3.5" />
         </Button>
-        <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="h-9 gap-1.5" title="Download filtered sales as CSV">
-          <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export CSV'}
+        <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting} className="h-8 gap-1 px-2.5 text-xs" title="Download filtered sales as CSV">
+          <Download className="h-3.5 w-3.5" /> {exporting ? '…' : 'CSV'}
         </Button>
-        {activeFilterCount > 0 && (
-          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 gap-1 text-slate-500">
-            <X className="h-4 w-4" /> Clear filters
-          </Button>
-        )}
         <Button
           variant={selectMode ? 'default' : 'outline'}
           size="sm"
-          className="h-9 gap-1.5"
+          className="h-8 gap-1 px-2.5 text-xs"
           title={selectMode ? 'Hide checkboxes' : 'Show checkboxes to select sales for bulk delete'}
           onClick={() => { setSelectMode((v) => !v); setSelectedIds(new Set()); }}
         >
-          <CheckSquare className="h-4 w-4" /> {selectMode ? 'Done' : 'Select'}
+          <CheckSquare className="h-3.5 w-3.5" /> {selectMode ? 'Done' : 'Select'}
         </Button>
-        <span className="text-xs text-slate-400 ml-auto">{total} sales · Page {page} of {totalPages}</span>
+        {activeFilterCount > 0 && (
+          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8 gap-0.5 px-2 text-xs text-slate-500" title="Clear all filters">
+            <X className="h-3.5 w-3.5" /> Clear
+          </Button>
+        )}
+        <span className="text-[11px] text-slate-400 ml-auto whitespace-nowrap">{total} sales · {page}/{totalPages}</span>
       </div>
 
       {showFilters && (
-        <Card className="py-0 gap-0">
-          <CardHeader className="px-3 pt-2.5 pb-1.5">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <Filter className="h-4 w-4" /> Filters
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-3 pb-3 pt-0 space-y-3">
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
-                <Input type="month" value={month} disabled={allMonths || !!fromDate || !!toDate}
-                  onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setPage(1); } }} />
-                <label className="flex items-center gap-2 mt-2 text-xs text-slate-600 dark:text-slate-300">
-                  <input type="checkbox" checked={allMonths} onChange={(e) => { setAllMonths(e.target.checked); setPage(1); }} />
-                  All months
-                </label>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">From date</label>
-                <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} />
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 mt-2 block">To date</label>
-                <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee / Field Boy</label>
-                <Input
-                  placeholder="Search name / EMP code…"
-                  value={empFilterSearch}
-                  onChange={(e) => setEmpFilterSearch(e.target.value)}
-                  className="h-8 text-xs mb-1"
-                />
-                <Select value={empFilter} onValueChange={(v) => { setEmpFilter(v); setPage(1); }}>
-                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All employees</SelectItem>
-                    {filteredEmployees.map((e) => (
-                      <SelectItem key={e.id} value={e.id}>{e.name}{e.employee_code ? ` (${e.employee_code})` : ''} — {e.role.replace('_', ' ')}</SelectItem>
-                    ))}
-                    {filteredEmployees.length === 0 && (
-                      <SelectItem value="__none__" disabled>No employee matches "{empFilterSearch}"</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type</label>
-                <Select value={activationFilter} onValueChange={(v) => { setActivationFilter(v); setPage(1); }}>
-                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All (MNP + New + P2P)</SelectItem>
-                    <SelectItem value="MNP">MNP</SelectItem>
-                    <SelectItem value="New">New</SelectItem>
-                    <SelectItem value="P2P">P2P (prepaid to postpaid)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Closed By</label>
-                <Select value={closedByFilter} onValueChange={(v) => { setClosedByFilter(v); setPage(1); }}>
-                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
-                    {closedByNames.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Status</label>
-                <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v as StatusFilter); setPage(1); }}>
-                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All (Confirm + Cancel + Pending)</SelectItem>
-                    <SelectItem value="Confirm">Confirm</SelectItem>
-                    <SelectItem value="Pending">Pending</SelectItem>
-                    <SelectItem value="Cancel">Cancel</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-[11px] text-slate-400 mt-1">Derived from Final Remarks only.</p>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Sort by</label>
-                <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); setPage(1); }}
-                  className="w-full h-9 rounded-md border border-input bg-transparent px-2 text-sm">
-                  <option value="date_desc">Date — newest first</option>
-                  <option value="date_asc">Date — oldest first</option>
-                  <option value="expense_desc">Expense — high to low</option>
-                  <option value="expense_asc">Expense — low to high</option>
-                  <option value="credit_desc">Credit — high to low</option>
-                </select>
-              </div>
+        <div className="flex flex-wrap items-end gap-x-2 gap-y-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800">
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Month</label>
+            <div className="flex items-center gap-1.5">
+              <Input type="month" value={month} disabled={allMonths || !!fromDate || !!toDate}
+                onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setAllMonths(false); setPage(1); } }}
+                className="h-8 w-[150px] text-xs" />
+              <label className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                <input type="checkbox" checked={allMonths} onChange={(e) => { setAllMonths(e.target.checked); setPage(1); }} />
+                All
+              </label>
             </div>
-            <div className="flex justify-end">
-              <Button variant="outline" size="sm" onClick={resetFilters}>Clear all filters</Button>
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">From</label>
+            <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="h-8 w-[140px] text-xs" />
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">To</label>
+            <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="h-8 w-[140px] text-xs" />
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Employee</label>
+            <select value={empFilter} onChange={(e) => { setEmpFilter(e.target.value); setPage(1); }}
+              className="h-8 w-[170px] rounded-md border border-input bg-transparent px-2 text-xs dark:bg-slate-800">
+              <option value="all">All employees</option>
+              {employees.map((e) => (
+                <option key={e.id} value={e.id}>{e.name}{e.employee_code ? ` (${e.employee_code})` : ''}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Activation</label>
+            <select value={activationFilter} onChange={(e) => { setActivationFilter(e.target.value); setPage(1); }}
+              className="h-8 w-[110px] rounded-md border border-input bg-transparent px-2 text-xs dark:bg-slate-800">
+              <option value="all">All</option>
+              <option value="MNP">MNP</option>
+              <option value="New">New</option>
+              <option value="P2P">P2P</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</label>
+            <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setPage(1); }}
+              className="h-8 w-[110px] rounded-md border border-input bg-transparent px-2 text-xs dark:bg-slate-800">
+              <option value="all">All</option>
+              <option value="Confirm">Confirm</option>
+              <option value="Pending">Pending</option>
+              <option value="Cancel">Cancel</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Closed By</label>
+            <select value={closedByFilter} onChange={(e) => { setClosedByFilter(e.target.value); setPage(1); }}
+              className="h-8 w-[130px] rounded-md border border-input bg-transparent px-2 text-xs dark:bg-slate-800">
+              <option value="all">All</option>
+              {closedByNames.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Sort</label>
+            <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); setPage(1); }}
+              className="h-8 w-[150px] rounded-md border border-input bg-transparent px-2 text-xs dark:bg-slate-800">
+              <option value="date_desc">Date — newest first</option>
+              <option value="date_asc">Date — oldest first</option>
+              <option value="expense_desc">Expense — high to low</option>
+              <option value="expense_asc">Expense — low to high</option>
+              <option value="credit_desc">Credit — high to low</option>
+            </select>
+          </div>
+          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8 px-2 text-xs text-slate-500">
+            Clear all
+          </Button>
+        </div>
       )}
 
       {/* Bulk-delete bar — appears ONLY when 1+ rows are selected.

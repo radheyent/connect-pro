@@ -113,20 +113,20 @@ export const MoneyCell: React.FC<{ value: number | null | undefined; className?:
   );
 };
 
-/** Page header — title, subtitle and right-side actions. */
+/** Page header — NO title/subtitle any more (Ricky, 28 Dec 2026):
+    the top bar already shows the page name, so repeating it here
+    only ate screen space on every Sales page. Only right-side
+    actions (e.g. Refresh on My Sales) render, in one slim row;
+    with no actions this renders nothing. Title/subtitle props
+    stay so callers do not change. */
 export const SalesPageHeader: React.FC<{
   title: string;
   subtitle: string;
   actions?: React.ReactNode;
-}> = ({ title, subtitle, actions }) => (
-  <div className="flex items-start justify-between flex-wrap gap-3">
-    <div>
-      <h1 className="text-xl font-bold leading-tight dark:text-white">{title}</h1>
-      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
-    </div>
-    {actions ? <div className="flex items-center gap-2 flex-wrap">{actions}</div> : null}
-  </div>
-);
+}> = ({ actions }) =>
+  actions ? (
+    <div className="flex items-center justify-end gap-2 flex-wrap">{actions}</div>
+  ) : null;
 
 export interface SalesStatItem {
   label: string;
@@ -155,19 +155,20 @@ const TONE: Record<SalesStatItem['tone'], { icon: string; value: string }> = {
     Layout: 4 across on phones (7 chips = 2 lines), 7 across on
     desktop (one line). */
 export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
-  <div className="grid grid-cols-4 lg:grid-cols-7 gap-2">
+  <div className="grid grid-cols-4 gap-1.5 lg:[grid-template-columns:repeat(var(--stat-cols),minmax(0,1fr))]"
+    style={{ '--stat-cols': items.length } as React.CSSProperties}>
     {items.map(({ label, value, subtext, icon: Icon, tone }) => (
       <Card key={label} className="shadow-sm py-0 gap-0">
         <CardContent className="p-0">
-          <div className="flex h-[46px] items-center gap-2 px-2.5">
-            <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${TONE[tone].icon}`}>
-              <Icon className="h-3.5 w-3.5" />
+          <div className="flex h-[40px] items-center gap-1.5 px-2">
+            <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${TONE[tone].icon}`}>
+              <Icon className="h-3 w-3" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 {label}
               </p>
-              <p className={`truncate text-sm leading-tight font-bold tabular-nums ${TONE[tone].value}`}>
+              <p className={`truncate text-[13px] leading-tight font-bold tabular-nums ${TONE[tone].value}`}>
                 {value}
               </p>
               {subtext ? <p className="truncate text-[9px] leading-tight text-slate-400">{subtext}</p> : null}
@@ -356,15 +357,19 @@ const SALES_TABS = [
   { label: 'Follow-ups', path: '/admin/sales/follow-ups', icon: BellRing },
 ] as const;
 
-export const SalesTabs: React.FC = () => {
+export const SalesTabs: React.FC<{ inHeader?: boolean }> = ({ inHeader }) => {
   const { pathname } = useLocation();
   return (
     <div
       role="tablist"
       aria-label="Sales"
-      // Sticky: lambi Reports/Sales page scroll karne par bhi tabs
-      // upar dikhte rahen — tab badalne ke liye upar nahi jana padta.
-      className="sticky top-2 z-20 flex gap-1 p-1 rounded-lg bg-slate-100/95 dark:bg-slate-800/95 backdrop-blur shadow-sm w-full sm:w-fit overflow-x-auto"
+      // Ricky, 28 Dec 2026: tabs heading ke saath upar wali bar
+      // mein (DashboardLayout, md+ screens). Page ke andar wali
+      // copy sirf chhoti screen par dikhti hai, jahan heading bar
+      // mein jagah nahi hoti.
+      className={inHeader
+        ? 'hidden md:flex gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-x-auto'
+        : 'sticky top-2 z-20 flex md:hidden gap-0.5 p-0.5 rounded-lg bg-slate-100/95 dark:bg-slate-800/95 backdrop-blur shadow-sm w-full overflow-x-auto'}
     >
       {SALES_TABS.map(({ label, path, icon: Icon }) => {
         const active = pathname === path;
@@ -375,13 +380,13 @@ export const SalesTabs: React.FC = () => {
             role="tab"
             aria-selected={active}
             className={cn(
-              'flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap flex-1 sm:flex-none justify-center',
+              'flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap flex-1 sm:flex-none justify-center',
               active
                 ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
                 : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             )}
           >
-            <Icon className="h-4 w-4 shrink-0" />
+            <Icon className="h-3.5 w-3.5 shrink-0" />
             <span>{label}</span>
           </Link>
         );
