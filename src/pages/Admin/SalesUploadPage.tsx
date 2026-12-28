@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { supabase } from '@/lib/supabase';
 import { supabaseSales, isSalesConfigured, sheetRowToExpenseCredit } from '@/lib/supabaseSales';
@@ -8,12 +8,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search } from 'lucide-react';
+import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search, PlusCircle } from 'lucide-react';
 import {
   SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
   ActivationBadge, MoneyCell, formatSaleDate, formatSaleDateShort,
   salesTableCls,
 } from '@/components/sales/SalesUi';
+import SalesEntryPage from './SalesEntryPage';
 
 /* ─────────────────────────────────────────────────────────────
    Admin — Upload Sales (2nd Supabase project: HR + Sales)
@@ -177,6 +178,32 @@ interface PreviewRow {
 
 const SalesUploadPage: React.FC = () => {
   const { user } = useAuth();
+  // Two modes inside this one tab (Ricky, 28 Dec 2026): adding a
+  // single sale lives HERE now — there is no separate Add Sale
+  // tab. ?mode=single opens the single-sale form directly (the
+  // old /admin/sales/entry route redirects to it); no param =
+  // bulk file upload, as before.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode: 'single' | 'bulk' = searchParams.get('mode') === 'single' ? 'single' : 'bulk';
+  const setMode = (m: 'single' | 'bulk') =>
+    setSearchParams(m === 'single' ? { mode: 'single' } : {}, { replace: true });
+  const modeSwitch = (
+    <div role="tablist" aria-label="Add sale or upload file"
+      className="flex gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 w-full sm:w-fit">
+      {([
+        { key: 'single', label: 'Add Single Sale', icon: PlusCircle },
+        { key: 'bulk', label: 'Upload File (Bulk)', icon: FileUp },
+      ] as const).map(({ key, label, icon: Icon }) => (
+        <button key={key} type="button" role="tab" aria-selected={mode === key}
+          onClick={() => setMode(key)}
+          className={`flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md text-[13px] font-medium whitespace-nowrap flex-1 sm:flex-none transition-colors ${mode === key
+            ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+            : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'}`}>
+          <Icon className="h-4 w-4 shrink-0" /> {label}
+        </button>
+      ))}
+    </div>
+  );
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
   const [sourceSheet, setSourceSheet] = useState('');
@@ -609,19 +636,36 @@ const SalesUploadPage: React.FC = () => {
     }
   };
 
-  // Header + tabs must ALWAYS render, even when the 2nd Supabase
-  // project is not configured yet — otherwise the admin never sees
-  // the Sales / Add Sale / Upload Sales tabs. Only the upload area
-  // below is replaced by the setup message.
+  // Header + tabs + mode switch must ALWAYS render, even when
+  // the 2nd Supabase project is not configured yet. Only the
+  // area below is replaced by the setup message.
   if (!isSalesConfigured) {
     return (
       <div className="space-y-3">
         <SalesPageHeader
           title="Upload Sales"
-          subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use the Add Sale tab instead."
+          subtitle="Add a single sale, or upload a month-wise file (.xlsx / .csv)."
         />
         <SalesTabs />
+        {modeSwitch}
         <SalesNotConfigured title="Upload Sales" bare />
+      </div>
+    );
+  }
+
+  // Add Single Sale mode — the old Add Sale tab's form, inside
+  // this tab. Saving, duplicate rules and notifications are
+  // exactly as before (source_file 'manual-entry').
+  if (mode === 'single') {
+    return (
+      <div className="space-y-3">
+        <SalesPageHeader
+          title="Upload Sales"
+          subtitle="Add a single sale, or upload a month-wise file (.xlsx / .csv)."
+        />
+        <SalesTabs />
+        {modeSwitch}
+        <SalesEntryPage embedded />
       </div>
     );
   }
@@ -633,11 +677,10 @@ const SalesUploadPage: React.FC = () => {
     <div className="space-y-3">
       <SalesPageHeader
         title="Upload Sales"
-        subtitle="One month at a time — export that month's tab to .xlsx / .csv, then upload it here. For a single sale today, use the Add Sale tab instead."
+        subtitle="Add a single sale, or upload a month-wise file (.xlsx / .csv) — one month at a time."
       />
-      {/* Add Sale and Upload Sales live inside the Sales page as tabs —
-          the side menu has only one Sales entry. */}
       <SalesTabs />
+      {modeSwitch}
       <StepIndicator current={currentStep} />
 
       {/* Step 1 — month + sheet + file */}
@@ -685,10 +728,10 @@ const SalesUploadPage: React.FC = () => {
           <p className="text-[11px] text-slate-400">
             Columns: Date | Employee | Closed By | CustomerName | CustomerNo | ActivationType | Remarks |
             Final Remarks | Expense (visit charge) | Credit (collected) | Expense Remarks. If the file has no
-            Credit column, every uploaded row gets Credit 0; enter it later in Add Sale / Edit. Employees are matched by name
+            Credit column, every uploaded row gets Credit 0; enter it later in Add Single Sale / Edit. Employees are matched by name
             ("Manisha 1" = Manisha Josrotia, "Manisha 2" = Manisha2) — unmatched rows are skipped,
             never guessed. "Closed By" is kept as a name only. For a single sale today, use{' '}
-            <Link to="/admin/sales/entry" className="text-blue-600 underline">Add Sale</Link> instead.
+            <Link to="/admin/sales/upload?mode=single" className="text-blue-600 underline">Add Single Sale</Link> above.
           </p>
         </CardContent>
       </Card>
@@ -756,7 +799,7 @@ const SalesUploadPage: React.FC = () => {
             )}
             {!hasCreditColumn ? (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                No Credit column in this file — every uploaded row gets Credit 0. Enter the collected amount later in Add Sale / Edit, or add a Credit column to the sheet and re-upload.
+                No Credit column in this file — every uploaded row gets Credit 0. Enter the collected amount later in Add Single Sale / Edit, or add a Credit column to the sheet and re-upload.
               </p>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400">

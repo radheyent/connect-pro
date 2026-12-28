@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
-import { Settings2, Inbox, BarChart3, PlusCircle, Upload, FileText, BellRing, Clock } from 'lucide-react';
+import { Settings2, Inbox, BarChart3, Upload, FileText, BellRing, Clock } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { cn } from '@/lib/utils';
 
@@ -339,19 +339,20 @@ export const downloadSalesCsv = (fileName: string, rows: _SalesRecord[], empLabe
 };
 
 /* ── Admin Sales tabs ──────────────────────────────────────────
-   The side menu has only ONE Sales entry (/admin/sales). All five
-   Sales pages live INSIDE it as tabs — Sales / Add Sale /
-   Upload Sales / Reports / Follow-ups. Each tab is its own
-   route, so deep links and bookmarks keep working, and the
-   active tab follows the current route. Used by
-   SalesDashboardPage, SalesEntryPage, SalesUploadPage,
-   SalesReportsPage and SalesFollowUpsPage. */
+   The side menu has only ONE Sales entry (/admin/sales). All
+   Sales pages live INSIDE it as tabs, in Ricky's order
+   (28 Dec 2026): Sales / Reports / Upload Sales /
+   Pending Sales / Follow-ups. There is NO separate Add Sale
+   tab — adding a single sale lives INSIDE Upload Sales
+   (Add Single Sale / Upload File switch there; the old
+   /admin/sales/entry route redirects to it). Each tab is its
+   own route, so deep links and bookmarks keep working, and
+   the active tab follows the current route. */
 const SALES_TABS = [
   { label: 'Sales', path: '/admin/sales', icon: BarChart3 },
-  { label: 'Pending Sales', path: '/admin/sales/pending', icon: Clock },
-  { label: 'Add Sale', path: '/admin/sales/entry', icon: PlusCircle },
-  { label: 'Upload Sales', path: '/admin/sales/upload', icon: Upload },
   { label: 'Reports', path: '/admin/sales/reports', icon: FileText },
+  { label: 'Upload Sales', path: '/admin/sales/upload', icon: Upload },
+  { label: 'Pending Sales', path: '/admin/sales/pending', icon: Clock },
   { label: 'Follow-ups', path: '/admin/sales/follow-ups', icon: BellRing },
 ] as const;
 

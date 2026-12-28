@@ -8,11 +8,16 @@ import { SalesPageHeader, SalesNotConfigured, SalesTabs } from '@/components/sal
 import SalesRecordForm, { type SalesFormEmp, type SalesFormValues } from '@/components/sales/SalesRecordForm';
 
 /* ─────────────────────────────────────────────────────────────
-   Admin — Add Sale, one at a time (per day)
+   Admin — Add Single Sale, one at a time (per day)
    File: src/pages/Admin/SalesEntryPage.tsx
    Admin-only (route is ProtectedRoute allowedRoles=['admin']).
    For the daily single entry — the month-wise sheet upload
-   (SalesUploadPage) stays for old bulk data.
+   stays for old bulk data. Since 28 Dec 2026 there is NO
+   separate Add Sale tab (Ricky): this form lives INSIDE the
+   Upload Sales tab as its "Add Single Sale" mode
+   (<SalesEntryPage embedded /> in SalesUploadPage), and the
+   old /admin/sales/entry route redirects there
+   (?mode=single), so old links/bookmarks keep working.
 
    Columns match the All_Sales_Data sheet exactly:
      Date | Employee | Closed By | CustomerName | CustomerNo |
@@ -55,7 +60,7 @@ const MONTH_NAMES = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
 
-const SalesEntryPage: React.FC = () => {
+const SalesEntryPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [employees, setEmployees] = useState<SalesFormEmp[]>([]);
   const [loadingEmps, setLoadingEmps] = useState(true);
 
@@ -137,32 +142,34 @@ const SalesEntryPage: React.FC = () => {
     }
   };
 
-  // Header + tabs must ALWAYS render, even when the 2nd Supabase
-  // project is not configured yet — otherwise the admin never sees
-  // the Sales / Add Sale / Upload Sales tabs. Only the entry form
-  // below is replaced by the setup message.
+  // Embedded inside Upload Sales (Add Single Sale mode): the
+  // Upload page already shows the header + tabs, so here only
+  // the form (or the setup message) renders.
   if (!isSalesConfigured) {
+    if (embedded) return <SalesNotConfigured title="Add Single Sale" bare />;
     return (
       <div className="space-y-4 max-w-3xl">
         <SalesPageHeader
-          title="Add Sale"
-          subtitle="One sale at a time — for old month-wise data, use Upload Sales."
+          title="Upload Sales"
+          subtitle="Add a single sale, or upload a month-wise file."
         />
         <SalesTabs />
-        <SalesNotConfigured title="Add Sale" bare />
+        <SalesNotConfigured title="Add Single Sale" bare />
       </div>
     );
   }
 
   return (
     <div className="space-y-4 max-w-3xl">
-      <SalesPageHeader
-        title="Add Sale"
-        subtitle="One sale at a time — for old month-wise data, use Upload Sales."
-      />
-      {/* Add Sale and Upload Sales live inside the Sales page as tabs —
-          the side menu has only one Sales entry. */}
-      <SalesTabs />
+      {!embedded && (
+        <>
+          <SalesPageHeader
+            title="Upload Sales"
+            subtitle="Add a single sale, or upload a month-wise file."
+          />
+          <SalesTabs />
+        </>
+      )}
 
       {lastSaved && (
         <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
