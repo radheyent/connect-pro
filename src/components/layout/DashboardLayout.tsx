@@ -50,7 +50,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/admin/sales':             'Sales Dashboard',
   '/admin/sales/pending':     'Pending Sales',
   '/admin/sales/upload':      'Upload Sales',
-  '/admin/sales/entry':       'Add Sale',
+  '/admin/sales/entry':       'Upload Sales',
   '/admin/sales/reports':     'Sales Reports',
   '/admin/sales/follow-ups':  'Follow-ups',
   '/employee':                'My Dashboard',

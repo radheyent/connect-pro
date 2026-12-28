@@ -269,7 +269,7 @@ const SalesPendingPage: React.FC = () => {
 
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4 max-w-3xl">
+      <div className="space-y-3 max-w-3xl">
         <SalesPageHeader
           title="Pending Sales"
           subtitle="Completed leads waiting for admin review before they become sales."
@@ -283,7 +283,7 @@ const SalesPendingPage: React.FC = () => {
   // ── Review view ──────────────────────────────────────────────────
   if (reviewLead) {
     return (
-      <div className="space-y-4 max-w-3xl">
+      <div className="space-y-3 max-w-3xl">
         <SalesPageHeader
           title="Pending Sales"
           subtitle="Review the completed lead, fill the missing details, then approve — the sale lands in Sales as Confirm (or Pending if something is still awaited)."
@@ -356,7 +356,7 @@ const SalesPendingPage: React.FC = () => {
 
   // ── List view ────────────────────────────────────────────────────
   return (
-    <div className="space-y-4 max-w-4xl">
+    <div className="space-y-3 max-w-4xl">
       <SalesPageHeader
         title="Pending Sales"
         subtitle="Completed leads waiting for admin review — approve one to add it to Sales. Pending sales are confirmed from the Sales tab, never here."
@@ -393,20 +393,20 @@ const SalesPendingPage: React.FC = () => {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {leads.map((lead) => (
             <Card key={lead.id} className="border border-slate-200 dark:border-slate-800 shadow-none">
-              <CardContent className="p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+              <CardContent className="px-3 py-2 flex flex-wrap items-center gap-x-5 gap-y-1">
                 <div className="min-w-[180px] flex-1">
-                  <p className="text-sm font-semibold">{lead.name}</p>
-                  <p className="text-xs text-slate-500">{lead.phone}</p>
+                  <p className="text-[13px] font-medium leading-tight text-slate-800 dark:text-slate-100">{lead.name}</p>
+                  <p className="text-[11px] leading-tight text-slate-400 tabular-nums">{lead.phone}</p>
                 </div>
                 <div className="text-xs text-slate-500">
                   <p>Completed {shortDate(completionDate(lead))}</p>
                   <p>by {empName(lead)}</p>
                 </div>
                 {lead.current_operator ? (
-                  <span className="text-xs px-2 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     {lead.current_operator}
                   </span>
                 ) : null}

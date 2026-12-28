@@ -9,6 +9,7 @@ import { Calendar, Search, Users, Wallet, IndianRupee, ChevronDown, ChevronUp } 
 import {
   SalesPageHeader, SalesTabs, SalesNotConfigured, SalesTableSkeleton,
   MoneyCell, StatusBadge,
+  salesTableCls,
 } from '@/components/sales/SalesUi';
 import {
   currentMonth, monthRange, monthLabel,
@@ -24,13 +25,15 @@ import {
    The REPORTS tab of the Sales area (one side-menu entry,
    "Sales"). Everything report-related lives here — NOT on the
    Sales tab, so that page stays clean:
-   - Month-wise summary (current vs previous month + per-month
-     table; click a month row to open the Sales tab filtered
-     to that month),
-   - Employee Performance (status counts + Incentive column,
-     Expense / Credit last),
-   - Field Boy Collection (by Closed By),
-   - Incentive Rates (MNP / New / P2P per-sale rate).
+   Order on the page (Ricky, 28 Dec 2026):
+   1. Period filter,
+   2. Employee Performance (status counts + Incentive column,
+      Expense / Credit last),
+   3. Field Boy Collection (by Closed By),
+   4. Month-wise summary (current vs previous month + per-month
+      table; click a month row to open the Sales tab filtered
+      to that month),
+   5. Incentive Rates (MNP / New / P2P per-sale rate).
    The Employee Performance table and the collection follow the period
    filter on this page (month / all months / date range); the
    month-wise summary is unfiltered (all months, all employees).
@@ -117,10 +120,10 @@ const SalesReportsPage: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <SalesPageHeader
           title="Sales Reports"
-          subtitle="Month-wise, per-employee, field boy collection and incentive rates"
+          subtitle="Employee performance, field boy collection, month-wise sales and incentive rates"
         />
         <SalesTabs />
         <SalesNotConfigured title="Sales Reports" bare />
@@ -129,10 +132,10 @@ const SalesReportsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SalesPageHeader
         title="Sales Reports"
-        subtitle="Month-wise, per-employee, field boy collection and incentive rates"
+        subtitle="Employee performance, field boy collection, month-wise sales and incentive rates"
       />
       <SalesTabs />
 
@@ -157,29 +160,17 @@ const SalesReportsPage: React.FC = () => {
               <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
             </div>
             <div className="flex items-end">
-              <p className="text-xs text-slate-400">Showing reports for <span className="font-semibold text-slate-600 dark:text-slate-300">{periodLabel}</span> (month-wise summary below covers all months).</p>
+              <p className="text-xs text-slate-400">Showing reports for <span className="font-semibold text-slate-600 dark:text-slate-300">{periodLabel}</span> (Month-wise Sales below covers all months).</p>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* ── Month-wise summary (all months, unfiltered).
-          Click a month row to open the Sales tab filtered to it. ── */}
-      <MonthWiseSection
-        stats={monthStats}
-        loading={monthStatsLoading}
-        curStat={curMonthStat}
-        prevStat={prevMonthStat}
-        activeMonth={null}
-        empName={(id, fallback) => empMap.get(id)?.name || fallback}
-        onSelectMonth={(m) => navigate('/admin/sales', { state: { month: m } })}
-      />
-
       {/* Employee Performance — clean professional report table.
           Columns: status counts first, money (Expense / Credit) last.
           No heavy lines, no striping, one short note only. */}
       <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
-        <CardHeader className="px-4 pt-4 pb-3">
+        <CardHeader className="px-3 pt-3 pb-2">
           <div className="flex items-center gap-3">
             <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
               <Users className="h-4 w-4 text-slate-500" /> Employee Performance
@@ -196,7 +187,7 @@ const SalesReportsPage: React.FC = () => {
             </span>
           </div>
         </CardHeader>
-        <CardContent className="px-4 pb-4 pt-0">
+        <CardContent className="px-3 pb-3 pt-0">
           {perEmpLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : perEmp.length === 0 ? (
@@ -205,7 +196,7 @@ const SalesReportsPage: React.FC = () => {
             <p className="text-xs text-slate-400 py-2">No employee matches "{perEmpSearch}" in this period.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-[13px]">
+              <table className={salesTableCls}>
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/50 text-left">
                     <th className="py-2 px-3 w-10 text-[11px] font-semibold uppercase tracking-wide text-slate-500">#</th>
@@ -255,7 +246,7 @@ const SalesReportsPage: React.FC = () => {
             <span className="font-normal text-slate-400">({periodLabel} — the period filter above also applies here)</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-0">
+        <CardContent className="p-3 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Credit pending = sales with Credit 0 and status Confirm or Pending — the pending amount is that sale's Expense (visit charge).
             Click a field boy's row to see the list of pending customers.
@@ -266,7 +257,7 @@ const SalesReportsPage: React.FC = () => {
             <p className="text-xs text-slate-400 py-2">No field boy (Closed By) sales in this period.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={salesTableCls}>
                 <thead>
                   <tr className="text-left text-xs text-slate-400 border-b">
                     <th className="py-2 pr-2">Field Boy (Closed By)</th>
@@ -285,7 +276,7 @@ const SalesReportsPage: React.FC = () => {
                         <tr
                           onClick={() => setExpandedFb(open ? null : g.name)}
                           title="Click to see pending customers"
-                          className="border-b border-slate-100 dark:border-slate-800 cursor-pointer odd:bg-slate-50/60 dark:odd:bg-slate-800/30 hover:bg-slate-100/60 dark:hover:bg-slate-700/40"
+                          className="border-b border-slate-100 dark:border-slate-800 cursor-pointer hover:bg-slate-100/60 dark:hover:bg-slate-700/40"
                         >
                           <td className="py-2 pr-2 font-medium">{g.name}</td>
                           <td className="py-2 pr-2 text-right tabular-nums">{g.total}</td>
@@ -305,7 +296,7 @@ const SalesReportsPage: React.FC = () => {
                               {g.pending.length === 0 ? (
                                 <p className="text-xs text-slate-400 py-1">No pending collections — everything has been collected.</p>
                               ) : (
-                                <table className="w-full text-xs">
+                                <table className={salesTableCls}>
                                   <thead>
                                     <tr className="text-left text-slate-400 border-b">
                                       <th className="py-1.5 pr-2">Customer</th>
@@ -339,6 +330,18 @@ const SalesReportsPage: React.FC = () => {
         </CardContent>
       </Card>
 
+      {/* ── Month-wise summary (all months, unfiltered).
+          Click a month row to open the Sales tab filtered to it. ── */}
+      <MonthWiseSection
+        stats={monthStats}
+        loading={monthStatsLoading}
+        curStat={curMonthStat}
+        prevStat={prevMonthStat}
+        activeMonth={null}
+        empName={(id, fallback) => empMap.get(id)?.name || fallback}
+        onSelectMonth={(m) => navigate('/admin/sales', { state: { month: m } })}
+      />
+
       {/* ── Incentive Rates ────────────────────────────────────
           Per-sale rate for MNP / New / P2P. Incentive sirf
           Confirm sales par milta hai (Confirm × us type ka
@@ -351,7 +354,7 @@ const SalesReportsPage: React.FC = () => {
             <span className="font-normal text-slate-400">— ₹ per Confirm sale</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-0">
+        <CardContent className="p-3 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Incentive is paid only on Confirm sales — a Confirm sale × that type's rate.
             No incentive on Cancel / Pending.

@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { CalendarDays, TrendingUp, TrendingDown } from 'lucide-react';
-import { MoneyCell, SalesTableSkeleton } from '@/components/sales/SalesUi';
+import { MoneyCell, SalesTableSkeleton, salesTableCls } from '@/components/sales/SalesUi';
 
 /* ─────────────────────────────────────────────────────────────
    Shared data + sections for the ADMIN Sales pages only.
@@ -554,7 +554,7 @@ export const MonthWiseSection: React.FC<{
           <p className="text-xs text-slate-400 py-2">No sales data yet — upload a month from the Upload Sales tab.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={salesTableCls}>
               <thead>
                 <tr className="text-left text-xs text-slate-400 border-b">
                   <th className="py-2 pr-2">Month</th>

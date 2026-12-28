@@ -9,6 +9,7 @@ import { BellRing, Target, Check } from 'lucide-react';
 import {
   ActivationBadge, MoneyCell, SalesPageHeader, SalesTabs,
   SalesNotConfigured, SalesTableSkeleton, formatSaleDate, formatSaleDateShort,
+  salesTableCls,
 } from '@/components/sales/SalesUi';
 import { useSalesEmployees } from '@/components/sales/salesAdminShared';
 
@@ -171,7 +172,7 @@ const SalesFollowUpsPage: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <SalesPageHeader
           title="Follow-ups"
           subtitle="Pending follow-ups and daily targets"
@@ -183,7 +184,7 @@ const SalesFollowUpsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SalesPageHeader
         title="Follow-ups"
         subtitle="Pending follow-ups and daily targets"
@@ -202,7 +203,7 @@ const SalesFollowUpsPage: React.FC = () => {
             <span className="font-normal text-slate-400">({followUps.length} pending — sales with a follow-up date, overdue first)</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-0">
+        <CardContent className="p-3 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Only Pending sales with a follow-up date set (from the Add Sale / Edit form).
             Overdue = follow-up date is before today — shown in red.
@@ -213,7 +214,7 @@ const SalesFollowUpsPage: React.FC = () => {
             <p className="text-xs text-slate-400 py-2">No pending follow-ups — set the follow-up date in the Add Sale / Edit form.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={salesTableCls}>
                 <thead>
                   <tr className="text-left text-xs text-slate-400 border-b">
                     <th className="py-2 pr-2">Follow-up Date</th>
@@ -270,7 +271,7 @@ const SalesFollowUpsPage: React.FC = () => {
             <span className="font-normal text-slate-400">— target vs today's sales</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-0">
+        <CardContent className="p-3 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Achieved = today's Confirm + Pending sales — Cancelled sales don't count.
             Set the target here; employees see their target on the My Sales page.
@@ -281,7 +282,7 @@ const SalesFollowUpsPage: React.FC = () => {
             <p className="text-xs text-slate-400 py-2">No employees found.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={salesTableCls}>
                 <thead>
                   <tr className="text-left text-xs text-slate-400 border-b">
                     <th className="py-2 pr-2">Employee</th>
@@ -297,7 +298,7 @@ const SalesFollowUpsPage: React.FC = () => {
                     const achieved = achievedToday[e.id] || 0;
                     const pctDone = target > 0 ? Math.min(100, Math.round((achieved / target) * 100)) : achieved > 0 ? 100 : 0;
                     return (
-                      <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 odd:bg-slate-50/60 dark:odd:bg-slate-800/30">
+                      <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
                         <td className="py-2 pr-2 font-medium">{e.name}{e.employee_code ? ` (${e.employee_code})` : ''}</td>
                         <td className="py-2 pr-2">
                           <span className="inline-flex items-center gap-1.5">
