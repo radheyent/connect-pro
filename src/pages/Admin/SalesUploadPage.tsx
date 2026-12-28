@@ -641,7 +641,7 @@ const SalesUploadPage: React.FC = () => {
   // area below is replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-2">
         <SalesPageHeader
           title="Upload Sales"
           subtitle="Add a single sale, or upload a month-wise file (.xlsx / .csv)."
@@ -658,7 +658,7 @@ const SalesUploadPage: React.FC = () => {
   // exactly as before (source_file 'manual-entry').
   if (mode === 'single') {
     return (
-      <div className="space-y-3">
+      <div className="space-y-2">
         <SalesPageHeader
           title="Upload Sales"
           subtitle="Add a single sale, or upload a month-wise file (.xlsx / .csv)."
@@ -674,7 +674,7 @@ const SalesUploadPage: React.FC = () => {
   const currentStep = result ? 4 : preview.length > 0 ? 3 : headers.length > 0 ? 2 : 1;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <SalesPageHeader
         title="Upload Sales"
         subtitle="Add a single sale, or upload a month-wise file (.xlsx / .csv) — one month at a time."
@@ -684,15 +684,15 @@ const SalesUploadPage: React.FC = () => {
       <StepIndicator current={currentStep} />
 
       {/* Step 1 — month + sheet + file */}
-      <Card>
-        <CardHeader className="pb-2">
+      <Card className="py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm">
             <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-[11px] font-bold">1</span>
             <FileUp className="h-4 w-4" /> Choose file
             <span className="font-normal text-slate-400">— one month tab at a time</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-4 pt-0 space-y-4">
+        <CardContent className="px-3 pb-3 pt-0 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Month (YYYY-MM) *</label>
@@ -738,14 +738,14 @@ const SalesUploadPage: React.FC = () => {
 
       {/* Step 2 — column mapping */}
       {headers.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
+        <Card className="py-0 gap-0">
+          <CardHeader className="px-3 pt-2.5 pb-1.5">
             <CardTitle className="flex items-center gap-2 text-sm">
               <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-[11px] font-bold">2</span>
               <ListChecks className="h-4 w-4" /> Map columns
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-4 pt-0 space-y-3">
+          <CardContent className="px-3 pb-3 pt-0 space-y-2.5">
             <p className="text-xs text-slate-500 dark:text-slate-400">Each sheet header → one sales field. Columns set to "Ignore" are kept verbatim in the row's <code>raw</code> data, not lost.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {headers.map((h) => (
@@ -770,14 +770,14 @@ const SalesUploadPage: React.FC = () => {
 
       {/* Step 3 — preview */}
       {preview.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
+        <Card className="py-0 gap-0">
+          <CardHeader className="px-3 pt-2.5 pb-1.5">
             <CardTitle className="flex items-center gap-2 text-sm">
               <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-[11px] font-bold">3</span>
               <Eye className="h-4 w-4" /> Preview — first 10 rows
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-4 pt-0 space-y-3">
+          <CardContent className="px-3 pb-3 pt-0 space-y-2.5">
             <div className="relative max-w-sm">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
               <Input
@@ -942,8 +942,8 @@ const SalesUploadPage: React.FC = () => {
 
       {/* Result */}
       {result && (
-        <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
-          <CardContent className="p-4 flex items-center gap-3 text-sm">
+        <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20 py-0 gap-0">
+          <CardContent className="px-3 py-2.5 flex items-center gap-3 text-sm">
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>
               <strong>{result.inserted} inserted</strong>, {result.skipped} skipped

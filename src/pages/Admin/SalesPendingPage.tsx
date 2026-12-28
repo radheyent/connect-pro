@@ -269,7 +269,7 @@ const SalesPendingPage: React.FC = () => {
 
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-3 max-w-3xl">
+      <div className="space-y-2 max-w-3xl">
         <SalesPageHeader
           title="Pending Sales"
           subtitle="Completed leads waiting for admin review before they become sales."
@@ -283,15 +283,15 @@ const SalesPendingPage: React.FC = () => {
   // ── Review view ──────────────────────────────────────────────────
   if (reviewLead) {
     return (
-      <div className="space-y-3 max-w-3xl">
+      <div className="space-y-2 max-w-3xl">
         <SalesPageHeader
           title="Pending Sales"
           subtitle="Review the completed lead, fill the missing details, then approve — the sale lands in Sales as Confirm (or Pending if something is still awaited)."
         />
         <SalesTabs />
 
-        <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
-          <CardContent className="p-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <Card className="border border-slate-200 dark:border-slate-800 shadow-none py-0 gap-0">
+          <CardContent className="px-3 py-2.5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <span className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-slate-400" />
               <strong>{reviewLead.name}</strong> · {reviewLead.phone}
@@ -309,8 +309,8 @@ const SalesPendingPage: React.FC = () => {
         </Card>
 
         {lastSaved ? (
-          <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
-            <CardContent className="p-4 space-y-3 text-sm">
+          <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20 py-0 gap-0">
+            <CardContent className="px-3 py-2.5 space-y-2 text-sm">
               <p className="flex items-center gap-3">
                 <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
                 <span>Saved: <strong>{lastSaved}</strong></span>
@@ -356,7 +356,7 @@ const SalesPendingPage: React.FC = () => {
 
   // ── List view ────────────────────────────────────────────────────
   return (
-    <div className="space-y-3 max-w-4xl">
+    <div className="space-y-2 max-w-4xl">
       <SalesPageHeader
         title="Pending Sales"
         subtitle="Completed leads waiting for admin review — approve one to add it to Sales. Pending sales are confirmed from the Sales tab, never here."
@@ -395,7 +395,7 @@ const SalesPendingPage: React.FC = () => {
       ) : (
         <div className="space-y-1.5">
           {leads.map((lead) => (
-            <Card key={lead.id} className="border border-slate-200 dark:border-slate-800 shadow-none">
+            <Card key={lead.id} className="border border-slate-200 dark:border-slate-800 shadow-none py-0 gap-0">
               <CardContent className="px-3 py-2 flex flex-wrap items-center gap-x-5 gap-y-1">
                 <div className="min-w-[180px] flex-1">
                   <p className="text-[13px] font-medium leading-tight text-slate-800 dark:text-slate-100">{lead.name}</p>

@@ -172,7 +172,7 @@ const SalesFollowUpsPage: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-2">
         <SalesPageHeader
           title="Follow-ups"
           subtitle="Pending follow-ups and daily targets"
@@ -184,7 +184,7 @@ const SalesFollowUpsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <SalesPageHeader
         title="Follow-ups"
         subtitle="Pending follow-ups and daily targets"
@@ -196,14 +196,14 @@ const SalesFollowUpsPage: React.FC = () => {
           first (overdue first, red). "Mark done" sets status to
           Confirm (via final_remarks) and clears the date; "Clear
           date" only removes the date — the sale stays Pending. ── */}
-      <Card>
-        <CardHeader className="pb-2">
+      <Card className="py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
             <BellRing className="h-4 w-4" /> Pending Follow-ups
             <span className="font-normal text-slate-400">({followUps.length} pending — sales with a follow-up date, overdue first)</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-3 pt-0">
+        <CardContent className="px-3 pb-2.5 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Only Pending sales with a follow-up date set (from the Add Sale / Edit form).
             Overdue = follow-up date is before today — shown in red.
@@ -264,14 +264,14 @@ const SalesFollowUpsPage: React.FC = () => {
           Today's target per employee (number + save). Achieved =
           today's Confirm + Pending sales — Cancelled sales do
           NOT count (the rule is written here). ── */}
-      <Card>
-        <CardHeader className="pb-2">
+      <Card className="py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
             <Target className="h-4 w-4" /> Daily Targets — Today ({formatSaleDate(todayLocal())})
             <span className="font-normal text-slate-400">— target vs today's sales</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-3 pt-0">
+        <CardContent className="px-3 pb-2.5 pt-0">
           <p className="text-[11px] text-slate-400 mb-3">
             Achieved = today's Confirm + Pending sales — Cancelled sales don't count.
             Set the target here; employees see their target on the My Sales page.

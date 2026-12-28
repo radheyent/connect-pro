@@ -379,7 +379,7 @@ const SalesDashboardPage: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-2">
         <SalesPageHeader
           title="Sales Dashboard"
           subtitle="All employees · Expense (visit charge) and Credit are always positive — no minus amounts"
@@ -393,7 +393,7 @@ const SalesDashboardPage: React.FC = () => {
   const pct = (n: number) => (summary.count > 0 ? `${Math.round((n / summary.count) * 100)}% of sales` : '—');
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <SalesPageHeader
         title="Sales Dashboard"
         subtitle={`${periodLabel} · All employees · Expense (visit charge) and Credit are always positive — no minus amounts`}
@@ -461,13 +461,13 @@ const SalesDashboardPage: React.FC = () => {
       </div>
 
       {showFilters && (
-        <Card>
-          <CardHeader className="pb-2">
+        <Card className="py-0 gap-0">
+          <CardHeader className="px-3 pt-2.5 pb-1.5">
             <CardTitle className="flex items-center gap-2 text-sm">
               <Filter className="h-4 w-4" /> Filters
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-4 pt-0 space-y-4">
+          <CardContent className="px-3 pb-3 pt-0 space-y-3">
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
