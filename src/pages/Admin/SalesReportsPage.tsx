@@ -12,7 +12,7 @@ import {
   salesTableCls,
 } from '@/components/sales/SalesUi';
 import {
-  currentMonth, monthRange, monthLabel,
+  currentMonth, prevMonth, monthRange, monthLabel,
   useSalesEmployees, useMonthStats, useIncentiveRates, MonthWiseSection,
   fetchPeriodSummary, fetchCollectionGroups,
   type PerEmpRow, type FbGroup,
@@ -120,7 +120,7 @@ const SalesReportsPage: React.FC = () => {
   // replaced by the setup message.
   if (!isSalesConfigured) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-2">
         <SalesPageHeader
           title="Sales Reports"
           subtitle="Employee performance, field boy collection, month-wise sales and incentive rates"
@@ -132,7 +132,7 @@ const SalesReportsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <SalesPageHeader
         title="Sales Reports"
         subtitle="Employee performance, field boy collection, month-wise sales and incentive rates"
@@ -141,27 +141,55 @@ const SalesReportsPage: React.FC = () => {
 
       {/* Period filter — per-employee totals and Field Boy
           Collection follow it; the month-wise summary does not. */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            <div>
+      {/* One line (Ricky, 28 Dec 2026): Month, then the All
+          months checkbox, then From, then To — no stacked
+          fields, no empty space on the right. */}
+      <Card className="py-0 gap-0">
+        <CardContent className="px-3 py-2.5">
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+            {/* One-tap presets — roz ka kaam bina date chune */}
+            <div className="flex items-center gap-1 pb-0.5">
+              {([
+                { label: 'This Month', active: !allMonths && !fromDate && !toDate && month === currentMonth(),
+                  apply: () => { setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate(''); } },
+                { label: 'Last Month', active: !allMonths && !fromDate && !toDate && month === prevMonth(),
+                  apply: () => { setMonth(prevMonth()); setAllMonths(false); setFromDate(''); setToDate(''); } },
+                { label: 'All Months', active: allMonths && !fromDate && !toDate,
+                  apply: () => { setAllMonths(true); setFromDate(''); setToDate(''); } },
+              ]).map((preset) => (
+                <button key={preset.label} type="button" onClick={preset.apply}
+                  className={`h-8 px-2.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${preset.active
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'}`}>
+                  {preset.label}
+                </button>
+              ))}
+              {(fromDate || toDate) && (
+                <button type="button" onClick={() => { setFromDate(''); setToDate(''); }}
+                  className="h-8 px-2.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300">
+                  Clear dates ✕
+                </button>
+              )}
+            </div>
+            <div className="min-w-[160px]">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
               <Input type="month" value={month} disabled={allMonths || !!fromDate || !!toDate}
-                onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} />
-              <label className="flex items-center gap-2 mt-2 text-xs text-slate-600 dark:text-slate-300">
-                <input type="checkbox" checked={allMonths} onChange={(e) => setAllMonths(e.target.checked)} />
-                All months
-              </label>
+                onChange={(e) => { if (e.target.value) setMonth(e.target.value); }}
+                className="h-9 w-[180px] text-[13px]" />
             </div>
-            <div>
+            <label className="flex items-center gap-2 h-9 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap">
+              <input type="checkbox" checked={allMonths} onChange={(e) => setAllMonths(e.target.checked)} />
+              All months
+            </label>
+            <div className="min-w-[150px]">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">From date</label>
-              <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 mt-2 block">To date</label>
-              <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+              <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 w-[170px] text-[13px]" />
             </div>
-            <div className="flex items-end">
-              <p className="text-xs text-slate-400">Showing reports for <span className="font-semibold text-slate-600 dark:text-slate-300">{periodLabel}</span> (Month-wise Sales below covers all months).</p>
+            <div className="min-w-[150px]">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">To date</label>
+              <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 w-[170px] text-[13px]" />
             </div>
+            <p className="ml-auto pb-1 text-[11px] text-slate-400">Showing reports for <span className="font-semibold text-slate-600 dark:text-slate-300">{periodLabel}</span> (Month-wise Sales below covers all months).</p>
           </div>
         </CardContent>
       </Card>
@@ -169,8 +197,8 @@ const SalesReportsPage: React.FC = () => {
       {/* Employee Performance — clean professional report table.
           Columns: status counts first, money (Expense / Credit) last.
           No heavy lines, no striping, one short note only. */}
-      <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
-        <CardHeader className="px-3 pt-3 pb-2">
+      <Card className="border border-slate-200 dark:border-slate-800 shadow-none py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <div className="flex items-center gap-3">
             <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
               <Users className="h-4 w-4 text-slate-500" /> Employee Performance
@@ -182,12 +210,12 @@ const SalesReportsPage: React.FC = () => {
                 placeholder="Search employee / EMP code…"
                 value={perEmpSearch}
                 onChange={(e) => setPerEmpSearch(e.target.value)}
-                className="h-8 w-48 pl-8 text-xs font-normal"
+                className="h-8 w-56 pl-8 text-xs font-normal"
               />
             </span>
           </div>
         </CardHeader>
-        <CardContent className="px-3 pb-3 pt-0">
+        <CardContent className="px-3 pb-2.5 pt-0">
           {perEmpLoading ? (
             <SalesTableSkeleton rows={3} />
           ) : perEmp.length === 0 ? (
@@ -212,9 +240,12 @@ const SalesReportsPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {filteredPerEmp.map((e, i) => (
-                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800/60 last:border-0 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                    <tr key={e.id}
+                      onClick={() => navigate('/admin/sales', { state: { employeeId: e.id, month, allMonths, fromDate, toDate } })}
+                      title="Click — is employee ki sales khulengi"
+                      className="border-b border-slate-100 dark:border-slate-800/60 last:border-0 cursor-pointer hover:bg-blue-50/60 dark:hover:bg-slate-800/30">
                       <td className="py-2.5 px-3 text-xs text-slate-400 tabular-nums">{i + 1}</td>
-                      <td className="py-2.5 px-3 font-medium">{empLabel(e.id)}</td>
+                      <td className="py-2.5 px-3 font-medium text-blue-700 dark:text-blue-400">{empLabel(e.id)}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums">{e.count}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
@@ -228,7 +259,7 @@ const SalesReportsPage: React.FC = () => {
               </table>
             </div>
           )}
-          <p className="text-[11px] text-slate-400 mt-3">Incentive is paid only on Confirm sales.</p>
+          <p className="text-[11px] text-slate-400 mt-1.5">Incentive is paid only on Confirm sales. Employee ke naam par click karne se uski sales khulengi.</p>
         </CardContent>
       </Card>
 
@@ -239,15 +270,15 @@ const SalesReportsPage: React.FC = () => {
           Pending sales; pending amount = that row's expense.
           Row expand karne par pending customers ki list. Upar
           the period filter above also applies here. ── */}
-      <Card>
-        <CardHeader className="pb-2">
+      <Card className="py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
             <Wallet className="h-4 w-4" /> Field Boy Collection
             <span className="font-normal text-slate-400">({periodLabel} — the period filter above also applies here)</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-3 pt-0">
-          <p className="text-[11px] text-slate-400 mb-3">
+        <CardContent className="px-3 pb-2.5 pt-0">
+          <p className="text-[11px] text-slate-400 mb-2">
             Credit pending = sales with Credit 0 and status Confirm or Pending — the pending amount is that sale's Expense (visit charge).
             Click a field boy's row to see the list of pending customers.
           </p>
@@ -309,7 +340,15 @@ const SalesReportsPage: React.FC = () => {
                                     {g.pending.map((p, i) => (
                                       <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
                                         <td className="py-1.5 pr-2 font-medium">{p.customer_name || '—'}</td>
-                                        <td className="py-1.5 pr-2 tabular-nums">{p.customer_phone || '—'}</td>
+                                        <td className="py-1.5 pr-2 tabular-nums">
+                                          {p.customer_phone ? (
+                                            <span className="inline-flex items-center gap-2">
+                                              <a href={`tel:${p.customer_phone}`} className="text-blue-700 dark:text-blue-400 hover:underline" title="Call karo">{p.customer_phone}</a>
+                                              <a href={`https://wa.me/91${p.customer_phone.replace(/\D/g, '').slice(-10)}`} target="_blank" rel="noreferrer"
+                                                className="text-[11px] font-semibold text-green-700 dark:text-green-400 hover:underline" title="WhatsApp karo">WhatsApp</a>
+                                            </span>
+                                          ) : '—'}
+                                        </td>
                                         <td className="py-1.5 pr-2 text-right"><MoneyCell value={p.expense} /></td>
                                         <td className="py-1.5 text-right"><StatusBadge status={p.status} /></td>
                                       </tr>
@@ -347,15 +386,15 @@ const SalesReportsPage: React.FC = () => {
           Confirm sales par milta hai (Confirm × us type ka
           rate) — per-employee table aur month-wise summary
           mein dikhta hai. ── */}
-      <Card>
-        <CardHeader className="pb-2">
+      <Card className="py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
             <IndianRupee className="h-4 w-4" /> Incentive Rates
             <span className="font-normal text-slate-400">— ₹ per Confirm sale</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-3 pt-0">
-          <p className="text-[11px] text-slate-400 mb-3">
+        <CardContent className="px-3 pb-2.5 pt-0">
+          <p className="text-[11px] text-slate-400 mb-2">
             Incentive is paid only on Confirm sales — a Confirm sale × that type's rate.
             No incentive on Cancel / Pending.
           </p>

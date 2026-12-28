@@ -23,6 +23,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import { SalesTabs } from '@/components/sales/SalesUi';
 import {
   applyTheme,
   getInitialTheme,
@@ -363,13 +364,13 @@ const DashboardLayout: React.FC = () => {
     ({ onNavClick }: { onNavClick?: () => void } = {}) => (
       <div className="flex flex-col h-full bg-slate-900 text-white">
         {/* Logo */}
-        <div className="p-6 flex items-center gap-3 border-b border-slate-800">
+        <div className="px-4 py-4 flex items-center gap-3 border-b border-slate-800">
           <img src="/icon.svg" alt="Connect Pro" className="w-10 h-10 rounded-lg object-cover" />
           <span className="text-xl font-bold tracking-tight">Connect Pro</span>
         </div>
 
         {/* Nav links */}
-        <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+        <nav className="sidebar-scroll flex-1 p-3 space-y-1 overflow-y-auto">
           <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3 px-2">
             {profile?.role === 'admin' ? 'Admin Menu' : 'Main Menu'}
           </p>
@@ -543,6 +544,14 @@ const DashboardLayout: React.FC = () => {
             )}
           </div>
 
+          {/* Sales tabs — heading ke saath, beech wali khaali jagah
+              mein (Ricky, 28 Dec 2026). Sirf Sales pages par. */}
+          {location.pathname.startsWith('/admin/sales') && (
+            <div className="mx-3 hidden min-w-0 flex-1 justify-center md:flex">
+              <SalesTabs inHeader />
+            </div>
+          )}
+
           {/* Right side */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Command palette (Ctrl+K) */}
@@ -629,7 +638,7 @@ const DashboardLayout: React.FC = () => {
         <main className={cn(
           // Extra bottom padding on phone only, so page content is never
           // hidden behind the floating bottom navigation pill.
-          'flex-1 overflow-y-auto px-3 pt-3 pb-28 sm:px-6 sm:pt-6 lg:pb-6 transition-colors',
+          'flex-1 overflow-y-auto px-3 pt-3 pb-28 sm:px-4 sm:pt-4 lg:pb-4 transition-colors',
           'bg-slate-50/50',
           'dark:bg-slate-950/70'
         )}>

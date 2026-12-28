@@ -23,13 +23,20 @@ import { MoneyCell, SalesTableSkeleton, salesTableCls } from '@/components/sales
    section. No data logic lives in SalesUi.tsx (look only).
    ───────────────────────────────────────────────────────────── */
 
-export const currentMonth = () => new Date().toISOString().slice(0, 7);
-
-/** Previous calendar month, 'YYYY-MM' (e.g. current Dec 2026 -> '2026-11'). */
-export const prevMonth = () => {
+/** Current month 'YYYY-MM' in LOCAL time (IST). toISOString()
+    is UTC — on the 1st before 5:30 AM IST it still says the
+    previous month. */
+export const currentMonth = () => {
   const d = new Date();
-  d.setMonth(d.getMonth() - 1);
-  return d.toISOString().slice(0, 7);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/** Previous calendar month, 'YYYY-MM' (e.g. current Dec 2026 -> '2026-11').
+    Computed from the month string — setMonth(-1) on the 31st
+    rolls over (31 Mar -> 3 Mar) and gives the wrong month. */
+export const prevMonth = () => {
+  const [y, m] = currentMonth().split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 };
 
 /** 'YYYY-MM' -> 'Nov 2026' (falls back to the raw value). */
@@ -41,9 +48,15 @@ export const monthLabel = (m: string) => {
   }
 };
 
+/** Inclusive [first day, last day] of a 'YYYY-MM' month.
+    BUG FIXED 28 Dec 2026: the old version used
+    new Date(y, m-1, 1).toISOString() — local midnight in IST
+    is the PREVIOUS day in UTC, so December's range came out
+    as 30 Nov to 31 Dec and a 30 Nov sale counted in December. */
 export const monthRange = (month: string): [string, string] => {
   const [y, m] = month.split('-').map(Number);
-  return [new Date(y, m - 1, 1).toISOString().slice(0, 10), new Date(y, m, 1).toISOString().slice(0, 10)];
+  const lastDay = new Date(y, m, 0).getDate();
+  return [`${month}-01`, `${month}-${String(lastDay).padStart(2, '0')}`];
 };
 
 export const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -66,9 +79,12 @@ export interface MonthStat {
   // Total incentive for the month: Confirm sales × their type's rate
   // (sales_incentive_rates). Only Confirm counts — see SALES_SETUP.md §8.5.
   incentive: number;
+  // Top employee of the month — by TOTAL SALES COUNT, never by
+  // expense (Ricky, 28 Dec 2026). Tie on count: more Confirm
+  // sales wins, then name A-Z, so the result is stable.
   topEmployeeId: string;
   topEmployeeName: string; // stored name; render prefers empMap (Calling project) when available
-  topEmployeeExpense: number;
+  topEmployeeSales: number; // that employee's total sales in the month
 }
 
 /** Empty status counts, for months with no rows yet. */
@@ -497,8 +513,9 @@ export const MonthWiseSection: React.FC<{
   const countPct = prevStat.count !== 0 ? (countDiff / prevStat.count) * 100 : null;
   const up = (d: number) => d >= 0;
 
-  const DiffChip: React.FC<{ diff: number; pct: number | null; unit: string }> = ({ diff, pct, unit }) => {
-    const isUp = up(diff);
+  const DiffChip: React.FC<{ diff: number; pct: number | null; unit: string; invert?: boolean }> = ({ diff, pct, unit, invert }) => {
+    // Expense badhna achha nahi hai — invert par up = red, down = green.
+    const isUp = invert ? !up(diff) : up(diff);
     const Icon = isUp ? TrendingUp : TrendingDown;
     return (
       <span className={`inline-flex items-center gap-1 px-1 py-px text-[9px] font-bold rounded-full ${isUp ? 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
@@ -510,14 +527,14 @@ export const MonthWiseSection: React.FC<{
   };
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
+    <Card className="py-0 gap-0">
+      <CardHeader className="px-3 pt-2.5 pb-1.5">
         <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
           <CalendarDays className="h-4 w-4" /> Month-wise Sales
           <span className="font-normal text-slate-400">— current month &amp; previous months · click a month to open the Sales tab filtered to it</span>
         </CardTitle>
       </CardHeader>
-      <CardContent className="p-4 pt-0 space-y-4">
+      <CardContent className="px-3 pb-2.5 pt-0 space-y-2.5">
         {/* Current vs Previous month — same compact 52px chip style as
             SalesStats: fixed height, tight padding, 15px bold value,
             9px uppercase label, subtle border + shadow. */}
@@ -526,21 +543,21 @@ export const MonthWiseSection: React.FC<{
             <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Current month · {monthLabel(curStat.month)}
             </p>
-            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
-            <p className="truncate text-[9px] leading-tight text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
+            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">{curStat.count} sales · {curStat.confirm} confirm</p>
+            <p className="truncate text-[9px] leading-tight text-slate-400">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit · {curStat.pending} pending</p>
           </div>
           <div className="flex h-[52px] flex-col justify-center rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 shadow-sm">
             <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Previous month · {monthLabel(prevStat.month)}
             </p>
-            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
-            <p className="truncate text-[9px] leading-tight text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
+            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">{prevStat.count} sales · {prevStat.confirm} confirm</p>
+            <p className="truncate text-[9px] leading-tight text-slate-400">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit · {prevStat.pending} pending</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
           <span className="font-semibold text-slate-600 dark:text-slate-300">vs last month:</span>
           <span>Expense</span>
-          <DiffChip diff={expDiff} pct={expPct} unit="₹" />
+          <DiffChip diff={expDiff} pct={expPct} unit="₹" invert />
           <span>Credit</span>
           <DiffChip diff={credDiff} pct={credPct} unit="₹" />
           <span>Sales</span>
@@ -568,7 +585,7 @@ export const MonthWiseSection: React.FC<{
                   <th className="py-2 pr-2 text-right">Cancel</th>
                   <th className="py-2 pr-2 text-right">Pending</th>
                   <th className="py-2 pr-2 text-right">Incentive</th>
-                  <th className="py-2 text-right">Top Employee</th>
+                  <th className="py-2 text-right" title="Top employee by total sales count in the month">Top Employee</th>
                 </tr>
               </thead>
               <tbody>
@@ -601,7 +618,7 @@ export const MonthWiseSection: React.FC<{
                           <span className="font-medium">{empName(s.topEmployeeId, s.topEmployeeName)}</span>
                         ) : '—'}
                         {s.topEmployeeId ? (
-                          <span className="block text-xs text-slate-400"><MoneyCell value={s.topEmployeeExpense} /></span>
+                          <span className="block text-xs text-slate-400 tabular-nums">{s.topEmployeeSales} sales</span>
                         ) : null}
                       </td>
                     </tr>
@@ -623,6 +640,54 @@ export const MonthWiseSection: React.FC<{
    required; the UI works on any existing setup. Returns the
    stats plus the current- and previous-month rows for the
    comparison strip. */
+
+/** Top employee per month by TOTAL SALES COUNT (tie: more
+    Confirm, then name A-Z). Light columns only, batched.
+    Used to override the old sales_month_summary RPC, whose top
+    employee was by expense; stops being called once the
+    updated sales-aggregates.sql (top_employee_sales) is run. */
+async function fetchTopEmployeeByMonth(): Promise<Map<string, { id: string; name: string; sales: number }>> {
+  const byMonth = new Map<string, Map<string, { name: string; count: number; confirm: number }>>();
+  let from = 0;
+  for (;;) {
+    const { data, error } = await supabaseSales
+      .from('sales_records')
+      .select('month,employee_id,employee_name,final_remarks,remarks')
+      .order('month', { ascending: false })
+      .range(from, from + 999);
+    if (error) throw error;
+    const batch = (data || []) as Array<{
+      month: string | null; employee_id: string; employee_name: string | null;
+      final_remarks: string | null; remarks: string | null;
+    }>;
+    for (const r of batch) {
+      if (!r.month || !r.employee_id) continue;
+      let byEmp = byMonth.get(r.month);
+      if (!byEmp) { byEmp = new Map(); byMonth.set(r.month, byEmp); }
+      const cur = byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', count: 0, confirm: 0 };
+      cur.count += 1;
+      if (deriveSaleStatus(r.final_remarks, r.remarks) === 'Confirm') cur.confirm += 1;
+      if (r.employee_name) cur.name = r.employee_name;
+      byEmp.set(r.employee_id, cur);
+    }
+    if (batch.length < 1000) break;
+    from += 1000;
+  }
+  const tops = new Map<string, { id: string; name: string; sales: number }>();
+  byMonth.forEach((byEmp, month) => {
+    let top = { id: '', name: '', count: 0, confirm: -1 };
+    byEmp.forEach((v, id) => {
+      if (v.count > top.count
+        || (v.count === top.count && v.confirm > top.confirm)
+        || (v.count === top.count && v.confirm === top.confirm && v.name.localeCompare(top.name) < 0)) {
+        top = { id, name: v.name, count: v.count, confirm: v.confirm };
+      }
+    });
+    if (top.id) tops.set(month, { id: top.id, name: top.name, sales: top.count });
+  });
+  return tops;
+}
+
 export function useMonthStats() {
   const [monthStats, setMonthStats] = useState<MonthStat[]>([]);
   const [monthStatsLoading, setMonthStatsLoading] = useState(true);
@@ -639,19 +704,34 @@ export function useMonthStats() {
         mnp: number | string; new_count: number | string; p2p: number | string;
         confirm: number | string; cancel: number | string; pending: number | string;
         incentive: number | string; top_employee_id: string | null;
-        top_employee_name: string | null; top_employee_expense: number | string;
+        top_employee_name: string | null;
+        // New SQL returns top_employee_sales (count); the old SQL
+        // returned top_employee_expense — its top employee was by
+        // EXPENSE, which Ricky rejected (28 Dec 2026), so that
+        // field is never used for the top employee any more.
+        top_employee_sales?: number | string | null;
+        top_employee_expense?: number | string | null;
       }>>('sales_month_summary', {});
       if (rpcStats) {
-        const num = (v: number | string) => Number(v) || 0;
-        setMonthStats(rpcStats.map((s) => ({
-          month: s.month, count: num(s.count), expense: num(s.expense), credit: num(s.credit),
-          mnp: num(s.mnp), newCount: num(s.new_count), p2p: num(s.p2p),
-          confirm: num(s.confirm), cancel: num(s.cancel), pending: num(s.pending),
-          incentive: num(s.incentive),
-          topEmployeeId: s.top_employee_id || '',
-          topEmployeeName: s.top_employee_name || '',
-          topEmployeeExpense: num(s.top_employee_expense),
-        })));
+        const num = (v: number | string | null | undefined) => Number(v) || 0;
+        const rpcHasSalesTop = rpcStats.some((s) => s.top_employee_sales !== null && s.top_employee_sales !== undefined);
+        // Old RPC still installed: recompute the top employee by
+        // sales count from light rows (month + employee only) and
+        // override. Once the updated sales-aggregates.sql is run,
+        // the RPC returns the count itself and this fetch stops.
+        const tops = rpcHasSalesTop ? null : await fetchTopEmployeeByMonth().catch(() => null);
+        setMonthStats(rpcStats.map((s) => {
+          const top = tops?.get(s.month);
+          return {
+            month: s.month, count: num(s.count), expense: num(s.expense), credit: num(s.credit),
+            mnp: num(s.mnp), newCount: num(s.new_count), p2p: num(s.p2p),
+            confirm: num(s.confirm), cancel: num(s.cancel), pending: num(s.pending),
+            incentive: num(s.incentive),
+            topEmployeeId: rpcHasSalesTop ? (s.top_employee_id || '') : (top?.id || ''),
+            topEmployeeName: rpcHasSalesTop ? (s.top_employee_name || '') : (top?.name || ''),
+            topEmployeeSales: rpcHasSalesTop ? num(s.top_employee_sales) : (top?.sales || 0),
+          };
+        }));
         return;
       }
       // Incentive rates first — the month-wise Incentive column is
@@ -659,7 +739,7 @@ export function useMonthStats() {
       const { data: rateRows } = await supabaseSales.from('sales_incentive_rates').select('activation_type,rate');
       const rateMap: Record<string, number> = {};
       (rateRows || []).forEach((r: any) => { rateMap[r.activation_type] = Number(r.rate) || 0; });
-      interface Agg extends MonthStat { byEmp: Map<string, { name: string; expense: number }> }
+      interface Agg extends MonthStat { byEmp: Map<string, { name: string; count: number; confirm: number }> }
       const byMonth = new Map<string, Agg>();
       let from = 0;
       for (;;) {
@@ -681,7 +761,7 @@ export function useMonthStats() {
           if (!m) continue;
           let s = byMonth.get(m);
           if (!s) {
-            s = { month: m, count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0, byEmp: new Map() };
+            s = { month: m, count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0, ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeSales: 0, byEmp: new Map() };
             byMonth.set(m, s);
           }
           s.count += 1;
@@ -698,8 +778,9 @@ export function useMonthStats() {
           }
           else if (st === 'Cancel') s.cancel += 1;
           else s.pending += 1;
-          const cur = s.byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', expense: 0 };
-          cur.expense += Number(r.expense) || 0;
+          const cur = s.byEmp.get(r.employee_id) || { name: r.employee_name || 'Unknown', count: 0, confirm: 0 };
+          cur.count += 1;
+          if (st === 'Confirm') cur.confirm += 1;
           if (r.employee_name) cur.name = r.employee_name;
           s.byEmp.set(r.employee_id, cur);
         }
@@ -707,15 +788,21 @@ export function useMonthStats() {
         from += 1000;
       }
       const stats: MonthStat[] = [...byMonth.values()].map((s) => {
-        let top = { id: '', name: '', expense: -Infinity };
-        s.byEmp.forEach((v, id) => { if (v.expense > top.expense) top = { id, name: v.name, expense: v.expense }; });
+        let top = { id: '', name: '', count: 0, confirm: -1 };
+        s.byEmp.forEach((v, id) => {
+          if (v.count > top.count
+            || (v.count === top.count && v.confirm > top.confirm)
+            || (v.count === top.count && v.confirm === top.confirm && v.name.localeCompare(top.name) < 0)) {
+            top = { id, name: v.name, count: v.count, confirm: v.confirm };
+          }
+        });
         return {
           month: s.month, count: s.count, expense: s.expense, credit: s.credit, mnp: s.mnp,
           newCount: s.newCount, p2p: s.p2p,
           confirm: s.confirm, cancel: s.cancel, pending: s.pending,
           incentive: s.incentive,
           topEmployeeId: top.id,
-          topEmployeeName: top.name, topEmployeeExpense: top.expense === -Infinity ? 0 : top.expense,
+          topEmployeeName: top.name, topEmployeeSales: top.count,
         };
       }).sort((a, b) => b.month.localeCompare(a.month)); // newest month first
       setMonthStats(stats);
@@ -730,7 +817,7 @@ export function useMonthStats() {
 
   const emptyMonth = (m: string): MonthStat => ({
     month: m, count: 0, expense: 0, credit: 0, mnp: 0, newCount: 0, p2p: 0,
-    ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeExpense: 0,
+    ...emptyStatus, incentive: 0, topEmployeeId: '', topEmployeeName: '', topEmployeeSales: 0,
   });
   const curMonthStat = useMemo(
     () => monthStats.find((s) => s.month === currentMonth()) || emptyMonth(currentMonth()),

@@ -221,9 +221,12 @@ const SalesRecordForm: React.FC<Props> = ({
 
   // Keep the select in sync with the initial Closed By (edit mode):
   // a known option selects it, any other saved name selects "Other".
-  const closedByValue = closedBySel || (initial?.closed_by
-    ? (closedByOptions.includes(initial.closed_by) ? initial.closed_by : '__other__')
-    : '');
+  // '__none__' = user ne chip dobara tap karke selection hataya
+  // (edit mode mein initial value par wapas nahi girna chahiye).
+  const closedByValue = closedBySel === '__none__' ? ''
+    : closedBySel || (initial?.closed_by
+      ? (closedByOptions.includes(initial.closed_by) ? initial.closed_by : '__other__')
+      : '');
   const effectiveClosedBy = closedByValue === '__other__'
     ? (closedByOther || initial?.closed_by || '')
     : closedByValue;
@@ -314,6 +317,15 @@ const SalesRecordForm: React.FC<Props> = ({
   const inputCls = 'h-9 text-[13px]';
   const helpCls = 'text-[11px] text-slate-400 mt-1';
   const req = <span className="text-red-500"> *</span>;
+  // One-tap chip — dropdown kholne ke bajaye seedha tap.
+  const chip = (active: boolean, onClick: () => void, label: string) => (
+    <button key={label} type="button" onClick={onClick} aria-pressed={active}
+      className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${active
+        ? 'bg-blue-600 text-white'
+        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'}`}>
+      {label}
+    </button>
+  );
   const sectionHead = (n: number, title: string) => (
     <div className="flex items-center gap-2">
       <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-blue-600 text-white text-[10px] font-bold shrink-0">{n}</span>
@@ -323,13 +335,13 @@ const SalesRecordForm: React.FC<Props> = ({
   );
 
   return (
-    <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
+    <Card className="border border-slate-200 dark:border-slate-800 shadow-none py-0 gap-0">
       {cardTitle ? (
-        <CardHeader className="px-4 pt-4 pb-1">
+        <CardHeader className="px-4 pt-3 pb-0">
           <CardTitle className="text-[15px] font-semibold">{cardTitle}</CardTitle>
         </CardHeader>
       ) : null}
-      <CardContent className="px-4 pb-4 pt-3 space-y-5">
+      <CardContent className="px-4 pb-3 pt-2 space-y-4">
 
         {/* 1 ── Sale Details */}
         <div className="space-y-3">
@@ -337,19 +349,17 @@ const SalesRecordForm: React.FC<Props> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className={labelCls}>Date{req}</label>
-              <Input type="date" value={saleDate} max={todayLocal()} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className={inputCls} />
+              <div className="flex items-center gap-1.5">
+                <Input type="date" value={saleDate} max={todayLocal()} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className={`${inputCls} flex-1`} />
+                {chip(saleDate === todayLocal(), () => setSaleDate(todayLocal()), 'Today')}
+              </div>
               <p className={helpCls}>Future dates are not allowed.</p>
             </div>
             <div>
               <label className={labelCls}>Activation Type{req}</label>
-              <Select value={activationType} onValueChange={setActivationType}>
-                <SelectTrigger className="w-full h-9 text-[13px]"><SelectValue placeholder="Select — MNP / New / P2P" /></SelectTrigger>
-                <SelectContent>
-                  {ACTIVATION_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="flex items-center gap-1.5 h-9">
+                {ACTIVATION_TYPES.map((t) => chip(activationType === t, () => setActivationType(t), t))}
+              </div>
               <p className={helpCls}>P2P = prepaid to postpaid.</p>
             </div>
             <div>
@@ -374,22 +384,17 @@ const SalesRecordForm: React.FC<Props> = ({
             </div>
             <div>
               <label className={labelCls}>Closed By (field boy)</label>
-              <Select
-                value={closedByValue}
-                onValueChange={(v) => {
-                  setClosedBySel(v);
-                  if (v === '__other__') setClosedByOther(initial?.closed_by && !closedByOptions.includes(initial.closed_by) ? initial.closed_by : '');
-                  else { setClosedBy(v); setClosedByOther(''); }
-                }}
-              >
-                <SelectTrigger className="w-full h-9 text-[13px]"><SelectValue placeholder="Select a field boy (optional)" /></SelectTrigger>
-                <SelectContent>
-                  {closedByOptions.map((n) => (
-                    <SelectItem key={n} value={n}>{n}</SelectItem>
-                  ))}
-                  <SelectItem value="__other__">Other (type below)</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {closedByOptions.map((n) => chip(closedByValue === n, () => {
+                  // Dobara tap = selection hata do (optional hai).
+                  if (closedByValue === n) { setClosedBySel('__none__'); setClosedBy(''); }
+                  else { setClosedBySel(n); setClosedBy(n); setClosedByOther(''); }
+                }, n))}
+                {chip(closedByValue === '__other__', () => {
+                  setClosedBySel('__other__');
+                  setClosedByOther(initial?.closed_by && !closedByOptions.includes(initial.closed_by) ? initial.closed_by : '');
+                }, 'Other')}
+              </div>
               {closedByValue === '__other__' ? (
                 <Input
                   className="mt-2 h-9 text-[13px]"
@@ -476,6 +481,9 @@ const SalesRecordForm: React.FC<Props> = ({
                 onChange={(e) => setExpense(e.target.value)}
                 className={`${inputCls} tabular-nums`}
               />
+              <div className="flex items-center gap-1.5 mt-1.5">
+                {[0, 100, 200].map((v) => chip(expense === String(v) || (v === 0 && expense === ''), () => setExpense(v === 0 ? '' : String(v)), `₹${v}`))}
+              </div>
               <p className={helpCls}>Visit charge — no charge hai to 0 / blank.</p>
             </div>
             <div>
@@ -489,6 +497,9 @@ const SalesRecordForm: React.FC<Props> = ({
                 onChange={(e) => setCredit(e.target.value)}
                 className={`${inputCls} tabular-nums`}
               />
+              <div className="flex items-center gap-1.5 mt-1.5">
+                {[0, 100, 200, 500].map((v) => chip(credit === String(v) || (v === 0 && credit === ''), () => setCredit(v === 0 ? '' : String(v)), `₹${v}`))}
+              </div>
               <p className={helpCls}>Customer se collected amount — nahi mila to 0 / blank.</p>
             </div>
           </div>
@@ -503,7 +514,11 @@ const SalesRecordForm: React.FC<Props> = ({
               <Input placeholder="e.g. SD 200 Paytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} className={inputCls} />
             </div>
             <div>
-              <label className={labelCls}>Final Remarks</label>
+              <label className={labelCls}>Final Remarks — Status</label>
+              <div className="flex items-center gap-1.5 mb-1.5">
+                {(['Confirm', 'Pending', 'Cancel'] as const).map((st) =>
+                  chip(derivedStatus === st, () => setFinalRemarks(st), st))}
+              </div>
               <Input placeholder="Blank = Confirm, or type Pending / Cancel" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} className={inputCls} />
               <p className={helpCls}>Sale ka status yahin se banta hai — Confirm / Pending / Cancel.</p>
             </div>

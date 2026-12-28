@@ -118,7 +118,9 @@ export const LiveTab: React.FC<{
                             <p className="text-xs text-muted-foreground">{e.employee_code || '—'}{e.designation ? ` · ${e.designation}` : ''}</p>
                           </TableCell>
                           <TableCell>
-                            {r ? <><StatusBadge status={r.status} /><FlagBadges late={late.get(r.id)} weekoff={weekoff.get(r.id)} /></> : (
+                            {r ? (r.source === 'leave-pending'
+                              ? <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300" title={r.remarks || 'Leave applied — admin approval pending'}>Leave Pending</span>
+                              : <><StatusBadge status={r.status} /><FlagBadges late={late.get(r.id)} weekoff={weekoff.get(r.id)} /></>) : (
                               <span className="inline-flex rounded-full border border-dashed px-2.5 py-0.5 text-xs text-muted-foreground">Not marked</span>
                             )}
                           </TableCell>
