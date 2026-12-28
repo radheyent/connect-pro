@@ -57,5 +57,5 @@ export interface BulkLine {
   remarks: string;
 }
 
-export type Tab = 'live' | 'mark' | 'review' | 'records' | 'summary' | 'rules';
+export type Tab = 'live' | 'leave' | 'mark' | 'review' | 'records' | 'summary' | 'rules';
 
