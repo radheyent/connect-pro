@@ -12,7 +12,7 @@ import {
   salesTableCls,
 } from '@/components/sales/SalesUi';
 import {
-  currentMonth, monthRange, monthLabel,
+  currentMonth, prevMonth, monthRange, monthLabel,
   useSalesEmployees, useMonthStats, useIncentiveRates, MonthWiseSection,
   fetchPeriodSummary, fetchCollectionGroups,
   type PerEmpRow, type FbGroup,
@@ -147,6 +147,30 @@ const SalesReportsPage: React.FC = () => {
       <Card className="py-0 gap-0">
         <CardContent className="px-3 py-2.5">
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+            {/* One-tap presets — roz ka kaam bina date chune */}
+            <div className="flex items-center gap-1 pb-0.5">
+              {([
+                { label: 'This Month', active: !allMonths && !fromDate && !toDate && month === currentMonth(),
+                  apply: () => { setMonth(currentMonth()); setAllMonths(false); setFromDate(''); setToDate(''); } },
+                { label: 'Last Month', active: !allMonths && !fromDate && !toDate && month === prevMonth(),
+                  apply: () => { setMonth(prevMonth()); setAllMonths(false); setFromDate(''); setToDate(''); } },
+                { label: 'All Months', active: allMonths && !fromDate && !toDate,
+                  apply: () => { setAllMonths(true); setFromDate(''); setToDate(''); } },
+              ]).map((preset) => (
+                <button key={preset.label} type="button" onClick={preset.apply}
+                  className={`h-8 px-2.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${preset.active
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'}`}>
+                  {preset.label}
+                </button>
+              ))}
+              {(fromDate || toDate) && (
+                <button type="button" onClick={() => { setFromDate(''); setToDate(''); }}
+                  className="h-8 px-2.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300">
+                  Clear dates ✕
+                </button>
+              )}
+            </div>
             <div className="min-w-[160px]">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
               <Input type="month" value={month} disabled={allMonths || !!fromDate || !!toDate}
@@ -186,7 +210,7 @@ const SalesReportsPage: React.FC = () => {
                 placeholder="Search employee / EMP code…"
                 value={perEmpSearch}
                 onChange={(e) => setPerEmpSearch(e.target.value)}
-                className="h-8 w-48 pl-8 text-xs font-normal"
+                className="h-8 w-56 pl-8 text-xs font-normal"
               />
             </span>
           </div>
@@ -216,9 +240,12 @@ const SalesReportsPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {filteredPerEmp.map((e, i) => (
-                    <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800/60 last:border-0 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                    <tr key={e.id}
+                      onClick={() => navigate('/admin/sales', { state: { employeeId: e.id, month, allMonths, fromDate, toDate } })}
+                      title="Click — is employee ki sales khulengi"
+                      className="border-b border-slate-100 dark:border-slate-800/60 last:border-0 cursor-pointer hover:bg-blue-50/60 dark:hover:bg-slate-800/30">
                       <td className="py-2.5 px-3 text-xs text-slate-400 tabular-nums">{i + 1}</td>
-                      <td className="py-2.5 px-3 font-medium">{empLabel(e.id)}</td>
+                      <td className="py-2.5 px-3 font-medium text-blue-700 dark:text-blue-400">{empLabel(e.id)}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums">{e.count}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-green-700 dark:text-green-400 font-semibold">{e.confirm}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-orange-700 dark:text-orange-400 font-semibold">{e.cancel}</td>
@@ -232,7 +259,7 @@ const SalesReportsPage: React.FC = () => {
               </table>
             </div>
           )}
-          <p className="text-[11px] text-slate-400 mt-1.5">Incentive is paid only on Confirm sales.</p>
+          <p className="text-[11px] text-slate-400 mt-1.5">Incentive is paid only on Confirm sales. Employee ke naam par click karne se uski sales khulengi.</p>
         </CardContent>
       </Card>
 
@@ -313,7 +340,15 @@ const SalesReportsPage: React.FC = () => {
                                     {g.pending.map((p, i) => (
                                       <tr key={i} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
                                         <td className="py-1.5 pr-2 font-medium">{p.customer_name || '—'}</td>
-                                        <td className="py-1.5 pr-2 tabular-nums">{p.customer_phone || '—'}</td>
+                                        <td className="py-1.5 pr-2 tabular-nums">
+                                          {p.customer_phone ? (
+                                            <span className="inline-flex items-center gap-2">
+                                              <a href={`tel:${p.customer_phone}`} className="text-blue-700 dark:text-blue-400 hover:underline" title="Call karo">{p.customer_phone}</a>
+                                              <a href={`https://wa.me/91${p.customer_phone.replace(/\D/g, '').slice(-10)}`} target="_blank" rel="noreferrer"
+                                                className="text-[11px] font-semibold text-green-700 dark:text-green-400 hover:underline" title="WhatsApp karo">WhatsApp</a>
+                                            </span>
+                                          ) : '—'}
+                                        </td>
                                         <td className="py-1.5 pr-2 text-right"><MoneyCell value={p.expense} /></td>
                                         <td className="py-1.5 text-right"><StatusBadge status={p.status} /></td>
                                       </tr>

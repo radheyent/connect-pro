@@ -23,13 +23,20 @@ import { MoneyCell, SalesTableSkeleton, salesTableCls } from '@/components/sales
    section. No data logic lives in SalesUi.tsx (look only).
    ───────────────────────────────────────────────────────────── */
 
-export const currentMonth = () => new Date().toISOString().slice(0, 7);
-
-/** Previous calendar month, 'YYYY-MM' (e.g. current Dec 2026 -> '2026-11'). */
-export const prevMonth = () => {
+/** Current month 'YYYY-MM' in LOCAL time (IST). toISOString()
+    is UTC — on the 1st before 5:30 AM IST it still says the
+    previous month. */
+export const currentMonth = () => {
   const d = new Date();
-  d.setMonth(d.getMonth() - 1);
-  return d.toISOString().slice(0, 7);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/** Previous calendar month, 'YYYY-MM' (e.g. current Dec 2026 -> '2026-11').
+    Computed from the month string — setMonth(-1) on the 31st
+    rolls over (31 Mar -> 3 Mar) and gives the wrong month. */
+export const prevMonth = () => {
+  const [y, m] = currentMonth().split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 };
 
 /** 'YYYY-MM' -> 'Nov 2026' (falls back to the raw value). */
@@ -41,9 +48,15 @@ export const monthLabel = (m: string) => {
   }
 };
 
+/** Inclusive [first day, last day] of a 'YYYY-MM' month.
+    BUG FIXED 28 Dec 2026: the old version used
+    new Date(y, m-1, 1).toISOString() — local midnight in IST
+    is the PREVIOUS day in UTC, so December's range came out
+    as 30 Nov to 31 Dec and a 30 Nov sale counted in December. */
 export const monthRange = (month: string): [string, string] => {
   const [y, m] = month.split('-').map(Number);
-  return [new Date(y, m - 1, 1).toISOString().slice(0, 10), new Date(y, m, 1).toISOString().slice(0, 10)];
+  const lastDay = new Date(y, m, 0).getDate();
+  return [`${month}-01`, `${month}-${String(lastDay).padStart(2, '0')}`];
 };
 
 export const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -500,8 +513,9 @@ export const MonthWiseSection: React.FC<{
   const countPct = prevStat.count !== 0 ? (countDiff / prevStat.count) * 100 : null;
   const up = (d: number) => d >= 0;
 
-  const DiffChip: React.FC<{ diff: number; pct: number | null; unit: string }> = ({ diff, pct, unit }) => {
-    const isUp = up(diff);
+  const DiffChip: React.FC<{ diff: number; pct: number | null; unit: string; invert?: boolean }> = ({ diff, pct, unit, invert }) => {
+    // Expense badhna achha nahi hai — invert par up = red, down = green.
+    const isUp = invert ? !up(diff) : up(diff);
     const Icon = isUp ? TrendingUp : TrendingDown;
     return (
       <span className={`inline-flex items-center gap-1 px-1 py-px text-[9px] font-bold rounded-full ${isUp ? 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
@@ -529,21 +543,21 @@ export const MonthWiseSection: React.FC<{
             <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Current month · {monthLabel(curStat.month)}
             </p>
-            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit</p>
-            <p className="truncate text-[9px] leading-tight text-slate-400">{curStat.count} sales · {curStat.confirm} confirm · {curStat.pending} pending</p>
+            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">{curStat.count} sales · {curStat.confirm} confirm</p>
+            <p className="truncate text-[9px] leading-tight text-slate-400">₹{curStat.expense.toFixed(0)} expense · ₹{curStat.credit.toFixed(0)} credit · {curStat.pending} pending</p>
           </div>
           <div className="flex h-[52px] flex-col justify-center rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 shadow-sm">
             <p className="truncate text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Previous month · {monthLabel(prevStat.month)}
             </p>
-            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit</p>
-            <p className="truncate text-[9px] leading-tight text-slate-400">{prevStat.count} sales · {prevStat.confirm} confirm · {prevStat.pending} pending</p>
+            <p className="truncate text-[15px] leading-tight font-bold tabular-nums dark:text-white">{prevStat.count} sales · {prevStat.confirm} confirm</p>
+            <p className="truncate text-[9px] leading-tight text-slate-400">₹{prevStat.expense.toFixed(0)} expense · ₹{prevStat.credit.toFixed(0)} credit · {prevStat.pending} pending</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
           <span className="font-semibold text-slate-600 dark:text-slate-300">vs last month:</span>
           <span>Expense</span>
-          <DiffChip diff={expDiff} pct={expPct} unit="₹" />
+          <DiffChip diff={expDiff} pct={expPct} unit="₹" invert />
           <span>Credit</span>
           <DiffChip diff={credDiff} pct={credPct} unit="₹" />
           <span>Sales</span>

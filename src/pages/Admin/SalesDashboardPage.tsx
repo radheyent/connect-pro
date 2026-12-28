@@ -80,14 +80,24 @@ const SalesDashboardPage: React.FC = () => {
   const [selectMode, setSelectMode] = useState(false);
   const { employees, empLabel } = useSalesEmployees();
 
-  // Opened from the Reports tab (click a month row) — apply that month.
+  // Opened from the Reports tab — month row click passes the
+  // month; Employee Performance row click passes the employee
+  // plus the report's period, so usi employee ki sales khulti
+  // hain, dobara filter nahi lagana padta.
   const location = useLocation();
   useEffect(() => {
-    const m = (location.state as { month?: string } | null)?.month;
-    if (m && /^\d{4}-\d{2}$/.test(m)) {
-      setMonth(m); setAllMonths(false); setFromDate(''); setToDate(''); setPage(1);
-    }
-    // Only on mount — the Reports tab navigates here with a month.
+    const st = location.state as {
+      month?: string; employeeId?: string;
+      allMonths?: boolean; fromDate?: string; toDate?: string;
+    } | null;
+    if (!st) return;
+    if (st.month && /^\d{4}-\d{2}$/.test(st.month)) setMonth(st.month);
+    setAllMonths(!!st.allMonths);
+    setFromDate(st.fromDate || '');
+    setToDate(st.toDate || '');
+    if (st.employeeId) { setEmpFilter(st.employeeId); setShowFilters(true); }
+    setPage(1);
+    // Only on mount — the Reports tab navigates here with state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [loading, setLoading] = useState(true);
@@ -115,6 +125,18 @@ const SalesDashboardPage: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   // Search inside the long Employee filter dropdown (name / EMP code).
   const [empFilterSearch, setEmpFilterSearch] = useState('');
+
+  // Live search: type karte hi (400ms rukne par) results —
+  // Search button / Enter dabana zaroori nahi.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch((prev) => {
+        if (prev !== searchInput) setPage(1);
+        return searchInput;
+      });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
   const range = useMemo((): [string, string] | null => {
     if (fromDate || toDate) {
@@ -654,7 +676,8 @@ const SalesDashboardPage: React.FC = () => {
                     <td className="px-2.5 py-1.5">
                       <span className="block truncate font-medium leading-tight text-slate-800 dark:text-slate-100">{r.customer_name || '—'}</span>
                       {r.customer_phone ? (
-                        <span className="block text-[10.5px] leading-tight text-slate-400 tabular-nums">{r.customer_phone}</span>
+                        <a href={`tel:${r.customer_phone}`} title="Call karo"
+                          className="block text-[10.5px] leading-tight text-slate-400 hover:text-blue-700 hover:underline tabular-nums">{r.customer_phone}</a>
                       ) : null}
                     </td>
                     <td className="px-2.5 py-1.5"><ActivationBadge type={r.activation_type} /></td>
