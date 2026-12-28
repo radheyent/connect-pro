@@ -38,7 +38,6 @@ const AnnouncementsPage   = React.lazy(() => import('./pages/AnnouncementsPage')
 const MyConveyancePage    = React.lazy(() => import('./pages/FieldBoy/MyConveyancePage'));
 const SalesDashboardPage  = React.lazy(() => import('./pages/Admin/SalesDashboardPage'));
 const SalesUploadPage     = React.lazy(() => import('./pages/Admin/SalesUploadPage'));
-const SalesEntryPage      = React.lazy(() => import('./pages/Admin/SalesEntryPage'));
 const SalesReportsPage    = React.lazy(() => import('./pages/Admin/SalesReportsPage'));
 const SalesFollowUpsPage  = React.lazy(() => import('./pages/Admin/SalesFollowUpsPage'));
 const SalesPendingPage    = React.lazy(() => import('./pages/Admin/SalesPendingPage'));
@@ -190,7 +189,7 @@ function App() {
                 <Route path="sales" element={withSuspense(<SalesDashboardPage />)} />
                 <Route path="sales/pending" element={withSuspense(<SalesPendingPage />)} />
                 <Route path="sales/upload" element={withSuspense(<SalesUploadPage />)} />
-                <Route path="sales/entry" element={withSuspense(<SalesEntryPage />)} />
+                <Route path="sales/entry" element={<Navigate to="/admin/sales/upload?mode=single" replace />} />
                 <Route path="sales/reports" element={withSuspense(<SalesReportsPage />)} />
                 <Route path="sales/follow-ups" element={withSuspense(<SalesFollowUpsPage />)} />
               </Route>

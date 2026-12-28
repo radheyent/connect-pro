@@ -8,7 +8,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { ACTIVATION_TYPES, deriveSaleStatus, supabaseSales, todayLocal } from '@/lib/supabaseSales';
 
 /* ─────────────────────────────────────────────────────────────
-   Shared sales-record form — used by Add Sale (SalesEntryPage)
+   Shared sales-record form — used by Add Single Sale
+   (SalesEntryPage, inside the Upload Sales tab)
    and by the Edit dialog in SalesDashboardPage.
    File: src/components/sales/SalesRecordForm.tsx
 
@@ -303,201 +304,235 @@ const SalesRecordForm: React.FC<Props> = ({
     });
   };
 
+  // Clean, sectioned layout (Ricky, 28 Dec 2026 — the old flat
+  // form looked messy): 1 Sale Details, 2 Customer Details,
+  // 3 Amount, 4 Remarks & Follow-up. Same fields, same
+  // validation, same duplicate rule — only the arrangement and
+  // spacing changed. The duplicate warning sits full-width
+  // under the customer fields so it is easy to read.
+  const labelCls = 'text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block';
+  const inputCls = 'h-9 text-[13px]';
+  const helpCls = 'text-[11px] text-slate-400 mt-1';
+  const req = <span className="text-red-500"> *</span>;
+  const sectionHead = (n: number, title: string) => (
+    <div className="flex items-center gap-2">
+      <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-blue-600 text-white text-[10px] font-bold shrink-0">{n}</span>
+      <p className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">{title}</p>
+      <span className="flex-1 border-t border-slate-100 dark:border-slate-800" />
+    </div>
+  );
+
   return (
     <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
       {cardTitle ? (
-        <CardHeader className="px-4 pt-4 pb-3">
+        <CardHeader className="px-4 pt-4 pb-1">
           <CardTitle className="text-[15px] font-semibold">{cardTitle}</CardTitle>
         </CardHeader>
       ) : null}
-      <CardContent className="px-4 pb-4 pt-0 space-y-4">
-        {/* Date + Employee */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Date *</label>
-            <Input type="date" value={saleDate} max={todayLocal()} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className="text-sm" />
-            <p className="text-[11px] text-slate-400 mt-1">Future dates are not allowed.</p>
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Employee *</label>
-            <Input
-              placeholder="Search employee — name or EMP code…"
-              value={empSearch}
-              onChange={(e) => setEmpSearch(e.target.value)}
-              className="text-sm mb-1.5"
-            />
-            <Select value={employeeId} onValueChange={setEmployeeId} disabled={loadingEmps}>
-              <SelectTrigger className="w-full text-sm"><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Select an employee'} /></SelectTrigger>
-              <SelectContent>
-                {filteredEmployees.map((e) => (
-                  <SelectItem key={e.id} value={e.id}>{empDisplay(e)}</SelectItem>
-                ))}
-                {filteredEmployees.length === 0 && (
-                  <SelectItem value="__none__" disabled>No employee matches "{empSearch}"</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+      <CardContent className="px-4 pb-4 pt-3 space-y-5">
 
-        {/* Closed By (field boy) */}
-        <div>
-          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Closed By (field boy)</label>
-          <Select
-            value={closedByValue}
-            onValueChange={(v) => {
-              setClosedBySel(v);
-              if (v === '__other__') setClosedByOther(initial?.closed_by && !closedByOptions.includes(initial.closed_by) ? initial.closed_by : '');
-              else { setClosedBy(v); setClosedByOther(''); }
-            }}
-          >
-            <SelectTrigger className="w-full text-sm"><SelectValue placeholder="Select a field boy (optional)" /></SelectTrigger>
-            <SelectContent>
-              {closedByOptions.map((n) => (
-                <SelectItem key={n} value={n}>{n}</SelectItem>
-              ))}
-              <SelectItem value="__other__">Other (type below)</SelectItem>
-            </SelectContent>
-          </Select>
-          {closedByValue === '__other__' && (
-            <Input
-              className="mt-2 text-sm"
-              placeholder="Type the Closed By name"
-              value={closedByOther}
-              onChange={(e) => setClosedByOther(e.target.value)}
-            />
-          )}
-        </div>
-
-        {/* Customer */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer Name *</label>
-            <Input placeholder="e.g. Sachin" value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="text-sm" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Customer No (10 digit) *</label>
-            <Input
-              inputMode="numeric"
-              placeholder="e.g. 9690376080"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              className="text-sm"
-            />
-            {sameDateDups.length > 0 ? (
-              <div role="alert" className="mt-2 rounded-lg border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-950/40 p-3">
-                <p className="text-xs font-bold text-red-800 dark:text-red-300">
-                  ⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop).
-                </p>
-                <ul className="mt-1 space-y-0.5 text-xs font-semibold text-red-800 dark:text-red-300 list-disc pl-4">
-                  {duplicates.map((d, i) => (
-                    <li key={i}>{d.customer_name || '—'}, {d.sale_date}{d.sale_date === saleDate ? ' (same date)' : ''}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+        {/* 1 ── Sale Details */}
+        <div className="space-y-3">
+          {sectionHead(1, 'Sale Details')}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Date{req}</label>
+              <Input type="date" value={saleDate} max={todayLocal()} onChange={(e) => { if (e.target.value) setSaleDate(e.target.value); }} className={inputCls} />
+              <p className={helpCls}>Future dates are not allowed.</p>
+            </div>
+            <div>
+              <label className={labelCls}>Activation Type{req}</label>
+              <Select value={activationType} onValueChange={setActivationType}>
+                <SelectTrigger className="w-full h-9 text-[13px]"><SelectValue placeholder="Select — MNP / New / P2P" /></SelectTrigger>
+                <SelectContent>
+                  {ACTIVATION_TYPES.map((t) => (
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
                   ))}
-                </ul>
-                <p className="mt-2 text-xs font-bold text-red-800 dark:text-red-300">
-                  Saving is blocked for everyone (admin included) — same date par ek number ki dusri entry nahi hogi.
-                </p>
-              </div>
-            ) : otherDateDups.length > 0 ? (
-              <div role="alert" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
-                <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                  ⚠ Ye number already system mein hai (dusri date par) — duplicate entry hai.
-                </p>
-                <ul className="mt-1 space-y-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 list-disc pl-4">
-                  {otherDateDups.map((d, i) => (
-                    <li key={i}>{d.customer_name || '—'}, {d.sale_date}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+                </SelectContent>
+              </Select>
+              <p className={helpCls}>P2P = prepaid to postpaid.</p>
+            </div>
+            <div>
+              <label className={labelCls}>Employee{req}</label>
+              <Input
+                placeholder="Search employee — name or EMP code…"
+                value={empSearch}
+                onChange={(e) => setEmpSearch(e.target.value)}
+                className="h-8 text-xs mb-1.5"
+              />
+              <Select value={employeeId} onValueChange={setEmployeeId} disabled={loadingEmps}>
+                <SelectTrigger className="w-full h-9 text-[13px]"><SelectValue placeholder={loadingEmps ? 'Loading…' : 'Select an employee'} /></SelectTrigger>
+                <SelectContent>
+                  {filteredEmployees.map((e) => (
+                    <SelectItem key={e.id} value={e.id}>{empDisplay(e)}</SelectItem>
                   ))}
-                </ul>
-                {isAdmin ? (
-                  <label className="flex items-start gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
-                    <input type="checkbox" className="mt-0.5" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
-                    Admin confirmation — duplicate number ki entry save karo
-                  </label>
-                ) : (
-                  <p className="mt-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                    Saving is blocked — duplicate entry sirf admin confirm karke save kar sakta hai.
-                  </p>
-                )}
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Activation + Expense + Credit — one row on desktop */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Activation Type *</label>
-            <Select value={activationType} onValueChange={setActivationType}>
-              <SelectTrigger className="w-full text-sm"><SelectValue placeholder="MNP / New / P2P" /></SelectTrigger>
-              <SelectContent>
-                {ACTIVATION_TYPES.map((t) => (
-                  <SelectItem key={t} value={t}>{t}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[11px] text-slate-400 mt-1">P2P = prepaid to postpaid.</p>
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense — Visit charge (₹)</label>
-            <Input
-              inputMode="decimal"
-              type="number"
-              min={0}
-              placeholder="e.g. 0, 100"
-              value={expense}
-              onChange={(e) => setExpense(e.target.value)}
-              className="text-sm"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Credit — if collected (₹)</label>
-            <Input
-              inputMode="decimal"
-              type="number"
-              min={0}
-              placeholder="e.g. 0, 100, 500"
-              value={credit}
-              onChange={(e) => setCredit(e.target.value)}
-              className="text-sm"
-            />
-          </div>
-        </div>
-
-        {/* Remarks — grouped and visually separate from the fields above */}
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">Remarks</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Remarks</label>
-              <Input placeholder="e.g. SD 200 Paytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} className="text-sm" />
+                  {filteredEmployees.length === 0 && (
+                    <SelectItem value="__none__" disabled>No employee matches "{empSearch}"</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Final Remarks</label>
-              <Input placeholder="e.g. Pending" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} className="text-sm" />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Expense Remarks</label>
-              <Input placeholder="e.g. Visit charge, No Charge" value={expenseRemarks} onChange={(e) => setExpenseRemarks(e.target.value)} className="text-sm" />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Follow-up Date (optional)</label>
-              <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className="text-sm" />
-              {followUpDate && derivedStatus !== 'Pending' ? (
-                <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
-                  This sale is {derivedStatus} — the follow-up date will not be saved (follow-ups only apply to Pending sales).
-                </p>
+              <label className={labelCls}>Closed By (field boy)</label>
+              <Select
+                value={closedByValue}
+                onValueChange={(v) => {
+                  setClosedBySel(v);
+                  if (v === '__other__') setClosedByOther(initial?.closed_by && !closedByOptions.includes(initial.closed_by) ? initial.closed_by : '');
+                  else { setClosedBy(v); setClosedByOther(''); }
+                }}
+              >
+                <SelectTrigger className="w-full h-9 text-[13px]"><SelectValue placeholder="Select a field boy (optional)" /></SelectTrigger>
+                <SelectContent>
+                  {closedByOptions.map((n) => (
+                    <SelectItem key={n} value={n}>{n}</SelectItem>
+                  ))}
+                  <SelectItem value="__other__">Other (type below)</SelectItem>
+                </SelectContent>
+              </Select>
+              {closedByValue === '__other__' ? (
+                <Input
+                  className="mt-2 h-9 text-[13px]"
+                  placeholder="Type the Closed By name"
+                  value={closedByOther}
+                  onChange={(e) => setClosedByOther(e.target.value)}
+                />
               ) : (
-                <p className="text-[11px] text-slate-400 mt-1">Shown in Pending Follow-ups.</p>
+                <p className={helpCls}>Optional — jis field boy ne sale close ki.</p>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 pt-1 flex-wrap">
-          <Button onClick={handleSubmit} disabled={saving}>
-            {saving ? 'Saving…' : submitLabel}
-          </Button>
-          {onCancel ? <Button variant="outline" onClick={onCancel}>Cancel</Button> : null}
+        {/* 2 ── Customer Details */}
+        <div className="space-y-3">
+          {sectionHead(2, 'Customer Details')}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Customer Name{req}</label>
+              <Input placeholder="e.g. Sachin" value={customerName} onChange={(e) => setCustomerName(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>Customer No (10 digit){req}</label>
+              <Input
+                inputMode="numeric"
+                placeholder="e.g. 9690376080"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                className={`${inputCls} tabular-nums`}
+              />
+            </div>
+          </div>
+          {sameDateDups.length > 0 ? (
+            <div role="alert" className="rounded-lg border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-950/40 p-3">
+              <p className="text-xs font-bold text-red-800 dark:text-red-300">
+                ⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop).
+              </p>
+              <ul className="mt-1 space-y-0.5 text-xs font-semibold text-red-800 dark:text-red-300 list-disc pl-4">
+                {duplicates.map((d, i) => (
+                  <li key={i}>{d.customer_name || '—'}, {d.sale_date}{d.sale_date === saleDate ? ' (same date)' : ''}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs font-bold text-red-800 dark:text-red-300">
+                Saving is blocked for everyone (admin included) — same date par ek number ki dusri entry nahi hogi.
+              </p>
+            </div>
+          ) : otherDateDups.length > 0 ? (
+            <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
+              <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                ⚠ Ye number already system mein hai (dusri date par) — duplicate entry hai.
+              </p>
+              <ul className="mt-1 space-y-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 list-disc pl-4">
+                {otherDateDups.map((d, i) => (
+                  <li key={i}>{d.customer_name || '—'}, {d.sale_date}, {d.employee_name || 'Unknown'}, {d.activation_type || '—'}</li>
+                ))}
+              </ul>
+              {isAdmin ? (
+                <label className="flex items-start gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                  <input type="checkbox" className="mt-0.5" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
+                  Admin confirmation — duplicate number ki entry save karo
+                </label>
+              ) : (
+                <p className="mt-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  Saving is blocked — duplicate entry sirf admin confirm karke save kar sakta hai.
+                </p>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        {/* 3 ── Amount */}
+        <div className="space-y-3">
+          {sectionHead(3, 'Amount')}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Expense — Visit charge (₹)</label>
+              <Input
+                inputMode="decimal"
+                type="number"
+                min={0}
+                placeholder="e.g. 0, 100"
+                value={expense}
+                onChange={(e) => setExpense(e.target.value)}
+                className={`${inputCls} tabular-nums`}
+              />
+              <p className={helpCls}>Visit charge — no charge hai to 0 / blank.</p>
+            </div>
+            <div>
+              <label className={labelCls}>Credit — if collected (₹)</label>
+              <Input
+                inputMode="decimal"
+                type="number"
+                min={0}
+                placeholder="e.g. 0, 100, 500"
+                value={credit}
+                onChange={(e) => setCredit(e.target.value)}
+                className={`${inputCls} tabular-nums`}
+              />
+              <p className={helpCls}>Customer se collected amount — nahi mila to 0 / blank.</p>
+            </div>
+          </div>
+        </div>
+
+        {/* 4 ── Remarks & Follow-up */}
+        <div className="space-y-3">
+          {sectionHead(4, 'Remarks & Follow-up')}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Remarks</label>
+              <Input placeholder="e.g. SD 200 Paytm" value={remarks} onChange={(e) => setRemarks(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>Final Remarks</label>
+              <Input placeholder="Blank = Confirm, or type Pending / Cancel" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} className={inputCls} />
+              <p className={helpCls}>Sale ka status yahin se banta hai — Confirm / Pending / Cancel.</p>
+            </div>
+            <div>
+              <label className={labelCls}>Expense Remarks</label>
+              <Input placeholder="e.g. Visit charge, No Charge" value={expenseRemarks} onChange={(e) => setExpenseRemarks(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>Follow-up Date (optional)</label>
+              <Input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className={inputCls} />
+              {followUpDate && derivedStatus !== 'Pending' ? (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                  This sale is {derivedStatus} — the follow-up date will not be saved (follow-ups only apply to Pending sales).
+                </p>
+              ) : (
+                <p className={helpCls}>Sirf Pending sales ke liye — Follow-ups tab mein dikhega.</p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap border-t border-slate-100 dark:border-slate-800 pt-3">
+          <p className="text-[11px] text-slate-400"><span className="text-red-500 font-semibold">*</span> Required fields</p>
+          <div className="flex items-center gap-2">
+            {onCancel ? <Button variant="outline" onClick={onCancel}>Cancel</Button> : null}
+            <Button onClick={handleSubmit} disabled={saving} className="px-6">
+              {saving ? 'Saving…' : submitLabel}
+            </Button>
+          </div>
         </div>
       </CardContent>
     </Card>
