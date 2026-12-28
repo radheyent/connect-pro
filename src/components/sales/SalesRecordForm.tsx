@@ -323,13 +323,13 @@ const SalesRecordForm: React.FC<Props> = ({
   );
 
   return (
-    <Card className="border border-slate-200 dark:border-slate-800 shadow-none">
+    <Card className="border border-slate-200 dark:border-slate-800 shadow-none py-0 gap-0">
       {cardTitle ? (
-        <CardHeader className="px-4 pt-4 pb-1">
+        <CardHeader className="px-4 pt-3 pb-0">
           <CardTitle className="text-[15px] font-semibold">{cardTitle}</CardTitle>
         </CardHeader>
       ) : null}
-      <CardContent className="px-4 pb-4 pt-3 space-y-5">
+      <CardContent className="px-4 pb-3 pt-2 space-y-4">
 
         {/* 1 ── Sale Details */}
         <div className="space-y-3">

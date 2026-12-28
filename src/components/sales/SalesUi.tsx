@@ -157,7 +157,7 @@ const TONE: Record<SalesStatItem['tone'], { icon: string; value: string }> = {
 export const SalesStats: React.FC<{ items: SalesStatItem[] }> = ({ items }) => (
   <div className="grid grid-cols-4 lg:grid-cols-7 gap-2">
     {items.map(({ label, value, subtext, icon: Icon, tone }) => (
-      <Card key={label} className="shadow-sm">
+      <Card key={label} className="shadow-sm py-0 gap-0">
         <CardContent className="p-0">
           <div className="flex h-[46px] items-center gap-2 px-2.5">
             <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${TONE[tone].icon}`}>

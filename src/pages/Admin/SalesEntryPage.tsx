@@ -148,7 +148,7 @@ const SalesEntryPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) 
   if (!isSalesConfigured) {
     if (embedded) return <SalesNotConfigured title="Add Single Sale" bare />;
     return (
-      <div className="space-y-4 max-w-3xl">
+      <div className="space-y-2 max-w-3xl">
         <SalesPageHeader
           title="Upload Sales"
           subtitle="Add a single sale, or upload a month-wise file."
@@ -160,7 +160,7 @@ const SalesEntryPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) 
   }
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-2 max-w-3xl">
       {!embedded && (
         <>
           <SalesPageHeader
@@ -172,8 +172,8 @@ const SalesEntryPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) 
       )}
 
       {lastSaved && (
-        <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20">
-          <CardContent className="p-4 flex items-center gap-3 text-sm">
+        <Card className="border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-950/20 py-0 gap-0">
+          <CardContent className="px-3 py-2.5 flex items-center gap-3 text-sm">
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>Last saved: <strong>{lastSaved}</strong></span>
           </CardContent>
