@@ -13,7 +13,13 @@
 --   sales_month_summary() — one row per month: sales, expense,
 --     credit, MNP / New / P2P, Confirm / Cancel / Pending, incentive
 --     (Confirm sales × their type's rate from sales_incentive_rates)
---     and the top employee by expense. Used by useMonthStats().
+--     and the top employee by TOTAL SALES COUNT (never by
+--     expense — Ricky, 28 Dec 2026; tie: more Confirm, then
+--     name A-Z). Used by useMonthStats(). NOTE: re-running this
+--     file after the 28 Dec 2026 change replaces
+--     top_employee_expense with top_employee_sales; until it is
+--     re-run, the app recomputes the top employee by count
+--     itself, so the report is correct either way.
 --   sales_period_summary(...) — per-employee aggregates for a
 --     filtered period (date range, employee, activation, Closed By,
 --     search, derived status). Used by the Sales tab summary cards
@@ -41,7 +47,11 @@ $$;
 -- ────────────────────────────────────────────────────────────────────────────
 -- 1. sales_month_summary() — one row per month (newest first)
 -- ────────────────────────────────────────────────────────────────────────────
-CREATE OR REPLACE FUNCTION public.sales_month_summary()
+-- DROP first: the return type changed on 28 Dec 2026
+-- (top_employee_expense -> top_employee_sales), and CREATE OR
+-- REPLACE cannot change a function's return type.
+DROP FUNCTION IF EXISTS public.sales_month_summary();
+CREATE FUNCTION public.sales_month_summary()
 RETURNS TABLE (
   month text,
   count bigint,
@@ -56,7 +66,7 @@ RETURNS TABLE (
   incentive numeric,
   top_employee_id uuid,
   top_employee_name text,
-  top_employee_expense numeric
+  top_employee_sales bigint
 )
 LANGUAGE sql STABLE AS $$
   WITH base AS (
@@ -95,17 +105,20 @@ LANGUAGE sql STABLE AS $$
     GROUP BY b.month
   ),
   top_emp AS (
+    -- Top employee by total sales count, NOT expense.
     SELECT DISTINCT ON (month)
       month, employee_id, employee_name,
-      coalesce(sum(expense), 0) AS top_expense
+      count(*)::bigint AS top_sales
     FROM base
     GROUP BY month, employee_id, employee_name
-    ORDER BY month, sum(expense) DESC
+    ORDER BY month, count(*) DESC,
+             count(*) FILTER (WHERE status = 'Confirm') DESC,
+             employee_name ASC
   )
   SELECT
     pm.month, pm.count, pm.expense, pm.credit, pm.mnp, pm.new_count, pm.p2p,
     pm.confirm, pm.cancel, pm.pending, pm.incentive,
-    te.employee_id, te.employee_name, coalesce(te.top_expense, 0)
+    te.employee_id, te.employee_name, coalesce(te.top_sales, 0)
   FROM per_month pm
   LEFT JOIN top_emp te ON te.month = pm.month
   ORDER BY pm.month DESC;

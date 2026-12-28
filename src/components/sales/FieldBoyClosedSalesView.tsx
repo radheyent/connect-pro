@@ -440,8 +440,8 @@ const FieldBoyClosedSalesView: React.FC = () => {
       />
 
       {/* ── Feature 2 — Today's target ────────────────────────── */}
-      <Card>
-        <CardContent className="p-3 flex items-center gap-3 flex-wrap">
+      <Card className="py-0 gap-0">
+        <CardContent className="px-3 py-2.5 flex items-center gap-3 flex-wrap">
           <Target className="h-5 w-5 text-blue-600 shrink-0" />
           {targetLoading ? (
             <span className="text-[13px] text-slate-400">Loading today's target…</span>
@@ -472,8 +472,8 @@ const FieldBoyClosedSalesView: React.FC = () => {
       </Card>
 
       {/* ── Feature 1 — My pending follow-ups (own rows only) ── */}
-      <Card>
-        <CardContent className="p-3">
+      <Card className="py-0 gap-0">
+        <CardContent className="px-3 py-2.5">
           <p className="flex items-center gap-2 text-[13px] font-semibold mb-1">
             <BellRing className="h-4 w-4" /> My Pending Follow-ups
             <span className="font-normal text-slate-400">({followUps.length})</span>
@@ -553,8 +553,8 @@ const FieldBoyClosedSalesView: React.FC = () => {
       </div>
 
       {showFilters && (
-        <Card>
-          <CardContent className="p-3 space-y-3">
+        <Card className="py-0 gap-0">
+          <CardContent className="px-3 py-2.5 space-y-2.5">
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1"><Calendar className="h-3 w-3" /> Month</label>
