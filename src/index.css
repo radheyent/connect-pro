@@ -188,3 +188,26 @@
 .dark .sales-data-table tbody tr:hover {
   background: rgb(51 65 85 / 0.3); /* slate-700/30 */
 }
+
+/* ── Scrollbars — thin and theme-matched (Ricky, 28 Dec 2026):
+   the default white "ruler" on the dark sidebar looked
+   unprofessional. Everywhere: a slim slate thumb on a
+   transparent track; on the dark sidebar (.sidebar-scroll)
+   a faint light thumb that brightens on hover. ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(203 213 225) transparent; /* slate-300 */
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgb(203 213 225); /* slate-300 */
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover { background: rgb(148 163 184); } /* slate-400 */
+.dark * { scrollbar-color: rgb(51 65 85) transparent; } /* slate-700 */
+.dark *::-webkit-scrollbar-thumb { background: rgb(51 65 85); }
+.dark *::-webkit-scrollbar-thumb:hover { background: rgb(71 85 105); } /* slate-600 */
+.sidebar-scroll { scrollbar-color: rgb(148 163 184 / 0.35) transparent; }
+.sidebar-scroll::-webkit-scrollbar-thumb { background: rgb(148 163 184 / 0.35); }
+.sidebar-scroll::-webkit-scrollbar-thumb:hover { background: rgb(148 163 184 / 0.6); }
