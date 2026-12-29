@@ -61,7 +61,7 @@ import {
    with pagination (20/page), following MyConveyancePage.
    ───────────────────────────────────────────────────────────── */
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 30;
 
 
 
@@ -655,7 +655,7 @@ const SalesDashboardPage: React.FC = () => {
                     <td className="px-2.5 py-1.5">
                       <span className="block truncate font-medium leading-tight text-slate-800 dark:text-slate-100">{r.customer_name || '—'}</span>
                       {r.customer_phone ? (
-                        <a href={`tel:${r.customer_phone}`} title="Call karo"
+                        <a href={`tel:${r.customer_phone}`} title="Call"
                           className="block text-[10.5px] leading-tight text-slate-400 hover:text-blue-700 hover:underline tabular-nums">{r.customer_phone}</a>
                       ) : null}
                     </td>

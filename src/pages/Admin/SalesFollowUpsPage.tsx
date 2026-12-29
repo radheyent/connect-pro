@@ -25,11 +25,13 @@ import { useSalesEmployees } from '@/components/sales/salesAdminShared';
      sets status to Confirm (via final_remarks — status is
      derived from remarks text) and clears the date; "Clear
      date" only removes the date — the sale stays Pending.
-   - Daily Targets: today's target per employee (number + save)
-     vs today's sales, with a progress bar. RULE (shown in the
-     UI): achieved = the employee's sales with sale_date = today
-     whose status is Confirm or Pending — Cancelled sales do NOT
-     count (C-S4).
+   - Monthly Targets: this month's target per person (number +
+     save) vs this month's sales, Employees first, then Field
+     Boys in their own section (Ricky, 29 Dec 2026). Stored in
+     sales_targets with target_date = first day of the month.
+     RULE: achieved = Confirm + Pending sales of the month —
+     Cancelled sales do NOT count (C-S4). Field boy achieved is
+     counted by Closed By name.
    Shared data logic lives in salesAdminShared.tsx.
    ───────────────────────────────────────────────────────────── */
 
@@ -97,10 +99,13 @@ const SalesFollowUpsPage: React.FC = () => {
     }
   };
 
-  // ── Daily Targets (today) ──────────────────────────────────
-  // RULE (shown in the UI): achieved = the employee's sales
-  // with sale_date = today whose status is Confirm or Pending —
-  // Cancelled sales do NOT count (C-S4).
+  // ── Monthly Targets ────────────────────────────────────────
+  // Stored with target_date = first day of the current month.
+  // Achieved = this month's Confirm + Pending sales (Cancelled
+  // do NOT count, C-S4). Employees count by employee_id, field
+  // boys by Closed By name.
+  const monthStart = `${todayLocal().slice(0, 7)}-01`;
+  const monthLabel = new Date(`${monthStart}T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
   const [targetsToday, setTargetsToday] = useState<Record<string, number>>({});
   const [achievedToday, setAchievedToday] = useState<Record<string, number>>({});
   const [targetInputs, setTargetInputs] = useState<Record<string, string>>({});
@@ -111,21 +116,39 @@ const SalesFollowUpsPage: React.FC = () => {
     if (!isSalesConfigured) { setTargetsLoading(false); return; }
     setTargetsLoading(true);
     try {
-      const today = todayLocal();
-      const [tRes, aRes] = await Promise.all([
-        supabaseSales.from('sales_targets').select('employee_id,target_count').eq('target_date', today),
-        supabaseSales.from('sales_records').select('employee_id,final_remarks,remarks').eq('sale_date', today).limit(5000),
-      ]);
+      const month = todayLocal().slice(0, 7);
+      const first = `${month}-01`;
+      const tRes = await supabaseSales.from('sales_targets')
+        .select('employee_id,target_count').eq('target_date', first);
       if (tRes.error) throw tRes.error;
-      if (aRes.error) throw aRes.error;
+      // This month's sales (paged — a month can pass 1000 rows)
+      const monthRows: Array<{ employee_id: string | null; closed_by: string | null; final_remarks: string | null; remarks: string | null }> = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabaseSales
+          .from('sales_records')
+          .select('employee_id,closed_by,final_remarks,remarks')
+          .eq('month', month)
+          .range(from, from + 999);
+        if (error) throw error;
+        monthRows.push(...((data || []) as typeof monthRows));
+        if (!data || data.length < 1000) break;
+      }
       const tMap: Record<string, number> = {};
       (tRes.data || []).forEach((t: any) => { tMap[t.employee_id] = Number(t.target_count) || 0; });
       const aMap: Record<string, number> = {};
-      // Achieved = Confirm + Pending only (C-S4) — a Cancelled
-      // sale must not move the progress bar or show 100%.
-      (aRes.data || []).forEach((r: any) => {
-        if (deriveSaleStatus(r.final_remarks, r.remarks) === 'Cancel') return;
-        aMap[r.employee_id] = (aMap[r.employee_id] || 0) + 1;
+      const counted = monthRows.filter(
+        (r) => deriveSaleStatus(r.final_remarks, r.remarks) !== 'Cancel');
+      employees.forEach((e) => {
+        if (e.role === 'field_boy') {
+          const full = e.name.trim().toLowerCase();
+          const firstName = full.split(/\s+/)[0];
+          aMap[e.id] = counted.filter((r) => {
+            const cb = (r.closed_by || '').trim().toLowerCase();
+            return cb === full || cb === firstName;
+          }).length;
+        } else {
+          aMap[e.id] = counted.filter((r) => r.employee_id === e.id).length;
+        }
       });
       setTargetsToday(tMap);
       setAchievedToday(aMap);
@@ -135,11 +158,11 @@ const SalesFollowUpsPage: React.FC = () => {
         return next;
       });
     } catch (e: any) {
-      toast.error('Failed to load daily targets: ' + e.message);
+      toast.error('Failed to load monthly targets: ' + e.message);
     } finally {
       setTargetsLoading(false);
     }
-  }, []);
+  }, [employees]);
 
   useEffect(() => { fetchTargets(); }, [fetchTargets]);
 
@@ -149,10 +172,10 @@ const SalesFollowUpsPage: React.FC = () => {
     setSavingTarget(empId);
     try {
       const { error } = await supabaseSales.from('sales_targets').upsert(
-        { employee_id: empId, target_date: todayLocal(), target_count: n, created_by: user?.id || null, updated_at: new Date().toISOString() },
+        { employee_id: empId, target_date: monthStart, target_count: n, created_by: user?.id || null, updated_at: new Date().toISOString() },
         { onConflict: 'employee_id,target_date' });
       if (error) throw error;
-      toast.success("Today's target saved");
+      toast.success('Monthly target saved');
       setTargetsToday((p) => ({ ...p, [empId]: n }));
     } catch (e: any) {
       toast.error('Failed to save target: ' + (e?.message || 'unknown error'));
@@ -161,10 +184,11 @@ const SalesFollowUpsPage: React.FC = () => {
     }
   };
 
-  // Employees shown in Daily Targets: active ones, plus anyone who
-  // already has a target today (so a target never disappears).
   const targetEmployees = useMemo(
-    () => employees.filter((e) => e.is_active !== false || targetsToday[e.id] !== undefined),
+    () => employees.filter((e) => e.role !== 'field_boy' && (e.is_active !== false || targetsToday[e.id] !== undefined)),
+    [employees, targetsToday]);
+  const targetFieldBoys = useMemo(
+    () => employees.filter((e) => e.role === 'field_boy' && (e.is_active !== false || targetsToday[e.id] !== undefined)),
     [employees, targetsToday]);
 
   // Header + tabs must ALWAYS render, even when the 2nd Supabase
@@ -175,7 +199,7 @@ const SalesFollowUpsPage: React.FC = () => {
       <div className="space-y-2">
         <SalesPageHeader
           title="Follow-ups"
-          subtitle="Pending follow-ups and daily targets"
+          subtitle="Pending follow-ups and monthly targets"
         />
         <SalesTabs />
         <SalesNotConfigured title="Follow-ups" bare />
@@ -187,7 +211,7 @@ const SalesFollowUpsPage: React.FC = () => {
     <div className="space-y-2">
       <SalesPageHeader
         title="Follow-ups"
-        subtitle="Pending follow-ups and daily targets"
+        subtitle="Pending follow-ups and monthly targets"
       />
       <SalesTabs />
 
@@ -260,72 +284,83 @@ const SalesFollowUpsPage: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* ── Daily Targets ─────────────────────────────────────
-          Today's target per employee (number + save). Achieved =
-          today's Confirm + Pending sales — Cancelled sales do
-          NOT count (the rule is written here). ── */}
+      {/* ── Monthly Targets ─────────────────────────────────────
+          Employees first, then Field Boys in their own section.
+          Achieved = this month's Confirm + Pending sales. ── */}
       <Card className="py-0 gap-0">
         <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm flex-wrap">
-            <Target className="h-4 w-4" /> Daily Targets — Today ({formatSaleDate(todayLocal())})
-            <span className="font-normal text-slate-400">— target vs today's sales</span>
+            <Target className="h-4 w-4" /> Monthly Targets — {monthLabel}
+            <span className="font-normal text-slate-400">— target vs this month's sales</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="px-3 pb-2.5 pt-0">
-          <p className="text-[11px] text-slate-400 mb-3">
-            Achieved = today's Confirm + Pending sales — Cancelled sales don't count.
-            Set the target here; employees see their target on the My Sales page.
+          <p className="text-[11px] text-slate-400 mb-2">
+            Achieved = this month's Confirm + Pending sales — Cancelled sales don't count.
+            Set the monthly target here; employees see their target on the My Sales page.
           </p>
           {targetsLoading ? (
             <SalesTableSkeleton rows={3} />
-          ) : targetEmployees.length === 0 ? (
-            <p className="text-xs text-slate-400 py-2">No employees found.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className={salesTableCls}>
-                <thead>
-                  <tr className="text-left text-xs text-slate-400 border-b">
-                    <th className="py-2 pr-2">Employee</th>
-                    <th className="py-2 pr-2">Target (today)</th>
-                    <th className="py-2 pr-2 text-right">Achieved</th>
-                    <th className="py-2 pr-2">Progress</th>
-                    <th className="py-2 text-right">%</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {targetEmployees.map((e) => {
-                    const target = targetsToday[e.id] || 0;
-                    const achieved = achievedToday[e.id] || 0;
-                    const pctDone = target > 0 ? Math.min(100, Math.round((achieved / target) * 100)) : achieved > 0 ? 100 : 0;
-                    return (
-                      <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
-                        <td className="py-2 pr-2 font-medium">{e.name}{e.employee_code ? ` (${e.employee_code})` : ''}</td>
-                        <td className="py-2 pr-2">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Input
-                              type="number" min={0} inputMode="numeric"
-                              value={targetInputs[e.id] ?? String(target)}
-                              onChange={(ev) => setTargetInputs((p) => ({ ...p, [e.id]: ev.target.value }))}
-                              className="h-7 w-20 text-xs tabular-nums"
-                            />
-                            <Button size="sm" variant="outline" className="h-7 text-xs" disabled={savingTarget === e.id} onClick={() => saveTarget(e.id)}>
-                              {savingTarget === e.id ? 'Saving…' : 'Save'}
-                            </Button>
-                          </span>
-                        </td>
-                        <td className="py-2 pr-2 text-right tabular-nums font-semibold">{achieved} / {target}</td>
-                        <td className="py-2 pr-2 min-w-[140px]">
-                          <span className="block h-2 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achieved} of ${target} sales today`}>
-                            <span className={`block h-full rounded-full ${pctDone >= 100 ? 'bg-green-500' : 'bg-blue-500'}`} style={{ width: `${pctDone}%` }} />
-                          </span>
-                        </td>
-                        <td className="py-2 text-right tabular-nums font-semibold">{pctDone}%</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            ([
+              { title: 'Employees', people: targetEmployees },
+              { title: 'Field Boys', people: targetFieldBoys },
+            ]).map((group) => (
+              <div key={group.title} className="mb-3 last:mb-0">
+                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  {group.title} ({group.people.length})
+                </p>
+                {group.people.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-1">No {group.title.toLowerCase()} found.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className={salesTableCls}>
+                      <thead>
+                        <tr className="text-left text-xs text-slate-400 border-b">
+                          <th className="py-1.5 pr-2">Name</th>
+                          <th className="py-1.5 pr-2">Monthly Target</th>
+                          <th className="py-1.5 pr-2 text-right">Achieved</th>
+                          <th className="py-1.5 pr-2">Progress</th>
+                          <th className="py-1.5 text-right">%</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.people.map((e) => {
+                          const target = targetsToday[e.id] || 0;
+                          const achieved = achievedToday[e.id] || 0;
+                          const pctDone = target > 0 ? Math.min(100, Math.round((achieved / target) * 100)) : achieved > 0 ? 100 : 0;
+                          return (
+                            <tr key={e.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                              <td className="py-1.5 pr-2 font-medium">{e.name}{e.employee_code ? ` (${e.employee_code})` : ''}</td>
+                              <td className="py-1.5 pr-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Input
+                                    type="number" min={0} inputMode="numeric"
+                                    value={targetInputs[e.id] ?? String(target)}
+                                    onChange={(ev) => setTargetInputs((p) => ({ ...p, [e.id]: ev.target.value }))}
+                                    className="h-7 w-20 text-xs tabular-nums"
+                                  />
+                                  <Button size="sm" variant="outline" className="h-7 text-xs" disabled={savingTarget === e.id} onClick={() => saveTarget(e.id)}>
+                                    {savingTarget === e.id ? 'Saving…' : 'Save'}
+                                  </Button>
+                                </span>
+                              </td>
+                              <td className="py-1.5 pr-2 text-right tabular-nums font-semibold">{achieved} / {target}</td>
+                              <td className="py-1.5 pr-2 min-w-[140px]">
+                                <span className="block h-2 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achieved} of ${target} sales this month`}>
+                                  <span className={`block h-full rounded-full ${pctDone >= 100 ? 'bg-green-500' : 'bg-blue-500'}`} style={{ width: `${pctDone}%` }} />
+                                </span>
+                              </td>
+                              <td className="py-1.5 text-right tabular-nums font-semibold">{pctDone}%</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ))
           )}
         </CardContent>
       </Card>
