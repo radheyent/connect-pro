@@ -213,7 +213,7 @@ const EmployeeLeadsPage: React.FC = () => {
       toast.error('📞 Please make a call first to update the status'); return;
     }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
-      toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
+      toast.error('Location link must start with http:// or https://'); return;
     }
     try {
       // Gate: record when the lead completed (see handleSaveCall above).
