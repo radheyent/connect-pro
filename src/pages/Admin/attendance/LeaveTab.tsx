@@ -1,12 +1,10 @@
-// Leave Requests tab (Ricky, 28 Dec 2026 — NO new table).
+// Leave Requests tab — leave_requests table (leave-requests.sql).
 //
-// Employee "Apply Leave" writes the day into the SAME attendance
-// table as status 'absent' + source 'leave-pending' + reason in
-// remarks. So until the admin decides, the day already counts as
-// Absent everywhere (summary, payroll) — exactly Ricky's rule:
-//   Approve -> status 'leave',  source 'leave-approved'
-//   Reject  -> status 'absent', source 'leave-rejected'
-//   No decision -> stays Absent.
+// Employee applies -> pending row here. Admin decision:
+//   Approve -> attendance status 'leave'  (source 'leave-approved')
+//   Reject  -> attendance status 'absent' (source 'leave-rejected')
+//   No decision by the day after next -> auto-rejected as Absent
+//   when this tab loads (Ricky: approve ho to Leave, warna Absent).
 import React, { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
@@ -15,8 +13,21 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CalendarOff, Check, X, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { COLS, empName } from './helpers';
-import type { AttRow, Emp } from './types';
+import { empName, istToday } from './helpers';
+import { shiftDate } from '@/lib/attendanceRules';
+import type { Emp } from './types';
+
+interface LeaveRequest {
+  id: string;
+  emp_id: string;
+  leave_date: string;
+  reason: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  applied_at: string;
+  decision_remarks: string | null;
+}
+
+const COLS = 'id,emp_id,leave_date,reason,status,applied_at,decision_remarks';
 
 const dayLabel = (d: string): string =>
   new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', {
@@ -29,65 +40,126 @@ export const LeaveTab: React.FC<{
   onSaved: () => void;
 }> = ({ employees, refreshKey, onSaved }) => {
   const { user } = useAuth();
-  const [pending, setPending] = useState<AttRow[]>([]);
-  const [decided, setDecided] = useState<AttRow[]>([]);
+  const [pending, setPending] = useState<LeaveRequest[]>([]);
+  const [decided, setDecided] = useState<LeaveRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [actingId, setActingId] = useState<string | null>(null);
+  const [setupMissing, setSetupMissing] = useState(false);
+
+  const nameOf = useCallback((empId: string): string => {
+    const e = employees.find((x) => x.id === empId);
+    return e ? `${empName(e)}${e.employee_code ? ` (${e.employee_code})` : ''}` : 'Unknown employee';
+  }, [employees]);
+
+  /** Attendance row likho (admin) + request par decision stamp karo. */
+  const decideRow = useCallback(async (
+    req: LeaveRequest,
+    approve: boolean,
+    auto = false,
+  ): Promise<boolean> => {
+    if (!user) return false;
+    const reason = req.reason || '';
+    const { error: attErr } = await supabase
+      .from('attendance')
+      .upsert({
+        emp_id: req.emp_id,
+        date: req.leave_date,
+        status: approve ? 'leave' : 'absent',
+        in_time: null,
+        out_time: null,
+        remarks: approve
+          ? `Leave approved${reason ? `: ${reason}` : ''}`
+          : `Leave ${auto ? 'not approved in time' : 'rejected'}${reason ? `: ${reason}` : ''} — Absent`,
+        source: approve ? 'leave-approved' : 'leave-rejected',
+        marked_by: user.id,
+      }, { onConflict: 'emp_id,date' });
+    if (attErr) {
+      toast.error(attErr.message || 'Attendance save nahi hui');
+      return false;
+    }
+    const { error: reqErr } = await supabase
+      .from('leave_requests')
+      .update({
+        status: approve ? 'approved' : 'rejected',
+        decided_by: user.id,
+        decided_at: new Date().toISOString(),
+        decision_remarks: auto ? 'No decision in time — marked Absent' : null,
+      })
+      .eq('id', req.id)
+      .eq('status', 'pending');
+    if (reqErr) {
+      toast.error(reqErr.message || 'Decision save nahi hua');
+      return false;
+    }
+    return true;
+  }, [user]);
 
   const load = useCallback(async () => {
     setLoading(true);
     const [pendingRes, decidedRes] = await Promise.all([
-      supabase.from('attendance').select(COLS)
-        .eq('source', 'leave-pending')
-        .order('date', { ascending: true }),
-      supabase.from('attendance').select(COLS)
-        .in('source', ['leave-approved', 'leave-rejected'])
-        .order('date', { ascending: false })
+      supabase.from('leave_requests').select(COLS)
+        .eq('status', 'pending')
+        .order('leave_date', { ascending: true }),
+      supabase.from('leave_requests').select(COLS)
+        .in('status', ['approved', 'rejected'])
+        .order('leave_date', { ascending: false })
         .limit(20),
     ]);
-    if (pendingRes.error) toast.error(pendingRes.error.message || 'Could not load leave requests');
-    else setPending((pendingRes.data as AttRow[]) ?? []);
-    if (!decidedRes.error) setDecided((decidedRes.data as AttRow[]) ?? []);
+    if (pendingRes.error) {
+      // Table abhi bani nahi (leave-requests.sql nahi chala)
+      setSetupMissing(true);
+      setPending([]);
+      setDecided([]);
+      setLoading(false);
+      return;
+    }
+    setSetupMissing(false);
+    let rows = (pendingRes.data as LeaveRequest[]) ?? [];
+
+    // Bina decision ke din nikal gaya (leave date ke 2 din baad)
+    // -> Absent process. Admin ko agle din tak ka time milta hai.
+    const cutoff = shiftDate(istToday(), -2);
+    const overdue = rows.filter((r) => r.leave_date <= cutoff);
+    if (overdue.length > 0) {
+      let done = 0;
+      for (const req of overdue) {
+        if (await decideRow(req, false, true)) done += 1;
+      }
+      if (done > 0) {
+        toast.info(`${done} purani leave request bina decision ke Absent mark ho gayi`);
+        rows = rows.filter((r) => r.leave_date > cutoff);
+        onSaved();
+        const fresh = await supabase.from('leave_requests').select(COLS)
+          .in('status', ['approved', 'rejected'])
+          .order('leave_date', { ascending: false })
+          .limit(20);
+        if (!fresh.error) setDecided((fresh.data as LeaveRequest[]) ?? []);
+      }
+    }
+    setPending(rows);
+    if (overdue.length === 0 && !decidedRes.error) {
+      setDecided((decidedRes.data as LeaveRequest[]) ?? []);
+    }
     setLoading(false);
-  }, []);
+  }, [decideRow, onSaved]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
 
-  const nameOf = (empId: string): string => {
-    const e = employees.find((x) => x.id === empId);
-    return e ? `${empName(e)}${e.employee_code ? ` (${e.employee_code})` : ''}` : 'Unknown employee';
-  };
-
-  const decide = async (row: AttRow, approve: boolean) => {
-    if (!user || actingId) return;
-    const who = nameOf(row.emp_id);
+  const decide = async (req: LeaveRequest, approve: boolean) => {
+    if (actingId) return;
+    const who = nameOf(req.emp_id);
     if (!window.confirm(
       approve
-        ? `${who} ki ${dayLabel(row.date)} ki leave APPROVE karein? Din Leave mark ho jayega.`
-        : `${who} ki ${dayLabel(row.date)} ki leave REJECT karein? Din Absent rahega.`
+        ? `${who} ki ${dayLabel(req.leave_date)} ki leave APPROVE karein? Din Leave mark ho jayega.`
+        : `${who} ki ${dayLabel(req.leave_date)} ki leave REJECT karein? Din Absent mark ho jayega.`
     )) return;
-    setActingId(row.id);
-    const reason = (row.remarks || '').replace(/^Leave applied:\s*/, '');
-    const { error } = await supabase
-      .from('attendance')
-      .update({
-        status: approve ? 'leave' : 'absent',
-        source: approve ? 'leave-approved' : 'leave-rejected',
-        remarks: approve
-          ? `Leave approved${reason ? `: ${reason}` : ''}`
-          : `Leave rejected${reason ? `: ${reason}` : ''} — Absent`,
-        marked_by: user.id,
-      })
-      .eq('id', row.id)
-      .eq('source', 'leave-pending');
+    setActingId(req.id);
+    const ok = await decideRow(req, approve);
     setActingId(null);
-    if (error) {
-      toast.error(error.message || 'Decision save nahi hua');
-      return;
-    }
+    if (!ok) return;
     toast.success(approve
-      ? `${who} — ${dayLabel(row.date)} Leave mark ho gayi ✅`
-      : `${who} — ${dayLabel(row.date)} Absent rahegi`);
+      ? `${who} — ${dayLabel(req.leave_date)} Leave mark ho gayi ✅`
+      : `${who} — ${dayLabel(req.leave_date)} Absent mark ho gayi`);
     await load();
     onSaved();
   };
@@ -108,8 +180,8 @@ export const LeaveTab: React.FC<{
             </Button>
           </CardTitle>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Employee leave apply karta hai to din abhi <strong>Absent</strong> count hota hai.
-            Approve karne par wahi din <strong>Leave</strong> ban jata hai, reject karne par Absent hi rehta hai.
+            <strong>Approve = Leave</strong>, <strong>Reject = Absent</strong>.
+            Decision na ho to leave wale din ke 2 din baad khud Absent mark ho jayegi.
           </p>
         </CardHeader>
         <CardContent className="px-3 pb-2.5 pt-0">
@@ -117,6 +189,12 @@ export const LeaveTab: React.FC<{
             <div className="space-y-2">
               {[0, 1].map((i) => <Skeleton key={i} className="h-12 w-full rounded-xl" />)}
             </div>
+          ) : setupMissing ? (
+            <p className="py-3 text-sm text-amber-700 dark:text-amber-400">
+              Leave table abhi setup nahi hai — Supabase (Calling project) mein
+              <strong> leave-requests.sql</strong> chalana hai. Uske baad employee
+              leave apply kar payega.
+            </p>
           ) : pending.length === 0 ? (
             <p className="py-3 text-sm text-slate-500 dark:text-slate-400">
               Koi leave request pending nahi hai. ✅
@@ -128,12 +206,11 @@ export const LeaveTab: React.FC<{
                   <div className="min-w-[180px] flex-1">
                     <p className="text-sm font-semibold">{nameOf(r.emp_id)}</p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {dayLabel(r.date)}
-                      {r.remarks ? ` · ${r.remarks.replace(/^Leave applied:\s*/, '')}` : ''}
+                      {dayLabel(r.leave_date)}{r.reason ? ` · ${r.reason}` : ''}
                     </p>
                   </div>
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-                    Pending — abhi Absent
+                    Pending
                   </span>
                   <div className="flex items-center gap-2">
                     <Button size="sm" disabled={!!actingId} onClick={() => decide(r, true)}
@@ -162,13 +239,13 @@ export const LeaveTab: React.FC<{
               {decided.map((r) => (
                 <div key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-sm">
                   <span className="min-w-[180px] flex-1 font-medium">{nameOf(r.emp_id)}</span>
-                  <span className="text-slate-500 dark:text-slate-400">{dayLabel(r.date)}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.source === 'leave-approved'
+                  <span className="text-slate-500 dark:text-slate-400">{dayLabel(r.leave_date)}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.status === 'approved'
                     ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
                     : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
-                    {r.source === 'leave-approved' ? 'Leave — Approved' : 'Absent — Rejected'}
+                    {r.status === 'approved' ? 'Leave — Approved' : 'Absent — Rejected'}
                   </span>
-                  <span className="w-full text-xs text-slate-400 sm:w-auto">{r.remarks || ''}</span>
+                  <span className="w-full text-xs text-slate-400 sm:w-auto">{r.reason || ''}</span>
                 </div>
               ))}
             </div>
