@@ -74,7 +74,7 @@ export const LeaveTab: React.FC<{
         marked_by: user.id,
       }, { onConflict: 'emp_id,date' });
     if (attErr) {
-      toast.error(attErr.message || 'Attendance save nahi hui');
+      toast.error(attErr.message || 'Could not save attendance');
       return false;
     }
     const { error: reqErr } = await supabase
@@ -88,7 +88,7 @@ export const LeaveTab: React.FC<{
       .eq('id', req.id)
       .eq('status', 'pending');
     if (reqErr) {
-      toast.error(reqErr.message || 'Decision save nahi hua');
+      toast.error(reqErr.message || 'Could not save the decision');
       return false;
     }
     return true;
@@ -126,7 +126,7 @@ export const LeaveTab: React.FC<{
         if (await decideRow(req, false, true)) done += 1;
       }
       if (done > 0) {
-        toast.info(`${done} purani leave request bina decision ke Absent mark ho gayi`);
+        toast.info(`${done} old leave request(s) marked Absent — no decision was made`);
         rows = rows.filter((r) => r.leave_date > cutoff);
         onSaved();
         const fresh = await supabase.from('leave_requests').select(COLS)
@@ -150,16 +150,16 @@ export const LeaveTab: React.FC<{
     const who = nameOf(req.emp_id);
     if (!window.confirm(
       approve
-        ? `${who} ki ${dayLabel(req.leave_date)} ki leave APPROVE karein? Din Leave mark ho jayega.`
-        : `${who} ki ${dayLabel(req.leave_date)} ki leave REJECT karein? Din Absent mark ho jayega.`
+        ? `${who} — approve leave for ${dayLabel(req.leave_date)}? The day will be marked Leave.`
+        : `${who} — reject leave for ${dayLabel(req.leave_date)}? The day will be marked Absent.`
     )) return;
     setActingId(req.id);
     const ok = await decideRow(req, approve);
     setActingId(null);
     if (!ok) return;
     toast.success(approve
-      ? `${who} — ${dayLabel(req.leave_date)} Leave mark ho gayi ✅`
-      : `${who} — ${dayLabel(req.leave_date)} Absent mark ho gayi`);
+      ? `${who} — ${dayLabel(req.leave_date)} marked Leave ✅`
+      : `${who} — ${dayLabel(req.leave_date)} marked Absent`);
     await load();
     onSaved();
   };
@@ -181,7 +181,7 @@ export const LeaveTab: React.FC<{
           </CardTitle>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             <strong>Approve = Leave</strong>, <strong>Reject = Absent</strong>.
-            Decision na ho to leave wale din ke 2 din baad khud Absent mark ho jayegi.
+            If no decision is made, it is marked Absent automatically 2 days after the leave date.
           </p>
         </CardHeader>
         <CardContent className="px-3 pb-2.5 pt-0">
@@ -191,13 +191,13 @@ export const LeaveTab: React.FC<{
             </div>
           ) : setupMissing ? (
             <p className="py-3 text-sm text-amber-700 dark:text-amber-400">
-              Leave table abhi setup nahi hai — Supabase (Calling project) mein
-              <strong> leave-requests.sql</strong> chalana hai. Uske baad employee
-              leave apply kar payega.
+              The leave table is not set up yet — run
+              <strong> leave-requests.sql</strong> in Supabase (Calling project). After that, employees
+              will be able to apply for leave.
             </p>
           ) : pending.length === 0 ? (
             <p className="py-3 text-sm text-slate-500 dark:text-slate-400">
-              Koi leave request pending nahi hai. ✅
+              No leave requests are pending. ✅
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">

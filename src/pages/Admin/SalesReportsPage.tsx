@@ -259,7 +259,7 @@ const SalesReportsPage: React.FC = () => {
               </table>
             </div>
           )}
-          <p className="text-[11px] text-slate-400 mt-1.5">Incentive is paid only on Confirm sales. Employee ke naam par click karne se uski sales khulengi.</p>
+          <p className="text-[11px] text-slate-400 mt-1.5">Incentive is paid only on Confirm sales. Click an employee name to open their sales.</p>
         </CardContent>
       </Card>
 
@@ -343,9 +343,9 @@ const SalesReportsPage: React.FC = () => {
                                         <td className="py-1.5 pr-2 tabular-nums">
                                           {p.customer_phone ? (
                                             <span className="inline-flex items-center gap-2">
-                                              <a href={`tel:${p.customer_phone}`} className="text-blue-700 dark:text-blue-400 hover:underline" title="Call karo">{p.customer_phone}</a>
+                                              <a href={`tel:${p.customer_phone}`} className="text-blue-700 dark:text-blue-400 hover:underline" title="Call">{p.customer_phone}</a>
                                               <a href={`https://wa.me/91${p.customer_phone.replace(/\D/g, '').slice(-10)}`} target="_blank" rel="noreferrer"
-                                                className="text-[11px] font-semibold text-green-700 dark:text-green-400 hover:underline" title="WhatsApp karo">WhatsApp</a>
+                                                className="text-[11px] font-semibold text-green-700 dark:text-green-400 hover:underline" title="WhatsApp">WhatsApp</a>
                                             </span>
                                           ) : '—'}
                                         </td>

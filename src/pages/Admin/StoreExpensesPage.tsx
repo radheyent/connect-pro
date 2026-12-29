@@ -547,7 +547,7 @@ const StoreExpensesPage: React.FC = () => {
           </div>
           <div className="divide-y divide-slate-100">
             {categoryBreakdown.length === 0 ? (
-              <div className="p-6 text-center text-slate-400 text-sm">Is period me koi expense nahi hai</div>
+              <div className="p-6 text-center text-slate-400 text-sm">No expenses in this period</div>
             ) : categoryBreakdown.map(c => (
               <div key={c.category} className="flex items-center justify-between gap-3 p-3.5">
                 <div className="flex items-center gap-3 min-w-0">
@@ -604,7 +604,7 @@ const StoreExpensesPage: React.FC = () => {
           {loading ? (
             <div className="p-10 text-center text-slate-400 text-sm">Loading...</div>
           ) : combinedRows.length === 0 ? (
-            <div className="p-10 text-center text-slate-400 text-sm">Is mahine me koi entry nahi hai</div>
+            <div className="p-10 text-center text-slate-400 text-sm">No entries this month</div>
           ) : combinedRows.map((row) => {
             const isExpense = row.kind === 'expense';
             const date = isExpense ? row.expense_date : row.credit_date;
@@ -744,7 +744,7 @@ const StoreExpensesPage: React.FC = () => {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><FileSpreadsheet className="h-5 w-5" /> Bulk Upload Expenses</DialogTitle>
-            <DialogDescription>Excel file se ek saath kai office expenses upload karo.</DialogDescription>
+            <DialogDescription>Upload many office expenses at once from an Excel file.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <Button variant="outline" size="sm" onClick={downloadSample} className="w-full">
