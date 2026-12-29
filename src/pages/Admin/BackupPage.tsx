@@ -380,7 +380,7 @@ const BackupPage: React.FC = () => {
         <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="text-sm flex items-center gap-2">
             <Database className="h-4 w-4 text-blue-500" />
-            Database Tables — Kitna Data Hai
+            Database Tables — Row Counts
             <Button size="sm" variant="outline" className="ml-auto h-8 gap-1" onClick={loadCounts} disabled={loadingCounts}>
               <RefreshCw className={`h-3.5 w-3.5 ${loadingCounts ? 'animate-spin' : ''}`} /> Refresh
             </Button>
@@ -397,7 +397,7 @@ const BackupPage: React.FC = () => {
               <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 {group.title}
                 <span className="ml-2 font-medium normal-case tracking-normal text-slate-400">
-                  {loadingCounts ? 'gin raha hai…' : `${group.tables.reduce((sum, t) => sum + (dataCounts[`${group.prefix}:${t.name}`] ?? 0), 0).toLocaleString()} rows total`}
+                  {loadingCounts ? 'counting…' : `${group.tables.reduce((sum, t) => sum + (dataCounts[`${group.prefix}:${t.name}`] ?? 0), 0).toLocaleString()} rows total`}
                 </span>
               </p>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
@@ -410,8 +410,8 @@ const BackupPage: React.FC = () => {
                         <span className="block truncate text-[10px] text-slate-400">{name}</span>
                       </span>
                       <span className={`shrink-0 text-sm font-bold tabular-nums ${value === null ? 'text-amber-600 dark:text-amber-400' : 'text-slate-800 dark:text-slate-100'}`}
-                        title={value === null ? 'Table nahi mili — setup SQL chalana baki hai' : undefined}>
-                        {loadingCounts ? '…' : value === null ? 'setup baki' : (value ?? 0).toLocaleString()}
+                        title={value === null ? 'Table not found — setup SQL is still pending' : undefined}>
+                        {loadingCounts ? '…' : value === null ? 'setup pending' : (value ?? 0).toLocaleString()}
                       </span>
                     </div>
                   );

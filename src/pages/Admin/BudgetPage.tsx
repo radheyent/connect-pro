@@ -124,7 +124,7 @@ const BudgetPage: React.FC = () => {
       setBudgets(prev => ({ ...prev, [empId]: payload }));
       toast.success('Spend limit saved');
     } catch (e: any) {
-      toast.error(e.message || 'Save fail ho gaya');
+      toast.error(e.message || 'Save failed');
     } finally {
       setSaving(null);
     }
@@ -147,7 +147,7 @@ const BudgetPage: React.FC = () => {
         </div>
         <div>
           <h2 className="text-xl font-bold text-slate-800">Employee Spend Limit</h2>
-          <p className="text-sm text-slate-500">Har employee ka monthly expense budget set karo — {format(new Date(), 'MMMM yyyy')}</p>
+          <p className="text-sm text-slate-500">Set each employee's monthly expense budget — {format(new Date(), 'MMMM yyyy')}</p>
         </div>
       </div>
 
@@ -160,7 +160,7 @@ const BudgetPage: React.FC = () => {
           {loading ? (
             <div className="p-10 text-center text-slate-400 text-sm">Loading...</div>
           ) : rows.length === 0 ? (
-            <div className="p-10 text-center text-slate-400 text-sm">Koi active employee/field boy nahi mila</div>
+            <div className="p-10 text-center text-slate-400 text-sm">No active employee / field boy found</div>
           ) : rows.map(row => (
             <div key={row.id} className="p-4 space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
