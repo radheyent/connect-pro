@@ -93,7 +93,7 @@ const FieldBoyClosedSalesView: React.FC = () => {
   // ── Feature 1 — my own pending follow-ups (scoped, see below) ──
   const [followUps, setFollowUps] = useState<SalesRecord[]>([]);
   const [followUpsLoading, setFollowUpsLoading] = useState(true);
-  // ── Feature 2 — my daily target (today) ──
+  // ── Feature 2 — my monthly target ──
   const [targetToday, setTargetToday] = useState<number | null>(null);
   const [achievedToday, setAchievedToday] = useState(0);
   const [targetLoading, setTargetLoading] = useState(true);
@@ -275,7 +275,7 @@ const FieldBoyClosedSalesView: React.FC = () => {
     }
   }, [user, scopeSalesQuery]);
 
-  // ── Feature 2 — my daily target (today) ────────────────────
+  // ── Feature 2 — my monthly target ────────────────────
   // Target comes from sales_targets (set by Admin); achieved =
   // sales I CLOSED with sale_date = today whose status is
   // Confirm or Pending — Cancelled sales do NOT count (C-S4).
@@ -283,13 +283,13 @@ const FieldBoyClosedSalesView: React.FC = () => {
     if (!isSalesConfigured || !user) { setTargetLoading(false); return; }
     setTargetLoading(true);
     try {
-      const today = todayLocal();
+      const month = todayLocal().slice(0, 7);
       const [tRes, aRes] = await Promise.all([
         supabaseSales.from('sales_targets').select('target_count')
-          .eq('employee_id', user.id).eq('target_date', today).maybeSingle(),
+          .eq('employee_id', user.id).eq('target_date', `${month}-01`).maybeSingle(),
         scopeSalesQuery(
           supabaseSales.from('sales_records').select('employee_id,final_remarks,remarks'),
-        ).eq('sale_date', today).limit(5000),
+        ).eq('month', month).limit(5000),
       ]);
       if (tRes.error && (tRes.error as any).code !== 'PGRST116') throw tRes.error;
       if (aRes.error) throw aRes.error;
@@ -299,7 +299,7 @@ const FieldBoyClosedSalesView: React.FC = () => {
       setAchievedToday(((aRes.data || []) as Array<{ final_remarks?: string | null; remarks?: string | null }>).filter(
         (r) => deriveSaleStatus(r.final_remarks, r.remarks) !== 'Cancel').length);
     } catch (e: any) {
-      toast.error("Failed to load today's target: " + e.message);
+      toast.error("Failed to load monthly target: " + e.message);
     } finally {
       setTargetLoading(false);
     }
@@ -445,24 +445,24 @@ const FieldBoyClosedSalesView: React.FC = () => {
         ]}
       />
 
-      {/* ── Feature 2 — Today's target ────────────────────────── */}
+      {/* ── Feature 2 — Monthly target ────────────────────────── */}
       <Card className="py-0 gap-0">
         <CardContent className="px-3 py-2.5 flex items-center gap-3 flex-wrap">
           <Target className="h-5 w-5 text-blue-600 shrink-0" />
           {targetLoading ? (
-            <span className="text-[13px] text-slate-400">Loading today's target…</span>
+            <span className="text-[13px] text-slate-400">Loading monthly target…</span>
           ) : targetToday === null ? (
             <span className="text-[13px]">
-              <strong>Today's target:</strong> not set yet — ask Admin to set a target.
+              <strong>Monthly target:</strong> not set yet — ask Admin to set a target.
               Today you have <strong>{achievedToday}</strong> sales.
             </span>
           ) : (
             <>
               <span className="text-[13px]">
-                <strong>Today's target: {achievedToday} of {targetToday}</strong>
+                <strong>Monthly target: {achievedToday} of {targetToday}</strong>
                 {targetToday > 0 && achievedToday >= targetToday ? ' — Target reached!' : ''}
               </span>
-              <span className="block h-2 flex-1 min-w-[140px] rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achievedToday} of ${targetToday} sales today`}>
+              <span className="block h-2 flex-1 min-w-[140px] rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" title={`${achievedToday} of ${targetToday} sales this month`}>
                 <span
                   className={`block h-full rounded-full ${targetToday > 0 && achievedToday >= targetToday ? 'bg-green-500' : 'bg-blue-500'}`}
                   style={{ width: `${targetToday > 0 ? Math.min(100, Math.round((achievedToday / targetToday) * 100)) : achievedToday > 0 ? 100 : 0}%` }}

@@ -265,21 +265,21 @@ const SalesRecordForm: React.FC<Props> = ({
         setDuplicates(hits);
         const sameDate = hits.filter((d) => d.sale_date === saleDate);
         if (sameDate.length > 0) {
-          toast.error('⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop)');
+          toast.error('⚠ This number already exists on the same date — duplicate entry will not be saved (hard stop)');
           return;
         }
         if (!isAdmin) {
-          toast.error('⚠ Ye number already system mein hai (dusri date par) — duplicate entry sirf admin confirm karke save kar sakta hai');
+          toast.error('⚠ This number already exists in the system (another date) — only an admin can confirm and save a duplicate entry');
           return;
         }
         if (!dupConfirmed) {
-          toast.error('⚠ Ye number already system mein hai (dusri date par) — admin confirmation tick karo tabhi save hoga');
+          toast.error('⚠ This number already exists in the system (another date) — tick admin confirmation to save');
           return;
         }
         // Admin ne confirm kar diya — different-date duplicate save hoga.
       }
     } catch {
-      toast.error('Duplicate check fail ho gaya — dobara try karo');
+      toast.error('Duplicate check failed — please try again');
       return;
     }
     // Follow-up date only applies to Pending sales (C-S9): a date
@@ -431,7 +431,7 @@ const SalesRecordForm: React.FC<Props> = ({
           {sameDateDups.length > 0 ? (
             <div role="alert" className="rounded-lg border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-950/40 p-3">
               <p className="text-xs font-bold text-red-800 dark:text-red-300">
-                ⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop).
+                ⚠ This number already exists on the same date — duplicate entry will not be saved (hard stop).
               </p>
               <ul className="mt-1 space-y-0.5 text-xs font-semibold text-red-800 dark:text-red-300 list-disc pl-4">
                 {duplicates.map((d, i) => (
@@ -439,13 +439,13 @@ const SalesRecordForm: React.FC<Props> = ({
                 ))}
               </ul>
               <p className="mt-2 text-xs font-bold text-red-800 dark:text-red-300">
-                Saving is blocked for everyone (admin included) — same date par ek number ki dusri entry nahi hogi.
+                Saving is blocked for everyone (admin included) — a second entry for the same number on the same date is not allowed.
               </p>
             </div>
           ) : otherDateDups.length > 0 ? (
             <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
               <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                ⚠ Ye number already system mein hai (dusri date par) — duplicate entry hai.
+                ⚠ This number already exists in the system (another date) — this is a duplicate entry.
               </p>
               <ul className="mt-1 space-y-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 list-disc pl-4">
                 {otherDateDups.map((d, i) => (
@@ -455,11 +455,11 @@ const SalesRecordForm: React.FC<Props> = ({
               {isAdmin ? (
                 <label className="flex items-start gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
                   <input type="checkbox" className="mt-0.5" checked={dupConfirmed} onChange={(e) => setDupConfirmed(e.target.checked)} />
-                  Admin confirmation — duplicate number ki entry save karo
+                  Admin confirmation — save this duplicate-number entry
                 </label>
               ) : (
                 <p className="mt-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                  Saving is blocked — duplicate entry sirf admin confirm karke save kar sakta hai.
+                  Saving is blocked — only an admin can confirm and save a duplicate entry.
                 </p>
               )}
             </div>
@@ -484,7 +484,7 @@ const SalesRecordForm: React.FC<Props> = ({
               <div className="flex items-center gap-1.5 mt-1.5">
                 {[0, 100, 200].map((v) => chip(expense === String(v) || (v === 0 && expense === ''), () => setExpense(v === 0 ? '' : String(v)), `₹${v}`))}
               </div>
-              <p className={helpCls}>Visit charge — no charge hai to 0 / blank.</p>
+              <p className={helpCls}>Visit charge — leave 0 / blank if there is no charge.</p>
             </div>
             <div>
               <label className={labelCls}>Credit — if collected (₹)</label>
@@ -500,7 +500,7 @@ const SalesRecordForm: React.FC<Props> = ({
               <div className="flex items-center gap-1.5 mt-1.5">
                 {[0, 100, 200, 500].map((v) => chip(credit === String(v) || (v === 0 && credit === ''), () => setCredit(v === 0 ? '' : String(v)), `₹${v}`))}
               </div>
-              <p className={helpCls}>Customer se collected amount — nahi mila to 0 / blank.</p>
+              <p className={helpCls}>Amount collected from the customer — leave 0 / blank if not received.</p>
             </div>
           </div>
         </div>
@@ -520,7 +520,7 @@ const SalesRecordForm: React.FC<Props> = ({
                   chip(derivedStatus === st, () => setFinalRemarks(st), st))}
               </div>
               <Input placeholder="Blank = Confirm, or type Pending / Cancel" value={finalRemarks} onChange={(e) => setFinalRemarks(e.target.value)} className={inputCls} />
-              <p className={helpCls}>Sale ka status yahin se banta hai — Confirm / Pending / Cancel.</p>
+              <p className={helpCls}>The sale status comes from this — Confirm / Pending / Cancel.</p>
             </div>
             <div>
               <label className={labelCls}>Expense Remarks</label>
@@ -534,7 +534,7 @@ const SalesRecordForm: React.FC<Props> = ({
                   This sale is {derivedStatus} — the follow-up date will not be saved (follow-ups only apply to Pending sales).
                 </p>
               ) : (
-                <p className={helpCls}>Sirf Pending sales ke liye — Follow-ups tab mein dikhega.</p>
+                <p className={helpCls}>Only for Pending sales — it will show in the Follow-ups tab.</p>
               )}
             </div>
           </div>
