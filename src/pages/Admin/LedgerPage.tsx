@@ -235,7 +235,7 @@ const LedgerPage: React.FC = () => {
           {loading ? (
             <div className="p-10 text-center text-slate-400 text-sm">Loading...</div>
           ) : rowsWithBalance.length === 0 ? (
-            <div className="p-10 text-center text-slate-400 text-sm">Koi entry nahi mili</div>
+            <div className="p-10 text-center text-slate-400 text-sm">No entries found</div>
           ) : rowsWithBalance.map(r => (
             <div key={r.id} className="flex items-center justify-between gap-3 p-3.5 hover:bg-slate-50">
               <div className="flex items-center gap-3 min-w-0">
