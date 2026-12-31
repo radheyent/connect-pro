@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { LogIn, LogOut, Clock, CalendarCheck, Loader2, Info, CalendarOff } from 'lucide-react';
+import { LogIn, LogOut, CalendarCheck, Loader2, Info, CalendarOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import {
@@ -71,13 +71,13 @@ const dayLabel = (d: string): string =>
  *  - Check-out before the half-day time (3:00 PM) turns the day into a Half Day (done by the database).
  *  - A gentle reminder is shown the day after the late / early streak set in
  *    the Attendance Rules (streak_days) is reached.
- *  - Apply Leave (Ricky, 28 Dec 2026 — NO new table): applying writes
- *    the day into the SAME attendance table as status 'absent' with
- *    source 'leave-pending'. Admin approve -> status 'leave'
- *    (source 'leave-approved'); reject or no decision -> the day
- *    stays Absent, exactly as Ricky asked.
+ *  - Apply Leave: applications live in the leave_requests table
+ *    (leave-requests.sql; Ricky approved the table on 29 Dec 2026
+ *    after attendance RLS blocked the employee insert). Admin
+ *    approve -> attendance 'leave'; reject / no decision ->
+ *    attendance 'absent'.
  */
-const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
+const AttendanceTodayCard: React.FC<{ onChanged?: () => void; variant?: 'dashboard' | 'attendance' }> = ({ onChanged, variant = 'attendance' }) => {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
   const userId = user?.id;
@@ -98,8 +98,8 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   // B-F44: correction request (frontend-only — no backend table yet).
   const [correctOpen, setCorrectOpen] = useState(false);
   const [correctTime, setCorrectTime] = useState('');
-  // Leave application (no new table — attendance row, source 'leave-pending')
-  const [pendingLeaves, setPendingLeaves] = useState<TodayRow[]>([]);
+  // Leave applications (leave_requests table)
+  const [pendingLeaves, setPendingLeaves] = useState<Array<{ id: string; leave_date: string; reason: string | null }>>([]);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveDate, setLeaveDate] = useState('');
   const [leaveReason, setLeaveReason] = useState('Sick');
@@ -141,18 +141,18 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       // streak length in the Attendance Rules, not a fixed number of days.
       supabase.rpc('attendance_late_flags', { p_from: shiftDate(t, -(settings.streak_days + 7)), p_to: shiftDate(t, -1) }),
       supabase
-        .from('attendance')
-        .select(COLUMNS)
+        .from('leave_requests')
+        .select('id,leave_date,reason')
         .eq('emp_id', userId)
-        .eq('source', 'leave-pending')
-        .order('date', { ascending: true })
+        .eq('status', 'pending')
+        .order('leave_date', { ascending: true })
         .limit(10),
     ]);
 
     if (todayRes.error) toast.error(todayRes.error.message || "Could not load today's attendance");
     else setToday((todayRes.data as TodayRow) ?? null);
 
-    if (!leaveRes.error) setPendingLeaves((leaveRes.data as TodayRow[]) ?? []);
+    if (!leaveRes.error) setPendingLeaves((leaveRes.data as typeof pendingLeaves) ?? []);
 
     if (!missedRes.error) {
       setMissed(((missedRes.data as Array<{ date: string }>) ?? []).map(r => r.date));
@@ -201,12 +201,11 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
     await refresh();
   };
 
-  // ── Apply Leave ─────────────────────────────────────────────────────────
-  // No new table: the application IS an attendance row —
-  // status 'absent' + source 'leave-pending' + reason in remarks.
-  // Admin approve flips it to 'leave'; reject / no decision leaves
-  // it Absent. A day already Present / Half Day / Leave / Week Off /
-  // Holiday (or checked in) cannot be applied for.
+  // ── Apply Leave (leave_requests table) ────────────────────────────────
+  // Employee sirf application daalta hai; attendance admin ke
+  // decision par banti hai — Approve = Leave, Reject/no decision
+  // = Absent. Jis din pehle se Present/Half Day/Leave/Week Off/
+  // Holiday hai (ya check-in ho gaya), us din apply nahi hoga.
   const openLeave = () => {
     setLeaveDate(istToday());
     setLeaveReason('Sick');
@@ -216,10 +215,10 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
 
   const applyLeave = async () => {
     if (!userId || applyingLeave) return;
-    if (!leaveDate) { toast.error('Leave ki date chunein'); return; }
+    if (!leaveDate) { toast.error('Select the leave date'); return; }
     const t = istToday();
     if (leaveDate < shiftDate(t, -7) || leaveDate > shiftDate(t, 60)) {
-      toast.error('Leave sirf pichhle 7 din se aane wale 60 din ke beech apply ho sakti hai');
+      toast.error('Leave can be applied from 7 days ago to 60 days ahead');
       return;
     }
     setApplyingLeave(true);
@@ -229,43 +228,41 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         .eq('emp_id', userId).eq('date', leaveDate).maybeSingle();
       if (readErr) throw readErr;
       const ex = existing as TodayRow | null;
-      if (ex && ex.source === 'leave-pending') {
-        toast.info('Is date ki leave pehle se applied hai — admin approval pending hai');
-        setLeaveOpen(false);
-        return;
-      }
       if (ex && (ex.check_in_at || ['present', 'halfday', 'leave', 'weekoff', 'holiday'].includes(ex.status))) {
-        toast.error(`Is din ki attendance pehle se ${STATUS_LABEL[ex.status] ?? ex.status} hai — leave apply nahi ho sakti`);
+        toast.error(`Attendance for this day is already ${STATUS_LABEL[ex.status] ?? ex.status} — leave cannot be applied`);
         return;
       }
       const reasonText = leaveNote.trim() ? `${leaveReason} — ${leaveNote.trim()}` : leaveReason;
-      const payload = {
-        status: 'absent',
-        source: 'leave-pending',
-        remarks: `Leave applied: ${reasonText}`,
-        marked_by: userId,
-      };
-      const { error } = ex
-        ? await supabase.from('attendance').update(payload).eq('id', ex.id).eq('emp_id', userId)
-        : await supabase.from('attendance').insert({ emp_id: userId, date: leaveDate, ...payload });
-      if (error) throw error;
-      toast.success('Leave applied ✅ Admin approve karega to Leave mark hogi, warna Absent rahegi');
+      const { error } = await supabase.from('leave_requests').insert({
+        emp_id: userId,
+        leave_date: leaveDate,
+        reason: reasonText,
+      });
+      if (error) {
+        if ((error as { code?: string }).code === '23505') {
+          toast.info('Leave for this date is already applied — admin approval is pending');
+          setLeaveOpen(false);
+          return;
+        }
+        throw error;
+      }
+      toast.success('Leave applied ✅ Approved = Leave, otherwise Absent');
       setLeaveOpen(false);
       await refresh();
     } catch (e: any) {
-      toast.error(e?.message || 'Leave apply nahi ho payi — admin ko bata dein');
+      toast.error(e?.message || 'Could not apply leave — please tell your admin');
     } finally {
       setApplyingLeave(false);
     }
   };
 
-  const cancelLeave = async (rowId: string) => {
+  const cancelLeave = async (requestId: string) => {
     if (!userId) return;
     const { error } = await supabase
-      .from('attendance').delete()
-      .eq('id', rowId).eq('emp_id', userId).eq('source', 'leave-pending');
-    if (error) toast.error(error.message || 'Leave cancel nahi ho payi — admin ko bata dein');
-    else toast.success('Leave application cancel ho gayi');
+      .from('leave_requests').delete()
+      .eq('id', requestId).eq('emp_id', userId).eq('status', 'pending');
+    if (error) toast.error(error.message || 'Could not cancel leave — please tell your admin');
+    else toast.success('Leave application cancelled');
     await refresh();
   };
 
@@ -361,151 +358,89 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         </div>
       )}
 
-      <Card className="overflow-hidden">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base sm:text-lg">
-            <span className="flex items-center gap-2">
-              <CalendarCheck className="h-5 w-5 text-blue-600" />
+      {/* Simple card (Ricky, 29 Dec 2026): heading ke side mein
+          dono button, neeche sirf ek line status. Phone par bhi
+          kam jagah — buttons heading ke saath ek line mein. */}
+      <Card className="overflow-hidden py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="flex items-center gap-1.5 text-sm font-bold dark:text-white">
+              <CalendarCheck className="h-4 w-4 text-blue-600" />
               Today's Attendance
+              <span className="text-xs font-medium text-slate-400">{heading} · {clock}</span>
             </span>
-            <span className="flex items-center gap-1.5 text-sm font-medium text-slate-500 dark:text-slate-400">
-              <Clock className="h-4 w-4" />
-              {clock}
-            </span>
-          </CardTitle>
-          <p className="text-sm text-slate-500 dark:text-slate-400">{heading}</p>
-        </CardHeader>
-
-        <CardContent>
-          {loading ? (
-            <Skeleton className="h-20 w-full rounded-xl" />
-          ) : state === 'none' ? (
-            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="font-semibold">You have not checked in yet</p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Press Check In when you start work. The time is recorded automatically. Shift:{' '}
-                  {clock12(settings.shift_start)} – {clock12(settings.shift_end)}.
-                </p>
-              </div>
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-                <Button
-                  onClick={checkIn}
-                  disabled={!!acting}
-                  className="h-12 w-full gap-2 bg-green-600 px-6 text-base text-white hover:bg-green-700 sm:w-auto"
-                >
-                  {acting === 'in' ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogIn className="h-5 w-5" />}
+            <span className="flex w-full items-center gap-1.5 sm:ml-auto sm:w-auto">
+              {state === 'open' ? (
+                <Button onClick={requestCheckOut} disabled={!!acting}
+                  className="h-9 flex-1 gap-1.5 bg-orange-600 px-4 text-sm text-white hover:bg-orange-700 sm:flex-none">
+                  {acting === 'out' ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+                  Check Out
+                </Button>
+              ) : state === 'none' && !pendingLeaves.some((l) => l.leave_date === todayStr) ? (
+                <Button onClick={checkIn} disabled={!!acting}
+                  className="h-9 flex-1 gap-1.5 bg-green-600 px-4 text-sm text-white hover:bg-green-700 sm:flex-none">
+                  {acting === 'in' ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
                   Check In
                 </Button>
-                <Button
-                  onClick={openLeave}
-                  variant="outline"
-                  className="h-12 w-full gap-2 border-blue-300 px-6 text-base text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40 sm:w-auto"
-                >
-                  <CalendarOff className="h-5 w-5" />
+              ) : null}
+              {!(variant === 'dashboard' && pendingLeaves.some((l) => l.leave_date === todayStr)) && (
+                <Button onClick={openLeave} variant="outline"
+                  className="h-9 flex-1 gap-1.5 border-blue-300 px-4 text-sm text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40 sm:flex-none">
+                  <CalendarOff className="h-4 w-4" />
                   Apply Leave
                 </Button>
-              </div>
-            </div>
-          ) : state === 'open' ? (
-            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', STATUS_STYLE[row.status])}>
-                  {STATUS_LABEL[row.status] ?? row.status}
-                </span>
-                <p className="text-sm">
-                  Checked in at <span className="font-semibold">{inLabel(row)}</span>
-                  {elapsed !== null && (
-                    <>
-                      {'  •  '}Working time so far: <span className="font-semibold">{fmtMinutes(elapsed)}</span>
-                    </>
-                  )}
-                </p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">Press Check Out when you finish work.</p>
-              </div>
-              <Button
-                onClick={requestCheckOut}
-                disabled={!!acting}
-                className="h-12 w-full gap-2 bg-orange-600 px-6 text-base text-white hover:bg-orange-700 sm:w-auto"
-              >
-                {acting === 'out' ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
-                Check Out
-              </Button>
-            </div>
-          ) : state === 'done' ? (
-            <div className="space-y-1">
-              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', STATUS_STYLE[row.status])}>
-                {STATUS_LABEL[row.status] ?? row.status}
-              </span>
-              <p className="text-sm">
-                Checked in <span className="font-semibold">{inLabel(row)}</span>
-                {'  •  '}Checked out <span className="font-semibold">{outLabel(row)}</span>
-                {'  •  '}Worked <span className="font-semibold">{fmtMinutes(workedMinutes(row))}</span>
-              </p>
-              {row.status === 'halfday' ? (
-                <p className="text-sm text-amber-700 dark:text-amber-400">
-                  Checked out before {clock12(settings.halfday_before)}, so today is counted as a Half Day.
-                </p>
-              ) : (
-                <p className="text-sm text-green-700 dark:text-green-400">Your day is complete. ✅</p>
               )}
-            </div>
-          ) : row.source === 'leave-pending' ? (
-            <div className="space-y-1">
+            </span>
+          </div>
+        </CardHeader>
+
+        <CardContent className="px-3 pb-2.5 pt-0">
+          {loading ? (
+            <Skeleton className="h-6 w-full rounded-lg" />
+          ) : pendingLeaves.some((l) => l.leave_date === todayStr) ? (
+            <p className="flex flex-wrap items-center gap-2 text-sm">
               <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
                 Leave Applied — Approval Pending
               </span>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                {row.remarks ? `${row.remarks}. ` : ''}
-                Admin approve karega to aaj <strong>Leave</strong> mark hogi, warna <strong>Absent</strong> rahegi.
-              </p>
-            </div>
+              <span className="text-slate-500 dark:text-slate-400">Approved = Leave, otherwise Absent</span>
+            </p>
+          ) : state === 'none' ? null : state === 'open' ? (
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', STATUS_STYLE[row.status])}>
+                {STATUS_LABEL[row.status] ?? row.status}
+              </span>
+              <span>In <strong>{inLabel(row)}</strong>{elapsed !== null && <> · {fmtMinutes(elapsed)} so far</>}</span>
+            </p>
+          ) : state === 'done' ? (
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', STATUS_STYLE[row.status])}>
+                {STATUS_LABEL[row.status] ?? row.status}
+              </span>
+              <span>In <strong>{inLabel(row)}</strong> · Out <strong>{outLabel(row)}</strong> · {fmtMinutes(workedMinutes(row))}</span>
+              {row.status === 'halfday'
+                ? <span className="text-amber-700 dark:text-amber-400">{clock12(settings.halfday_before)} check-out — Half Day</span>
+                : <span className="text-green-700 dark:text-green-400">Day complete ✅</span>}
+            </p>
           ) : (
-            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', STATUS_STYLE[row.status])}>
-                  {STATUS_LABEL[row.status] ?? row.status}
-                </span>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  This attendance was marked by the admin.{row.remarks ? ` Remarks: ${row.remarks}` : ''}
-                </p>
-              </div>
-              {row.status === 'absent' && (
-                <Button
-                  onClick={openLeave}
-                  variant="outline"
-                  className="h-11 w-full gap-2 border-blue-300 px-5 text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/40 sm:w-auto"
-                >
-                  <CalendarOff className="h-5 w-5" />
-                  Apply Leave
-                </Button>
-              )}
-            </div>
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', STATUS_STYLE[row.status])}>
+                {STATUS_LABEL[row.status] ?? row.status}
+              </span>
+              {row.remarks && <span className="text-slate-500 dark:text-slate-400">{row.remarks}</span>}
+            </p>
           )}
 
-          {/* Apply leave for another day + pending applications */}
-          {state !== 'none' && row.source !== 'leave-pending' && (
-            <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <Button size="sm" variant="ghost" onClick={openLeave}
-                className="gap-1.5 text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40">
-                <CalendarOff className="h-4 w-4" /> Apply Leave (aane wale din ke liye)
-              </Button>
-            </div>
-          )}
           {pendingLeaves.length > 0 && (
-            <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Meri Leave Applications — Approval Pending
-              </p>
+            <div className="mt-2 space-y-1 border-t border-slate-100 pt-2 dark:border-slate-800">
               {pendingLeaves.map((l) => (
-                <div key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                  <span className="font-semibold">{dayLabel(l.date)}</span>
-                  <span className="text-slate-500 dark:text-slate-400">{l.remarks?.replace('Leave applied: ', '') || 'Leave'}</span>
+                <div key={l.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
+                  <span className="font-semibold">{dayLabel(l.leave_date)}</span>
+                  <span className="text-slate-500 dark:text-slate-400">{l.reason || 'Leave'}</span>
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-                    Pending — abhi Absent count hoga
+                    Pending
                   </span>
                   <Button size="sm" variant="ghost" onClick={() => cancelLeave(l.id)}
-                    className="h-7 px-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40">
+                    className="h-6 px-1.5 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40">
                     Cancel
                   </Button>
                 </div>
@@ -543,20 +478,20 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         </DialogContent>
       </Dialog>
 
-      {/* Apply Leave — writes an attendance row (absent + leave-pending) */}
+      {/* Apply Leave — leave_requests table */}
       <Dialog open={leaveOpen} onOpenChange={setLeaveOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Apply Leave</DialogTitle>
             <DialogDescription>
-              Jis din leave par hain, us din ke liye apply karein. Admin approve
-              karega to woh din <strong>Leave</strong> mark hoga — approve nahi
-              hua to <strong>Absent</strong> rahega.
+              Apply for the day you are on leave. If the admin approves,
+              that day is marked <strong>Leave</strong> — otherwise it stays
+              <strong>Absent</strong>.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Leave ki date</label>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Leave date</label>
               <Input type="date" value={leaveDate}
                 min={shiftDate(todayStr, -7)} max={shiftDate(todayStr, 60)}
                 onChange={e => setLeaveDate(e.target.value)} />
@@ -576,7 +511,7 @@ const AttendanceTodayCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">Note (optional)</label>
-              <Input placeholder="e.g. Bukhaar hai, doctor ke paas jana hai"
+              <Input placeholder="e.g. Fever, doctor visit"
                 value={leaveNote} onChange={e => setLeaveNote(e.target.value)} />
             </div>
           </div>

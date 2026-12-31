@@ -14,7 +14,7 @@ import { Star } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import AttendanceTodayCard from '@/components/attendance/AttendanceTodayCard';
-import { avgMinutes, clock12, dayHours, fetchAttendanceSettings, fmtMinutes, istToday } from '@/lib/attendanceRules';
+import { avgMinutes, clock12, dayHours, fetchAttendanceSettings, fmtMinutes, istToday, shiftDate, type LateFlag } from '@/lib/attendanceRules';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -213,6 +213,8 @@ const MyAttendancePage: React.FC = () => {
   const [month, setMonth] = useState<string>(() => monthOf(istToday()));
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [summary, setSummary] = useState<MonthSummary | null>(null);
+  // Late Come days this month (same database rule as admin LC)
+  const [lateDays, setLateDays] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [loadingMonth, setLoadingMonth] = useState(true);
   // B-F47: the record opened from a calendar cell
@@ -234,7 +236,7 @@ const MyAttendancePage: React.FC = () => {
       const req = ++monthReq.current;
       setLoadingMonth(true);
       try {
-        const [recRes, sumRes] = await Promise.all([
+        const [recRes, sumRes, lateRes] = await Promise.all([
           supabase
             .from('attendance')
             .select(ROW_COLUMNS)
@@ -243,12 +245,23 @@ const MyAttendancePage: React.FC = () => {
             .lt('date', nextMonthStart(m))
             .order('date', { ascending: false }),
           supabase.rpc('attendance_month_summary', { p_month: m }),
+          supabase.rpc('attendance_late_flags', {
+            p_from: `${m}-01`,
+            p_to: shiftDate(nextMonthStart(m), -1),
+          }),
         ]);
         if (req !== monthReq.current) return;
         if (recRes.error) throw recRes.error;
         if (sumRes.error) throw sumRes.error;
         setRows((recRes.data as AttendanceRow[]) ?? []);
         setSummary(((sumRes.data as MonthSummary[]) ?? [])[0] ?? null);
+        setLateDays(
+          lateRes.error
+            ? null
+            : ((lateRes.data as LateFlag[]) ?? []).filter(
+                f => f.employee_id === userId && f.late_minutes > 0
+              ).length
+        );
       } catch (e: any) {
         if (req === monthReq.current) {
           toast.error(e?.message || 'Could not load attendance');
@@ -357,6 +370,7 @@ const MyAttendancePage: React.FC = () => {
           <StatCard label="Week Off" value={fmtDays(summary?.weekoff_days)} tone="text-purple-600" />
           <StatCard label="Holiday" value={fmtDays(summary?.holiday_days)} tone="text-cyan-600" />
           <StatCard label="Absent" value={fmtDays(summary?.absent_days)} tone="text-red-600" />
+          <StatCard label="Late Come" value={lateDays === null ? '—' : String(lateDays)} tone="text-orange-600" />
           <StatCard label="Not Marked" value={fmtDays(summary?.unmarked_days)} tone="text-slate-500" />
           <StatCard
             label={`Payable Days / ${summary?.days_in_month ?? '—'}`}

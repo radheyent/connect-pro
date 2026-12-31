@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { supabase } from '@/lib/supabase';
+import { supabaseSales, isSalesConfigured } from '@/lib/supabaseSales';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import {
   Download, RotateCcw, AlertTriangle, Loader2,
   CheckCircle2, Database, FileSpreadsheet, Trash2,
-  ShieldAlert, Info, Clock
+  ShieldAlert, Info, Clock, RefreshCw
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -24,6 +25,41 @@ const RESET_TABLES: Array<{ name: string; label: string }> = [
   { name: 'admin_credits',     label: 'Admin Credits' },
   { name: 'expense_budgets',   label: 'Expense Budgets' },
   { name: 'archived_leads',    label: 'Archived Leads' },
+];
+
+// SAARI tables (Ricky, 29 Dec 2026): admin Backup mein dekh sake
+// kis table mein kitna data hai. Dono Supabase project alag-alag.
+// Nayi table bane to yahan ek line jod do.
+const CALLING_TABLES: Array<{ name: string; label: string }> = [
+  { name: 'user_profiles',             label: 'User Profiles' },
+  { name: 'leads',                     label: 'Leads' },
+  { name: 'archived_leads',            label: 'Archived Leads' },
+  { name: 'call_attempts',             label: 'Call Attempts' },
+  { name: 'whatsapp_messages',         label: 'WhatsApp Messages' },
+  { name: 'attendance',                label: 'Attendance' },
+  { name: 'leave_requests',            label: 'Leave Requests' },
+  { name: 'attendance_monthly_summary', label: 'Attendance Monthly Summary' },
+  { name: 'attendance_settings',       label: 'Attendance Settings' },
+  { name: 'employee_details',          label: 'Employee Details' },
+  { name: 'employee_documents',        label: 'Employee Documents' },
+  { name: 'employee_payroll',          label: 'Employee Payroll' },
+  { name: 'salary_slips',              label: 'Salary Slips' },
+  { name: 'incentives',                label: 'Incentives' },
+  { name: 'field_expenses',            label: 'Field Expenses' },
+  { name: 'office_expenses',           label: 'Office Expenses' },
+  { name: 'employee_expenses',         label: 'Employee Expenses' },
+  { name: 'admin_credits',             label: 'Admin Credits' },
+  { name: 'expense_budgets',           label: 'Expense Budgets' },
+  { name: 'announcements',             label: 'Announcements' },
+  { name: 'app_settings',              label: 'App Settings' },
+  { name: 'push_subscriptions',        label: 'Push Subscriptions' },
+];
+const SALES_TABLES: Array<{ name: string; label: string }> = [
+  { name: 'sales_records',        label: 'Sales Records' },
+  { name: 'sales_uploads',        label: 'Sales Uploads' },
+  { name: 'sales_incentive_rates', label: 'Sales Incentive Rates' },
+  { name: 'sales_targets',        label: 'Sales Targets' },
+  { name: 'sales_audit',          label: 'Sales Audit' },
 ];
 
 // Tables always preserved
@@ -71,7 +107,7 @@ const BackupPage: React.FC = () => {
   const [progress,     setProgress]     = useState<string[]>([]);
   const [lastBackup,   setLastBackup]   = useState<string | null>(null);
   const [lastReset,    setLastReset]    = useState<string | null>(null);
-  const [dataCounts,   setDataCounts]   = useState<Record<string, number>>({});
+  const [dataCounts,   setDataCounts]   = useState<Record<string, number | null>>({});
   const [loadingCounts, setLoadingCounts] = useState(true);
   const [backupDoneThisSession, setBackupDoneThisSession] = useState(false);
 
@@ -83,16 +119,22 @@ const BackupPage: React.FC = () => {
 
   const loadCounts = async () => {
     setLoadingCounts(true);
-    const counts: Record<string, number> = {};
-    await Promise.all(RESET_TABLES.map(async ({ name }) => {
-      const { count } = await supabase.from(name).select('*', { count: 'exact', head: true });
-      counts[name] = count || 0;
-    }));
+    const counts: Record<string, number | null> = {};
+    await Promise.all([
+      ...CALLING_TABLES.map(async ({ name }) => {
+        const { count, error } = await supabase.from(name).select('*', { count: 'exact', head: true });
+        counts[`calling:${name}`] = error ? null : (count ?? 0);
+      }),
+      ...(isSalesConfigured ? SALES_TABLES.map(async ({ name }) => {
+        const { count, error } = await supabaseSales.from(name).select('*', { count: 'exact', head: true });
+        counts[`sales:${name}`] = error ? null : (count ?? 0);
+      }) : []),
+    ]);
     setDataCounts(counts);
     setLoadingCounts(false);
   };
 
-  const totalRows = Object.values(dataCounts).reduce((s: number, v: number) => s + v, 0);
+  const totalRows = RESET_TABLES.reduce((sum, { name }) => sum + (dataCounts[`calling:${name}`] ?? 0), 0);
   const addLog = (msg: string) => setProgress(p => [...p, msg]);
 
   // ── BACKUP ────────────────────────────────────────────────────────────────
@@ -333,28 +375,50 @@ const BackupPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Supabase data counts */}
-      <Card>
-        <CardHeader className="pb-2">
+      {/* Saari tables ka record — kis table mein kitna data hai */}
+      <Card className="py-0 gap-0">
+        <CardHeader className="px-3 pt-2.5 pb-1.5">
           <CardTitle className="text-sm flex items-center gap-2">
             <Database className="h-4 w-4 text-blue-500" />
-            Current Supabase Data
-            <span className="ml-auto text-xs font-normal text-slate-400">
-              {loadingCounts ? 'Loading…' : `${totalRows.toLocaleString()} total rows`}
-            </span>
+            Database Tables — Row Counts
+            <Button size="sm" variant="outline" className="ml-auto h-8 gap-1" onClick={loadCounts} disabled={loadingCounts}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingCounts ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
           </CardTitle>
         </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-3 gap-2">
-            {RESET_TABLES.map(({ name, label }) => (
-              <div key={name} className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                <span className="text-xs text-slate-500 truncate">{label}</span>
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 ml-1 shrink-0">
-                  {loadingCounts ? '…' : (dataCounts[name] || 0).toLocaleString()}
+        <CardContent className="px-3 pb-3 pt-0 space-y-3">
+          {([
+            { title: 'Calling Project (Leads + HR)', prefix: 'calling', tables: CALLING_TABLES },
+            ...(isSalesConfigured
+              ? [{ title: 'Sales Project', prefix: 'sales', tables: SALES_TABLES }]
+              : []),
+          ]).map((group) => (
+            <div key={group.prefix}>
+              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {group.title}
+                <span className="ml-2 font-medium normal-case tracking-normal text-slate-400">
+                  {loadingCounts ? 'counting…' : `${group.tables.reduce((sum, t) => sum + (dataCounts[`${group.prefix}:${t.name}`] ?? 0), 0).toLocaleString()} rows total`}
                 </span>
+              </p>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
+                {group.tables.map(({ name, label }) => {
+                  const value = dataCounts[`${group.prefix}:${name}`];
+                  return (
+                    <div key={name} className="flex items-center justify-between gap-1 rounded-lg border border-slate-100 bg-slate-50 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-800">
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{label}</span>
+                        <span className="block truncate text-[10px] text-slate-400">{name}</span>
+                      </span>
+                      <span className={`shrink-0 text-sm font-bold tabular-nums ${value === null ? 'text-amber-600 dark:text-amber-400' : 'text-slate-800 dark:text-slate-100'}`}
+                        title={value === null ? 'Table not found — setup SQL is still pending' : undefined}>
+                        {loadingCounts ? '…' : value === null ? 'setup pending' : (value ?? 0).toLocaleString()}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </CardContent>
       </Card>
 

@@ -463,7 +463,7 @@ export function useIncentiveRates(onSaved?: () => void) {
       const { error } = await supabaseSales.from('sales_incentive_rates')
         .upsert(vals.map((v) => ({ ...v, updated_at: new Date().toISOString() })), { onConflict: 'activation_type' });
       if (error) throw error;
-      toast.success('Incentive rates save ho gaye');
+      toast.success('Incentive rates save so far');
       const m: Record<string, number> = { ...rates };
       vals.forEach((v) => { m[v.activation_type] = v.rate; });
       setRates(m);

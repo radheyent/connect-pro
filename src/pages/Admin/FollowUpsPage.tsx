@@ -144,7 +144,7 @@ const FollowUpsPage: React.FC = () => {
   const saveEdit = async () => {
     if (!editTarget) return;
     if (editForm.location_link.trim() && !/^https?:\/\//i.test(editForm.location_link.trim())) {
-      toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
+      toast.error('Location link must start with http:// or https://'); return;
     }
     setSaving(true);
     try {

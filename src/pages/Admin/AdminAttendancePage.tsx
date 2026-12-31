@@ -64,12 +64,11 @@ const AdminAttendancePage: React.FC = () => {
           .lt('date', to),
         supabase.rpc('attendance_late_flags', { p_from: from, p_to: to }),
         supabase.rpc('attendance_weekoff_flags', { p_from: from, p_to: to }),
-        // Pending leave applications (attendance rows, source
-        // 'leave-pending' — no separate table).
+        // Pending leave applications (leave_requests table).
         supabase
-          .from('attendance')
+          .from('leave_requests')
           .select('id', { count: 'exact', head: true })
-          .eq('source', 'leave-pending'),
+          .eq('status', 'pending'),
       ]);
       if (off) return;
       const lateCount = ((late.data as LateFlag[] | null) ?? []).filter(f => f.eligible && !f.reviewed).length;

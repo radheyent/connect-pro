@@ -571,7 +571,7 @@ const FieldExpensesPage: React.FC = () => {
         </div>
         <div className="divide-y divide-slate-100 md:divide-y-0 md:grid md:grid-cols-2 md:gap-px md:bg-slate-100">
           {userBreakdown.length === 0 ? (
-            <div className="p-6 text-center text-slate-400 text-sm md:col-span-2">Is mahine ka koi approved data nahi hai</div>
+            <div className="p-6 text-center text-slate-400 text-sm md:col-span-2">No approved data for this month</div>
           ) : userBreakdown.map((u) => (
             <div key={u.name} className="flex items-center justify-between gap-2 p-2.5 bg-white">
               <div className="flex items-center gap-2 min-w-0">
@@ -709,7 +709,7 @@ const FieldExpensesPage: React.FC = () => {
           {loading ? (
             <div className="p-10 text-center text-slate-400 text-sm">Loading...</div>
           ) : combined.length === 0 ? (
-            <div className="p-10 text-center text-slate-400 text-sm">Is filter me koi entry nahi hai</div>
+            <div className="p-10 text-center text-slate-400 text-sm">No entries for this filter</div>
           ) : combined.map((row) => {
             const dr = debitOf(row);
             const cr = creditOf(row);
@@ -892,7 +892,7 @@ const FieldExpensesPage: React.FC = () => {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><FileSpreadsheet className="h-5 w-5" /> Bulk Upload Field Expenses</DialogTitle>
-            <DialogDescription>Excel file se ek saath kai field expenses upload karo (auto-approved).</DialogDescription>
+            <DialogDescription>Upload many field expenses at once from an Excel file (auto-approved).</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <Button variant="outline" size="sm" onClick={downloadSample} className="w-full">

@@ -237,9 +237,9 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
   const [submitting, setSubmitting] = useState(false);
 
   const handleParse = () => {
-    if (!rawText.trim()) { toast.error('Pehle text paste karo'); return; }
+    if (!rawText.trim()) { toast.error('Paste the text first'); return; }
     const { drafts: parsed, leftover: extra } = parsePasteBlock(rawText, employees);
-    if (!parsed.length) { toast.error('Koi valid lead format me nahi mila — 5 lines per lead honi chahiye'); return; }
+    if (!parsed.length) { toast.error('No valid lead format found — each lead needs 5 lines'); return; }
     setDrafts(parsed);
     setLeftover(extra);
     setStep('review');
@@ -252,7 +252,7 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
 
   const handleSubmitAll = async () => {
     const invalid = drafts.some(d => !d.name.trim() || !d.phone.trim());
-    if (invalid) { toast.error('Har lead ka Name aur Phone zaroori hai'); return; }
+    if (invalid) { toast.error('Name and Phone are required for every lead'); return; }
     // B-F24: 10-digit phone check — block submit and point at the bad rows.
     const badPhone = drafts.findIndex(d => !d.phoneValid);
     if (badPhone >= 0) { toast.error(`Lead #${badPhone + 1}: phone must be 10 digits (found ${drafts[badPhone].phone.length || 0})`); return; }
@@ -283,14 +283,14 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
         <DialogHeader><DialogTitle>Paste Leads</DialogTitle></DialogHeader>
         <div className="py-3 space-y-2">
           <p className="text-xs text-slate-500 leading-relaxed">
-            Har lead ke liye <strong>5 lines</strong>, is order me:<br />
+            For each lead, <strong>5 lines</strong>, in this order:<br />
             1) Customer Name &nbsp; 2) Mobile Number &nbsp; 3) Operator + Matching Number (e.g. "Jio 9012345678")<br />
             4) Notes &nbsp; 5) Employee ka naam jisko assign karna hai<br />
-            <span className="text-slate-400">Employee naam thoda alag bhi ho to match ho jayega (jaise "Manisha 1" / "Manisha1"); phone 10 digit ka hona chahiye.</span>
+            <span className="text-slate-400">Employee names match even with small differences (e.g. "Manisha 1" / "Manisha1"); the phone must be 10 digits.</span>
           </p>
           <textarea
             className="w-full h-64 rounded-md border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder={"Ram\n9876543210\nJio 9012345678\naaj hi karna hai.\nShivani"}
+            placeholder={"Ram\n9876543210\nJio 9012345678\nto be done today.\nShivani"}
             value={rawText}
             onChange={e => setRawText(e.target.value)}
             autoFocus
@@ -340,7 +340,7 @@ const PasteLeadsFlow: React.FC<{ employees: any[]; onClose: () => void; onSucces
             <div><label className="text-[10px] font-medium text-slate-500">Notes</label>
               <Input className="h-8 text-sm" value={d.notes} onChange={e => updateDraft(idx, { notes: e.target.value })} /></div>
             <div>
-              <label className="text-[10px] font-medium text-slate-500">Assign To {!d.matched && !d.assigned_to && <span className="text-amber-600">— name match nahi hua, select karo</span>}{d.matchNote && <span className="text-blue-600"> — {d.matchNote}</span>}</label>
+              <label className="text-[10px] font-medium text-slate-500">Assign To {!d.matched && !d.assigned_to && <span className="text-amber-600">— name did not match, please select</span>}{d.matchNote && <span className="text-blue-600"> — {d.matchNote}</span>}</label>
               <Select value={d.assigned_to || '_none'} onValueChange={v => updateDraft(idx, { assigned_to: v === '_none' ? '' : v })}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="— Unassigned" /></SelectTrigger>
                 <SelectContent>
@@ -560,7 +560,7 @@ const LeadManagement: React.FC = () => {
 
   const handleUpdateLead = async () => {
     if (!activeLead) return;
-    if (editStatus === 'Follow-up' && !editFollowUpDate) { toast.error('Follow-up date zaroori hai'); return; }
+    if (editStatus === 'Follow-up' && !editFollowUpDate) { toast.error('Follow-up date is required'); return; }
     // 10-digit validation on the normalised number only. NO duplicate
     // check here (Ricky, 2026-12-08): duplicates are checked ONCE, when
     // the lead is added (AddLeadForm / upload). Checking again on every
@@ -569,7 +569,7 @@ const LeadManagement: React.FC = () => {
     const digits = normalizePhone(editPhone);
     if (digits.length !== 10) { toast.error('Phone must be 10 digits'); return; }
     if (editLocationLink.trim() && !/^https?:\/\//i.test(editLocationLink.trim())) {
-      toast.error('Location link http:// ya https:// se shuru hona chahiye'); return;
+      toast.error('Location link must start with http:// or https://'); return;
     }
     try {
       const { error } = await supabase.from('leads').update({
@@ -1112,7 +1112,7 @@ const LeadManagement: React.FC = () => {
                 rows={3}
                 value={editNotes}
                 onChange={e => setEditNotes(e.target.value)}
-                placeholder="Notes likho..."
+                placeholder="Write notes..."
               /></div>
 
             <div><label className="text-xs font-medium text-slate-600 mb-1 block flex items-center gap-1"><MapPin className="h-3 w-3" /> Customer Location (Google Maps link)</label>

@@ -110,7 +110,7 @@ const EmployeeManagement: React.FC = () => {
 
   const handleCreateEmployee = async () => {
     if (!formData.name || !formData.email || !formData.password) {
-      toast.error('Naam, email aur password sab required hain');
+      toast.error('Name, email and password are all required');
       return;
     }
     try {
@@ -183,7 +183,7 @@ const EmployeeManagement: React.FC = () => {
       setEditTarget(null);
       fetchEmployees();
     } catch (error: any) {
-      toast.error(error.message || 'Update fail ho gaya');
+      toast.error(error.message || 'Update failed');
     } finally {
       setSaving(false);
     }
@@ -205,7 +205,7 @@ const EmployeeManagement: React.FC = () => {
       setDeleteTarget(null);
       fetchEmployees();
     } catch (error: any) {
-      toast.error(error.message || 'Delete fail ho gaya');
+      toast.error(error.message || 'Delete failed');
     } finally {
       setDeleting(false);
     }
@@ -310,7 +310,7 @@ const EmployeeManagement: React.FC = () => {
               {loading ? (
                 <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">Loading employees...</TableCell></TableRow>
               ) : employees.length === 0 ? (
-                <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">Koi employee nahi mila</TableCell></TableRow>
+                <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">No employees found</TableCell></TableRow>
               ) : pagedEmployees.length === 0 ? (
                 <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">No employees match the current filters</TableCell></TableRow>
               ) : pagedEmployees.map((emp) => (
@@ -430,7 +430,7 @@ const EmployeeManagement: React.FC = () => {
           {loading ? (
             <div className="p-8 text-center text-slate-400">Loading employees...</div>
           ) : employees.length === 0 ? (
-            <div className="p-8 text-center text-slate-400">Koi employee nahi mila</div>
+            <div className="p-8 text-center text-slate-400">No employees found</div>
           ) : pagedEmployees.length === 0 ? (
             <div className="p-8 text-center text-slate-400">No employees match the current filters</div>
           ) : pagedEmployees.map((emp) => (

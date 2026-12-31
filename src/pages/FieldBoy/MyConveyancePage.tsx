@@ -669,7 +669,7 @@ const MyConveyancePage: React.FC = () => {
                 <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} />
                 <label className="text-xs font-medium text-slate-600 mb-1 mt-2 block">To date</label>
                 <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} />
-                <p className="text-[11px] text-slate-400 mt-1">Set karne par month ki jagah ye range chalegi.</p>
+                <p className="text-[11px] text-slate-400 mt-1">If set, this range is used instead of the month.</p>
               </div>
 
               {/* Status */}

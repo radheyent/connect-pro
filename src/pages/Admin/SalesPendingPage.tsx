@@ -5,7 +5,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import { CheckCircle2, Clock, Search, UserCheck } from 'lucide-react';
+import { CheckCircle2, Clock, Search, Undo2, UserCheck } from 'lucide-react';
 import { SalesPageHeader, SalesNotConfigured, SalesTabs } from '@/components/sales/SalesUi';
 import SalesRecordForm, { type SalesFormEmp, type SalesFormValues } from '@/components/sales/SalesRecordForm';
 import { useSalesEmployees, escapeLike } from '@/components/sales/salesAdminShared';
@@ -58,7 +58,7 @@ interface GateLead {
   created_date: string | null;
 }
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 30;
 
 /** ISO timestamp -> local YYYY-MM-DD (for the sale-date field). */
 const toLocalDate = (iso: string | null | undefined): string => {
@@ -102,31 +102,57 @@ const SalesPendingPage: React.FC = () => {
   // After a save: the just-saved sale, for the "add another number"
   // flow (same customer, new number / connection type).
   const [lastSaved, setLastSaved] = useState<string | null>(null);
+  const [lastSavedId, setLastSavedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Bump to reset the form between reviews / "add another" rounds.
   const [formKey, setFormKey] = useState(0);
   // Prefill for the "add another number" round (same customer details).
   const [anotherPrefill, setAnotherPrefill] = useState<Partial<SalesFormValues> | null>(null);
+  // Approved TODAY from this gate — shown with an Undo button.
+  // Tomorrow they are gone from here (Undo is same-day only).
+  const [approvedToday, setApprovedToday] = useState<Array<{
+    id: string; customer_name: string | null; customer_phone: string | null;
+    employee_name: string | null; activation_type: string | null; final_remarks: string | null;
+  }>>([]);
+  const [undoingId, setUndoingId] = useState<string | null>(null);
 
   const fetchGate = useCallback(async () => {
     setLoading(true);
     try {
       // 1) All phones that already have a sale (phone-only matching).
       const soldPhones = new Set<string>();
+      const soldLeadIds = new Set<string>();
       let from = 0;
       for (;;) {
         const { data, error } = await supabaseSales
           .from('sales_records')
-          .select('customer_phone')
+          .select('customer_phone,raw')
           .range(from, from + 999);
         if (error) throw error;
         (data || []).forEach((r: any) => {
           const p = normalizePhone(r.customer_phone || '');
           if (p) soldPhones.add(p);
+          // Lead ID match too — if the admin edited the number
+          // while approving, phone matching alone left the lead
+          // showing here (Ricky, 29 Dec 2026).
+          const leadId = r.raw?.lead_id;
+          if (leadId) soldLeadIds.add(String(leadId));
         });
         if (!data || data.length < 1000) break;
         from += 1000;
       }
+      // Approved today from this gate (Undo is same-day only —
+      // tomorrow this list is empty and the button is gone).
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const { data: approvedRows } = await supabaseSales
+        .from('sales_records')
+        .select('id,customer_name,customer_phone,employee_name,activation_type,final_remarks')
+        .eq('source_file', 'pending-gate')
+        .gte('created_at', startOfToday.toISOString())
+        .order('created_at', { ascending: false })
+        .limit(50);
+      setApprovedToday((approvedRows as typeof approvedToday) ?? []);
       // 2) Complete leads (server-side page + search), newest first.
       const qFrom = (page - 1) * PAGE_SIZE;
       let q: any = supabase
@@ -150,7 +176,7 @@ const SalesPendingPage: React.FC = () => {
       // plus a note — keep it simple: total = unfiltered count is NOT
       // shown; only the filtered page length is used for paging.
       const filtered = ((data || []) as GateLead[]).filter(
-        (l) => !soldPhones.has(normalizePhone(l.phone || ''))
+        (l) => !soldLeadIds.has(l.id) && !soldPhones.has(normalizePhone(l.phone || ''))
       );
       setLeads(filtered);
       // Paging is by Complete leads; a page may show fewer rows when
@@ -194,7 +220,7 @@ const SalesPendingPage: React.FC = () => {
 
     setSaving(true);
     try {
-      const { error } = await supabaseSales.from('sales_records').insert({
+      const { data: insertedSale, error } = await supabaseSales.from('sales_records').insert({
         sale_date: v.sale_date,
         month,
         employee_id: selectedEmp.id,
@@ -215,10 +241,10 @@ const SalesPendingPage: React.FC = () => {
         source_sheet: sourceSheet,
         source_file: 'pending-gate',
         raw: { lead_id: reviewLead.id },
-      });
+      }).select('id').single();
       if (error) {
         if ((error as any).code === '23505' || /duplicate/i.test(error.message)) {
-          toast.error('⚠ Same date par ye number already hai — duplicate entry save nahi hogi (hard stop)');
+          toast.error('⚠ This number already exists on the same date — duplicate entry will not be saved (hard stop)');
         } else {
           toast.error('Save failed: ' + error.message);
         }
@@ -228,6 +254,7 @@ const SalesPendingPage: React.FC = () => {
       setLastSaved(
         `${selectedEmp.name} — ${v.customer_name} (${v.customer_phone}), ${v.activation_type}, ${status}, expense ₹${v.expense} / credit ₹${v.credit} on ${v.sale_date}`
       );
+      setLastSavedId((insertedSale as { id: string } | null)?.id ?? null);
       toast.success(`Sale added as ${status}`);
       // Keep the same customer details for a possible second number.
       setAnotherPrefill({
@@ -240,6 +267,24 @@ const SalesPendingPage: React.FC = () => {
       toast.error('Save failed: ' + (e?.message || 'unknown error'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** Undo an approval made today: delete the sale, the lead
+      comes back into the gate. Same-day only by design. */
+  const handleUndo = async (saleId: string, label: string) => {
+    if (undoingId) return;
+    if (!window.confirm(`Undo this approval? The sale (${label}) will be deleted and the lead will come back to Pending Sales.`)) return;
+    setUndoingId(saleId);
+    try {
+      const { error } = await supabaseSales.from('sales_records').delete().eq('id', saleId);
+      if (error) throw error;
+      toast.success('Approval undone — the lead is back in Pending Sales');
+      await fetchGate();
+    } catch (e: any) {
+      toast.error('Undo failed: ' + (e?.message || 'unknown error'));
+    } finally {
+      setUndoingId(null);
     }
   };
 
@@ -316,7 +361,7 @@ const SalesPendingPage: React.FC = () => {
                 <span>Saved: <strong>{lastSaved}</strong></span>
               </p>
               <p className="text-slate-500">
-                This lead has left the gate. If the customer took another number, add it now with the same details — naya number best hai. Same number same date par hard stop hoga; dusri date par admin confirmation lagega.
+                This lead has left the gate. If the customer took another number, add it now with the same details — a new number is best. The same number on the same date is a hard stop; on another date it needs admin confirmation.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -324,9 +369,22 @@ const SalesPendingPage: React.FC = () => {
                 >
                   Add another number for this customer
                 </Button>
+                {lastSavedId && (
+                  <Button
+                    variant="outline"
+                    disabled={!!undoingId}
+                    className="gap-1.5 border-red-300 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
+                    onClick={async () => {
+                      await handleUndo(lastSavedId, lastSaved || 'this sale');
+                      setReviewLead(null); setLastSaved(null); setLastSavedId(null); setAnotherPrefill(null);
+                    }}
+                  >
+                    <Undo2 className="h-4 w-4" /> Undo approval
+                  </Button>
+                )}
                 <Button
                   variant="outline"
-                  onClick={() => { setReviewLead(null); setLastSaved(null); setAnotherPrefill(null); fetchGate(); }}
+                  onClick={() => { setReviewLead(null); setLastSaved(null); setLastSavedId(null); setAnotherPrefill(null); fetchGate(); }}
                 >
                   Back to Pending list
                 </Button>
@@ -343,7 +401,7 @@ const SalesPendingPage: React.FC = () => {
               saving={saving}
               onSubmit={handleApprove}
               onCancel={() => { setReviewLead(null); setAnotherPrefill(null); }}
-              cardTitle={anotherPrefill ? 'Add another number — same customer (naya number best hai)' : 'Sale details'}
+              cardTitle={anotherPrefill ? 'Add another number — same customer (a new number is best)' : 'Sale details'}
             />
             <p className="text-[11px] text-slate-400">
               Leave Final Remarks blank for a Confirm sale. Type “Pending” in Final Remarks if something is still awaited — the sale stays Pending in Sales until the admin confirms it there.
@@ -377,6 +435,28 @@ const SalesPendingPage: React.FC = () => {
           {loading ? 'Loading…' : `${leads.length} awaiting review on this page`}
         </span>
       </div>
+
+      {approvedToday.length > 0 && (
+        <div className="rounded-xl border border-green-200 bg-green-50/60 px-3 py-2 dark:border-green-800 dark:bg-green-950/20">
+          <p className="mb-1 text-xs font-bold uppercase tracking-wide text-green-700 dark:text-green-400">
+            Approved today ({approvedToday.length}) — Undo available today only
+          </p>
+          <div className="divide-y divide-green-100 dark:divide-green-900/50">
+            {approvedToday.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-sm">
+                <span className="font-medium">{a.customer_name || '—'}</span>
+                <span className="tabular-nums text-slate-500">{a.customer_phone || ''}</span>
+                <span className="text-xs text-slate-500">{a.employee_name || ''} · {a.activation_type || ''}</span>
+                <Button size="sm" variant="outline" disabled={!!undoingId}
+                  className="ml-auto h-7 gap-1 border-red-300 px-2.5 text-xs text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
+                  onClick={() => handleUndo(a.id, `${a.customer_name || 'customer'} (${a.customer_phone || ''})`)}>
+                  <Undo2 className="h-3.5 w-3.5" /> Undo
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <Card className="border border-slate-200 dark:border-slate-800 shadow-none">

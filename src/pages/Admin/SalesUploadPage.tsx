@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search, PlusCircle } from 'lucide-react';
+import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, FileUp, ListChecks, Eye, Check, Search, PlusCircle, Undo2 } from 'lucide-react';
 import {
   SalesPageHeader, SalesNotConfigured, SalesTabs, StepIndicator,
   ActivationBadge, MoneyCell, formatSaleDate, formatSaleDateShort,
@@ -216,7 +216,11 @@ const SalesUploadPage: React.FC = () => {
   const [mapping, setMapping] = useState<Record<string, FieldKey>>({});
   const [uploading, setUploading] = useState(false);
   const [sheetNames, setSheetNames] = useState<string[]>([]); // all tabs in the file
-  const [result, setResult] = useState<{ inserted: number; skipped: number; duplicates: number; hardDuplicates: number; otherDateSkipped: number; otherDateInserted: number; total: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; skipped: number; duplicates: number; hardDuplicates: number; otherDateSkipped: number; otherDateInserted: number; total: number; batchId: string } | null>(null);
+  // Last bulk upload that can still be undone (batch stamped in
+  // raw.upload_batch on every inserted row).
+  const [lastBatch, setLastBatch] = useState<{ batchId: string; count: number; fileName: string | null; at: string | null } | null>(null);
+  const [undoingBatch, setUndoingBatch] = useState(false);
   // Admin confirmation for different-date duplicate rows (Ricky,
   // corrected 2026-12-18): ticked = those rows upload, unticked =
   // they are skipped. Same-date duplicates never upload either way.
@@ -413,8 +417,8 @@ const SalesUploadPage: React.FC = () => {
         if (sameDate) {
           duplicateKind = 'same-date';
           skipNote = duplicates?.some((d) => d.sale_date === saleDate)
-            ? 'Duplicate number — same date par already system mein hai (hard stop)'
-            : 'Duplicate number — file mein same date par repeat hai (hard stop)';
+            ? 'Duplicate number — already in the system on the same date (hard stop)'
+            : 'Duplicate number — repeated in the file on the same date (hard stop)';
         } else if (otherDate) {
           duplicateKind = 'other-date';
         }
@@ -486,9 +490,9 @@ const SalesUploadPage: React.FC = () => {
         ? r.skipNote + (r.duplicates?.length
           ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}`
           : '')
-        : `Duplicate number — dusri date par already hai${r.duplicates?.length
+        : `Duplicate number — already present on another date${r.duplicates?.length
           ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}`
-          : ' (file mein repeat)'} — admin confirmation tick karne par hi upload hoga`,
+          : ' (repeated in file)'} — it will upload only if admin confirmation is ticked`,
     })), [preview, allowDuplicateOtherDate]);
 
   // True when a sheet column is mapped to Credit — only then does
@@ -600,6 +604,14 @@ const SalesUploadPage: React.FC = () => {
         });
       });
 
+      // One batch id for the whole file — Undo deletes exactly
+      // these rows, nothing else (Ricky, 29 Dec 2026).
+      const batchId = (crypto as any).randomUUID
+        ? crypto.randomUUID()
+        : `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      toInsert.forEach((row: any) => {
+        row.raw = { ...(row.raw || {}), upload_batch: batchId };
+      });
       let inserted = 0;
       for (let i = 0; i < toInsert.length; i += 100) {
         const batch = toInsert.slice(i, i + 100);
@@ -619,23 +631,83 @@ const SalesUploadPage: React.FC = () => {
       });
 
       const duplicateCount = hardDuplicateCount + otherDateSkipped;
-      setResult({ inserted, skipped, duplicates: duplicateCount, hardDuplicates: hardDuplicateCount, otherDateSkipped, otherDateInserted, total: preview.length });
+      setResult({ inserted, skipped, duplicates: duplicateCount, hardDuplicates: hardDuplicateCount, otherDateSkipped, otherDateInserted, total: preview.length, batchId });
+      setLastBatch({ batchId, count: inserted, fileName: fileName || null, at: new Date().toISOString() });
       // This toast is only for the uploader himself — a bulk upload
       // sends NO notification to anyone else.
-      toast.success(`Uploaded: ${inserted} inserted, ${skipped} skipped (bulk upload — kisi ko notification nahi gaya)`);
+      toast.success(`Uploaded: ${inserted} inserted, ${skipped} skipped (bulk upload — no notification was sent to anyone)`);
       if (hardDuplicateCount > 0) {
-        toast.warning(`⚠ ${hardDuplicateCount} duplicate number skip hue — same date par already hai (hard stop)${duplicateExamples.length ? `: ${duplicateExamples.join(', ')}` : ''}`);
+        toast.warning(`⚠ ${hardDuplicateCount} duplicate numbers skipped — already present on the same date (hard stop)${duplicateExamples.length ? `: ${duplicateExamples.join(', ')}` : ''}`);
       }
       if (otherDateSkipped > 0) {
-        toast.warning(`⚠ ${otherDateSkipped} duplicate number (dusri date par already hai) skip hue — admin confirmation tick nahi tha${duplicateExamples.length ? `: ${duplicateExamples.join(', ')}` : ''}`);
+        toast.warning(`⚠ ${otherDateSkipped} duplicate numbers (already present on another date) skipped — admin confirmation was not ticked${duplicateExamples.length ? `: ${duplicateExamples.join(', ')}` : ''}`);
       }
       if (otherDateInserted > 0) {
-        toast.info(`Admin confirmation se ${otherDateInserted} duplicate number wali rows (dusri date) upload hue`);
+        toast.info(`Admin confirmation se ${otherDateInserted} duplicate-number rows (another date) uploaded with admin confirmation`);
       }
     } catch (e: any) {
       toast.error('Upload failed: ' + e.message);
     } finally {
       setUploading(false);
+    }
+  };
+
+  // Find the most recent bulk-upload batch (for Undo), even
+  // after leaving and coming back to this page.
+  const loadLastBatch = React.useCallback(async () => {
+    if (!isSalesConfigured) return;
+    const { data } = await supabaseSales
+      .from('sales_records')
+      .select('raw,source_file,created_at')
+      .not('raw->>upload_batch', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    const latest = (data as any[])?.[0];
+    const batchId = latest?.raw?.upload_batch;
+    if (!batchId) { setLastBatch(null); return; }
+    const { count } = await supabaseSales
+      .from('sales_records')
+      .select('id', { count: 'exact', head: true })
+      .eq('raw->>upload_batch', batchId);
+    setLastBatch({
+      batchId,
+      count: count ?? 0,
+      fileName: latest.source_file ?? null,
+      at: latest.created_at ?? null,
+    });
+  }, []);
+
+  useEffect(() => { loadLastBatch(); }, [loadLastBatch]);
+
+  /** Undo a whole bulk upload: delete exactly that batch's rows. */
+  const undoBatch = async (batchId: string, count: number) => {
+    if (undoingBatch) return;
+    if (!window.confirm(`Undo this bulk upload? All ${count} rows from this file will be deleted from Sales. This cannot be reversed.`)) return;
+    setUndoingBatch(true);
+    try {
+      let deleted = 0;
+      for (;;) {
+        const { data, error } = await supabaseSales
+          .from('sales_records')
+          .select('id')
+          .eq('raw->>upload_batch', batchId)
+          .limit(500);
+        if (error) throw error;
+        const ids = ((data as any[]) ?? []).map((r) => r.id);
+        if (ids.length === 0) break;
+        const { error: delErr } = await supabaseSales
+          .from('sales_records').delete().in('id', ids);
+        if (delErr) throw delErr;
+        deleted += ids.length;
+        if (ids.length < 500) break;
+      }
+      toast.success(`Upload undone — ${deleted} rows removed from Sales`);
+      setResult((r) => (r && r.batchId === batchId ? null : r));
+      await loadLastBatch();
+    } catch (e: any) {
+      toast.error('Undo failed: ' + (e?.message || 'unknown error'));
+    } finally {
+      setUndoingBatch(false);
     }
   };
 
@@ -686,6 +758,21 @@ const SalesUploadPage: React.FC = () => {
       {modeSwitch}
       <StepIndicator current={currentStep} />
 
+      {lastBatch && lastBatch.count > 0 && (!result || result.batchId !== lastBatch.batchId) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm dark:border-amber-800 dark:bg-amber-950/20">
+          <span>
+            Last bulk upload: <strong>{lastBatch.count} rows</strong>
+            {lastBatch.fileName ? <> from <strong>{lastBatch.fileName}</strong></> : null}
+            {lastBatch.at ? <span className="text-slate-500"> · {new Date(lastBatch.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}</span> : null}
+          </span>
+          <Button size="sm" variant="outline" disabled={undoingBatch}
+            className="ml-auto h-8 gap-1.5 border-red-300 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
+            onClick={() => undoBatch(lastBatch.batchId, lastBatch.count)}>
+            <Undo2 className="h-4 w-4" /> {undoingBatch ? 'Undoing…' : 'Undo this upload'}
+          </Button>
+        </div>
+      )}
+
       {/* Step 1 — month + sheet + file */}
       <Card className="py-0 gap-0">
         <CardHeader className="px-3 pt-2.5 pb-1.5">
@@ -724,7 +811,7 @@ const SalesUploadPage: React.FC = () => {
                 <span className="inline-flex items-center px-2 py-1 rounded-full bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 font-semibold">⚠ {previewCounts.hardDuplicates} duplicate — same date, hard skip</span>
               )}
               {previewCounts.otherDateDuplicates > 0 && (
-                <span className="inline-flex items-center px-2 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold">⚠ {previewCounts.otherDateDuplicates} duplicate — dusri date, admin confirmation chahiye</span>
+                <span className="inline-flex items-center px-2 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold">⚠ {previewCounts.otherDateDuplicates} duplicate — another date, admin confirmation needed</span>
               )}
             </div>
           )}
@@ -832,21 +919,21 @@ const SalesUploadPage: React.FC = () => {
             {previewCounts.hardDuplicates > 0 && (
               <p className="text-xs font-semibold text-red-600 dark:text-red-400 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                ⚠ {previewCounts.hardDuplicates} rows duplicate number hain — same date par already hai (system ya file mein). Ye rows hard SKIP honge, upload nahi honge.
+                ⚠ {previewCounts.hardDuplicates} rows are duplicate numbers — already present on the same date (system or file). These rows will be hard SKIPPED and will not upload.
               </p>
             )}
             {previewCounts.otherDateDuplicates > 0 && (
               <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 p-3">
                 <p className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  ⚠ {previewCounts.otherDateDuplicates} rows duplicate number hain — ye number dusri date par already system mein hai (ya file mein repeat hai).
+                  ⚠ {previewCounts.otherDateDuplicates} rows are duplicate numbers — this number already exists in the system on another date (or repeats in the file).
                 </p>
                 <label className="flex items-start gap-2 mt-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
                   <input type="checkbox" className="mt-0.5" checked={allowDuplicateOtherDate} onChange={(e) => setAllowDuplicateOtherDate(e.target.checked)} />
-                  Admin confirmation — duplicate number wali rows bhi upload karo
+                  Admin confirmation — upload duplicate-number rows too
                 </label>
                 <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
-                  Tick karne par ye rows upload hongi; tick nahi kiya to ye rows skip ho jayengi. Same-date duplicate rows har haal mein skip hongi.
+                  If ticked, these rows will upload; if not ticked, they will be skipped. Same-date duplicate rows are always skipped.
                 </p>
               </div>
             )}
@@ -854,7 +941,7 @@ const SalesUploadPage: React.FC = () => {
               <div className="rounded-lg border border-amber-300 bg-amber-50/60 dark:border-amber-700 dark:bg-amber-950/20 p-3 space-y-2">
                 <p className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Skipped rows — {skippedRows.length} rows upload nahi hongi, har row ka reason:
+                  Skipped rows — {skippedRows.length} rows will not upload, reason for each row:
                 </p>
                 <div className="overflow-x-auto max-h-[40vh] overflow-y-auto rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900">
                   <table className={salesTableCls}>
@@ -881,7 +968,7 @@ const SalesUploadPage: React.FC = () => {
                   </table>
                 </div>
                 <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                  Row number sheet ke hisaab se hai (header row 1). Sheet ya mapping theek karke file dobara choose karne par ye list update ho jayegi.
+                  Row numbers follow the sheet (header is row 1). Fix the sheet or mapping and choose the file again to update this list.
                 </p>
               </div>
             )}
@@ -913,7 +1000,7 @@ const SalesUploadPage: React.FC = () => {
                       <td className="py-1.5">{r.skipNote
                         ? <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full border ${r.duplicateKind === 'same-date' ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800' : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'}`}>Skip — {r.skipNote}{r.duplicates?.length ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}` : ''}</span>
                         : r.duplicateKind === 'other-date'
-                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">⚠ Duplicate — dusri date par already hai{r.duplicates?.length ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}` : ' (file mein repeat)'} — {allowDuplicateOtherDate ? 'admin confirmation hai, upload hoga' : 'admin confirmation tick karne par hi upload hoga, warna skip'}</span>
+                          ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">⚠ Duplicate — already present on another date{r.duplicates?.length ? `: ${r.duplicates.map((d) => `${d.customer_name || '—'}, ${d.sale_date}, ${d.employee_name || 'Unknown'}, ${d.activation_type || '—'}`).join(' ; ')}` : ' (repeated in file)'} — {allowDuplicateOtherDate ? 'admin confirmation is on, it will upload' : 'it will upload only if admin confirmation is ticked, warna skip'}</span>
                           : r.monthMismatch
                             ? <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">OK — month {r.month}</span>
                             : <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded-full bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800">OK</span>}</td>
@@ -925,14 +1012,14 @@ const SalesUploadPage: React.FC = () => {
             {previewCounts.skipped > 0 && (
               <p className="text-xs text-amber-600 flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {previewCounts.skipped} rows will be skipped (same-date duplicate / bina admin confirmation ke dusri-date duplicate / unmatched employee / bad date / bad ActivationType / blank customer name / bad phone).
+                {previewCounts.skipped} rows will be skipped (same-date duplicate / other-date duplicate without admin confirmation / unmatched employee / bad date / bad ActivationType / blank customer name / bad phone).
                 Fix the sheet or the mapping and re-upload — skipped rows are never guessed.
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-400">
                 <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-blue-600 text-white text-[10px] font-bold mr-1.5">4</span>
-                Step 4 — Upload: same-date duplicates hard skip honge, dusri-date duplicates sirf admin confirmation tick karne par upload honge, and a bulk upload sends no notification to anyone.
+                Step 4 — Upload: same-date duplicates will be hard skipped, other-date duplicates upload only if admin confirmation is ticked, and a bulk upload sends no notification to anyone.
               </p>
               <Button onClick={handleUpload} disabled={uploading || previewCounts.ok === 0}>
                 <Upload className="h-4 w-4 mr-1.5" />
@@ -950,15 +1037,22 @@ const SalesUploadPage: React.FC = () => {
             <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
             <span>
               <strong>{result.inserted} inserted</strong>, {result.skipped} skipped
-              {result.hardDuplicates > 0 ? <> (⚠ {result.hardDuplicates} same-date duplicate — hard stop, skip hue)</> : null}
-              {result.otherDateSkipped > 0 ? <> (⚠ {result.otherDateSkipped} dusri-date duplicate — admin confirmation nahi tha, skip hue)</> : null}
-              {result.otherDateInserted > 0 ? <> (admin confirmation se {result.otherDateInserted} dusri-date duplicate rows upload hue)</> : null},
+              {result.hardDuplicates > 0 ? <> (⚠ {result.hardDuplicates} same-date duplicates — hard stop, skipped)</> : null}
+              {result.otherDateSkipped > 0 ? <> (⚠ {result.otherDateSkipped} other-date duplicates — no admin confirmation, skipped)</> : null}
+              {result.otherDateInserted > 0 ? <> ({result.otherDateInserted} other-date duplicate rows uploaded with admin confirmation)</> : null},
               out of {result.total} rows
               (batch: {month} — each row saved under its own date's month).
-              Bulk upload hai, isliye kisi ko notification nahi gaya.
+              This was a bulk upload, so no notification was sent to anyone.
               Upload is recorded in sales_uploads.{' '}
               <Link to="/admin/sales" className="text-blue-600 underline">View Sales Dashboard</Link>
             </span>
+            {result.inserted > 0 && (
+              <Button size="sm" variant="outline" disabled={undoingBatch}
+                className="ml-auto h-8 shrink-0 gap-1.5 border-red-300 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
+                onClick={() => undoBatch(result.batchId, result.inserted)}>
+                <Undo2 className="h-4 w-4" /> {undoingBatch ? 'Undoing…' : 'Undo upload'}
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}

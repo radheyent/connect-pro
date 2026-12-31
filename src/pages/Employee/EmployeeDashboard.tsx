@@ -445,13 +445,11 @@ const EmployeeDashboard: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Check in / out sits at the very top of the dashboard */}
-      {profile?.role === 'employee' && <AttendanceTodayCard />}
+      {profile?.role === 'employee' && <AttendanceTodayCard variant="dashboard" />}
 
-      <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800 dark:text-white">Overview</h1>
-          <p className="text-sm text-slate-500">Your performance stats and recent activities</p>
-        </div>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <h1 className="text-xl font-bold text-slate-800 dark:text-white">Overview</h1>
+        <p className="text-sm text-slate-500">Your performance stats and recent activities</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
