@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/table';
 import { Download } from 'lucide-react';
 import { toast } from 'sonner';
-import { avgMinutes, fmtMinutes } from '@/lib/attendanceRules';
+import { avgMinutes, fmtMinutes, shiftDate, type LateFlag } from '@/lib/attendanceRules';
 import {
   COLS, STATUS_META, downloadCsv, fetchAll, fmtDays, inOf, isActive, istToday,
   keptMonths, monthLabel, monthRange, n, outOf, unmarkedDatesOf, empName, workedOf,
@@ -40,6 +40,9 @@ export const SummaryTab: React.FC<{
   const isKept = kept.includes(month);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [records, setRecords] = useState<AttRow[]>([]);
+  // LC (Late Come) days per employee for the month — counted by
+  // the same database rule as the Review tab (late beyond grace).
+  const [lateByEmp, setLateByEmp] = useState<Map<string, number>>(new Map());
   const [loading, setLoading] = useState(true);
   const req = useRef(0);
 
@@ -63,16 +66,24 @@ export const SummaryTab: React.FC<{
     try {
       if (kept.includes(month)) {
         const { start, end } = monthRange(month);
-        const [sumRes, recs] = await Promise.all([
+        const [sumRes, recs, lateRes] = await Promise.all([
           supabase.rpc('attendance_month_summary', { p_month: month }),
           fetchAll<AttRow>((f, t) =>
             supabase.from('attendance').select(COLS).gte('date', start).lt('date', end).order('date').range(f, t)
           ),
+          supabase.rpc('attendance_late_flags', { p_from: start, p_to: shiftDate(end, -1) }),
         ]);
         if (sumRes.error) throw new Error(sumRes.error.message);
         if (id !== req.current) return;
         setSummary((sumRes.data as SummaryRow[]) ?? []);
         setRecords(recs);
+        const lateMap = new Map<string, number>();
+        if (!lateRes.error) {
+          ((lateRes.data as LateFlag[]) ?? []).forEach(f => {
+            if (f.late_minutes > 0) lateMap.set(f.employee_id, (lateMap.get(f.employee_id) ?? 0) + 1);
+          });
+        }
+        setLateByEmp(lateMap);
       } else {
         // Older month: the daily rows are archived, so read the saved monthly summary
         const { data, error } = await supabase.from('attendance_monthly_summary').select('*').eq('month', month);
@@ -96,6 +107,7 @@ export const SummaryTab: React.FC<{
           }))
         );
         setRecords([]);
+        setLateByEmp(new Map()); // archived month: daily rows are gone, late count is not saved
       }
     } catch (e) {
       if (id === req.current) toast.error((e as Error).message || 'Could not load the summary');
@@ -133,27 +145,28 @@ export const SummaryTab: React.FC<{
           unmarked,
           // for archived months only the saved count exists, not the individual dates
           unmarkedCount: isKept ? unmarked.length : x.s.unmarked_days,
+          lateCount: isKept ? (lateByEmp.get(x.s.employee_id) ?? 0) : null,
         };
       });
-  }, [summary, empMap, month, today, markedByEmp, isKept]);
+  }, [summary, empMap, month, today, markedByEmp, isKept, lateByEmp]);
 
   const totals = useMemo(() => {
-    const t = { p: 0, h: 0, l: 0, w: 0, o: 0, a: 0, u: 0, pay: 0, wm: 0, td: 0 };
-    lines.forEach(({ s, unmarkedCount }) => {
+    const t = { p: 0, h: 0, l: 0, w: 0, o: 0, a: 0, lc: 0, u: 0, pay: 0, wm: 0, td: 0 };
+    lines.forEach(({ s, unmarkedCount, lateCount }) => {
       t.p += s.present_days; t.h += s.half_days; t.l += s.leave_days;
       t.w += s.weekoff_days; t.o += s.holiday_days; t.a += s.absent_days;
-      t.u += unmarkedCount; t.pay += n(s.payable_days);
+      t.lc += lateCount ?? 0; t.u += unmarkedCount; t.pay += n(s.payable_days);
       t.wm += s.worked_minutes ?? 0; t.td += s.timed_days ?? 0;
     });
     return t;
   }, [lines]);
 
   const exportSummary = () => {
-    const head = ['Emp Code', 'Name', 'Designation', 'Present', 'Half Day', 'Leave', 'Week Off', 'Holiday', 'Absent', 'Not Marked', 'Payable Days', 'Days In Month', 'Total Hours', 'Avg Hours / Day'];
-    const body = lines.map(({ s, e, unmarkedCount }) => [
+    const head = ['Emp Code', 'Name', 'Designation', 'Present', 'Half Day', 'Leave', 'Week Off', 'Holiday', 'Absent', 'Late Come', 'Not Marked', 'Payable Days', 'Days In Month', 'Total Hours', 'Avg Hours / Day'];
+    const body = lines.map(({ s, e, unmarkedCount, lateCount }) => [
       e.employee_code ?? '', empName(e), e.designation ?? '',
       s.present_days, s.half_days, s.leave_days, s.weekoff_days, s.holiday_days, s.absent_days,
-      unmarkedCount, fmtDays(s.payable_days), s.days_in_month,
+      lateCount ?? '', unmarkedCount, fmtDays(s.payable_days), s.days_in_month,
       ((s.worked_minutes ?? 0) / 60).toFixed(1),
       s.timed_days ? ((s.worked_minutes ?? 0) / s.timed_days / 60).toFixed(1) : '',
     ]);
@@ -195,7 +208,7 @@ export const SummaryTab: React.FC<{
       <p className="text-xs text-muted-foreground">
         Daily attendance is kept for the current and the previous month only. Older months show the saved monthly
         summary (read-only), which is kept permanently.
-        Payable Days = Present + Leave + Week Off + Holiday + (Half Day × 0.5). Click a red date to mark that day.
+        Payable Days = Present + Leave + Week Off + Holiday + (Half Day × 0.5). LC = Late Come days in the month. Click a red date to mark that day.
       </p>
 
       <Card>
@@ -215,19 +228,20 @@ export const SummaryTab: React.FC<{
                     <TableHead className="text-center">L</TableHead>
                     <TableHead className="text-center">WO</TableHead>
                     <TableHead className="text-center">H</TableHead>
-                    <TableHead className="text-center">A</TableHead>
+                    <TableHead className="text-center" title="Absent">A</TableHead>
+                    <TableHead className="text-center" title="Late Come — days the employee came late">LC</TableHead>
                     <TableHead>Not marked</TableHead>
-                    <TableHead className="text-right">Working hours</TableHead>
                     <TableHead className="text-right">Payable</TableHead>
+                    <TableHead className="text-right">Working hours</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {lines.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={10} className="py-8 text-center text-muted-foreground">No data for this month.</TableCell>
+                      <TableCell colSpan={11} className="py-8 text-center text-muted-foreground">No data for this month.</TableCell>
                     </TableRow>
                   ) : (
-                    lines.map(({ s, e, unmarked, unmarkedCount }) => (
+                    lines.map(({ s, e, unmarked, unmarkedCount, lateCount }) => (
                       <TableRow key={s.employee_id}>
                         <TableCell>
                           <p className="font-medium">{empName(e)}{isActive(e) ? '' : ' (inactive)'}</p>
@@ -239,12 +253,18 @@ export const SummaryTab: React.FC<{
                         <TableCell className="text-center text-purple-600">{s.weekoff_days}</TableCell>
                         <TableCell className="text-center text-cyan-600">{s.holiday_days}</TableCell>
                         <TableCell className="text-center text-red-600">{s.absent_days}</TableCell>
+                        <TableCell className="text-center font-semibold text-orange-600" title="Late Come days this month">
+                          {lateCount === null ? <span className="font-normal text-muted-foreground">—</span> : lateCount}
+                        </TableCell>
                         <TableCell>
                           {isKept ? (
                             <UnmarkedChips dates={unmarked} onPick={d => onOpen({ empId: s.employee_id, date: d })} />
                           ) : (
                             <span className="text-muted-foreground">{unmarkedCount > 0 ? unmarkedCount : '—'}</span>
                           )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-right font-bold tabular-nums">
+                          {fmtDays(s.payable_days)} <span className="font-normal text-muted-foreground">/ {s.days_in_month}</span>
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-right tabular-nums">
                           {s.timed_days ? fmtMinutes(s.worked_minutes) : '—'}
@@ -253,9 +273,6 @@ export const SummaryTab: React.FC<{
                               avg {fmtMinutes(avgMinutes(s.worked_minutes, s.timed_days))} / day
                             </span>
                           ) : null}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-right font-bold tabular-nums">
-                          {fmtDays(s.payable_days)} <span className="font-normal text-muted-foreground">/ {s.days_in_month}</span>
                         </TableCell>
                       </TableRow>
                     ))
@@ -269,9 +286,10 @@ export const SummaryTab: React.FC<{
                       <TableCell className="text-center">{totals.w}</TableCell>
                       <TableCell className="text-center">{totals.o}</TableCell>
                       <TableCell className="text-center">{totals.a}</TableCell>
+                      <TableCell className="text-center">{isKept ? totals.lc : '—'}</TableCell>
                       <TableCell>{totals.u}</TableCell>
-                      <TableCell className="text-right tabular-nums">{totals.td ? fmtMinutes(totals.wm) : '—'}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmtDays(totals.pay)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{totals.td ? fmtMinutes(totals.wm) : '—'}</TableCell>
                     </TableRow>
                   )}
                 </TableBody>
