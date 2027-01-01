@@ -398,7 +398,7 @@ export default function LoginPage() {
                   </button>
                 </form>
 
-                <p className="mt-6 text-center text-xs text-slate-500">
+                <p className="mt-6 text-center text-xs text-slate-400">
                   Forgot your password?{' '}
                   <button
                     type="button"
@@ -411,7 +411,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <p className="mt-6 text-center text-[11px] text-slate-600">
+            <p className="mt-6 text-center text-[11px] text-slate-500">
               Protected by role-based access control
             </p>
           </div>
