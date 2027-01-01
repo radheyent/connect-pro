@@ -202,19 +202,25 @@ const SalesRecordForm: React.FC<Props> = ({
 
   // Employees matching the dropdown search (name / EMP code / role).
   const filteredEmployees = useMemo(() => {
+    // Selection mein sirf active log (Ricky, 1 Jan 2027); edit mode
+    // mein sale ka current employee bana rahe, chahe ab disabled ho.
+    const selectable = employees.filter(
+      (e) => e.is_active !== false || e.id === initial?.employee_id
+    );
     const q = empSearch.trim().toLowerCase();
-    if (!q) return employees;
-    return employees.filter((e) =>
+    if (!q) return selectable;
+    return selectable.filter((e) =>
       `${e.name} ${e.employee_code || ''} ${e.role}`.toLowerCase().includes(q));
-  }, [employees, empSearch]);
+  }, [employees, empSearch, initial?.employee_id]);
 
-  // Closed By options: field boys from user_profiles first, then the
-  // known field-boy names (Ram, Kunal, Ritik, Vikrant, Naveen Vashisht)
-  // in case one of them has no profile yet. Duplicates removed.
+  // Closed By options: sirf ACTIVE field boys (Ricky, 1 Jan 2027) —
+  // hardcoded naam hata diye, disabled field boy chip mein nahi
+  // aayega. Edit mode mein sale ka purana Closed By bana rahega.
   const closedByOptions = useMemo(() => {
     const names = new Set<string>();
-    employees.filter((e) => e.role === 'field_boy').forEach((e) => names.add(e.name));
-    ['Ram', 'Kunal', 'Ritik', 'Vikrant', 'Naveen Vashisht'].forEach((n) => names.add(n));
+    employees
+      .filter((e) => e.role === 'field_boy' && e.is_active !== false)
+      .forEach((e) => names.add(e.name));
     if (initial?.closed_by) names.add(initial.closed_by);
     return Array.from(names).sort();
   }, [employees, initial?.closed_by]);
