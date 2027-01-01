@@ -211,3 +211,143 @@
 .sidebar-scroll { scrollbar-color: rgb(148 163 184 / 0.35) transparent; }
 .sidebar-scroll::-webkit-scrollbar-thumb { background: rgb(148 163 184 / 0.35); }
 .sidebar-scroll::-webkit-scrollbar-thumb:hover { background: rgb(148 163 184 / 0.6); }
+
+/* ================================================================
+   PREMIUM LAYER — Ricky, 1 Jan 2027 (reel ke sirf 3 rules):
+   1. Visual hierarchy   2. Layered glass   3. Ambient light
+   Font sizes aur spacing bilkul nahi chhede gaye (pichhli baar
+   wahi pasand nahi aaya tha). Animation sirf transform/opacity
+   par hai aur cards par backdrop-blur nahi hai, taaki phone par
+   app slow na ho — glass ka feel gradient + border + shadow se
+   aata hai, asli blur sirf header/sidebar/dialog par hai.
+   ================================================================ */
+
+/* ── 3. Ambient light — light mode (dark wala dark.css mein hai,
+   wahan aur gehra kiya gaya hai) ── */
+.app-ambient {
+  background-image:
+    radial-gradient(720px 360px at 12% -8%, rgba(99, 102, 241, 0.10), transparent 70%),
+    radial-gradient(640px 320px at 88% -8%, rgba(34, 211, 238, 0.09), transparent 70%),
+    radial-gradient(560px 300px at 50% 112%, rgba(52, 211, 153, 0.06), transparent 70%);
+}
+
+/* ── 2. Layered glass — har Card ek floating glass layer ── */
+[data-slot="card"] {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.78));
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 10px 28px -14px rgba(15, 23, 42, 0.20);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.dark [data-slot="card"] {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.028)),
+    rgba(17, 24, 39, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 16px 36px -16px rgba(0, 0, 0, 0.65);
+}
+@media (hover: hover) {
+  [data-slot="card"]:hover {
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 2px 4px rgba(15, 23, 42, 0.06),
+      0 16px 34px -14px rgba(15, 23, 42, 0.26);
+  }
+  .dark [data-slot="card"]:hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.13),
+      0 2px 4px rgba(0, 0, 0, 0.4),
+      0 22px 44px -16px rgba(0, 0, 0, 0.75);
+  }
+}
+
+/* ── 1. Visual hierarchy — size wahi, weight/contrast se level ── */
+h1, h2, h3 {
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+[data-slot="card-title"] {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+/* Bade stat numbers: ek line mein barabar, saaf khade dikhein */
+.text-2xl, .text-3xl, .text-4xl {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* ── Smooth animation — halki, GPU-friendly ── */
+@keyframes cp-page-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+main > * {
+  animation: cp-page-in 0.22s ease-out both;
+}
+button {
+  transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+}
+button:active {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  main > *, [data-slot="card"], button {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Native <select> bhi naye premium look mein (Ricky, 1 Jan 2027):
+   jahan purana browser-wala dropdown hai, wahan bhi glass border,
+   rounded corners aur dark mode mein saaf options. Size/padding
+   page ki classes se hi aata rahega. */
+select {
+  border-radius: 0.75rem;
+  border: 1px solid rgb(226 232 240 / 0.95);
+  background-color: rgb(255 255 255 / 0.85);
+  color: rgb(15 23 42);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 2px rgb(15 23 42 / 0.05);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+select:focus {
+  outline: none;
+  border-color: rgb(129 140 248);
+  box-shadow: 0 0 0 3px rgb(99 102 241 / 0.22);
+}
+.dark select {
+  border-color: rgb(255 255 255 / 0.12);
+  background-color: rgb(255 255 255 / 0.06);
+  color: rgb(241 245 249);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 2px 8px rgb(0 0 0 / 0.35);
+}
+.dark select option {
+  background-color: rgb(15 23 42);
+  color: rgb(241 245 249);
+}
+
+/* ── Calling type scale — SIRF employee side My Leads/calling
+   (Ricky, 1 Jan 2027): reel wala 4-font-size rule yahin lagega,
+   admin side aur baaki app bilkul nahi chhedegi.
+   11 caption · 13 body · 16 title · 20 heading. ── */
+.calling-type { font-size: 13px; line-height: 1.45; }
+.calling-type [class~="text-[9px]"],
+.calling-type [class~="text-[10px]"],
+.calling-type [class~="text-[11px]"],
+.calling-type .text-xs { font-size: 11px; }
+.calling-type .text-sm,
+.calling-type [class~="text-[13px]"] { font-size: 13px; }
+.calling-type .text-base,
+.calling-type [class~="text-[17px]"] { font-size: 16px; }
+.calling-type .text-lg,
+.calling-type .text-xl,
+.calling-type .text-2xl { font-size: 20px; }
+.calling-type h1 { font-size: 20px; letter-spacing: -0.02em; }
+.calling-type h2 { font-size: 16px; letter-spacing: -0.01em; }

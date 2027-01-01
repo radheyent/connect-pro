@@ -84,9 +84,14 @@ const FakeCallsPanel: React.FC = () => {
       if (lErr) throw lErr;
 
       // Step 3: Employee names (assignees + callers)
-      const { data: emps } = await supabase.from('user_profiles').select('id,name').eq('is_active', true);
+      // Calling process: reassign sirf active Employees ko (Ricky,
+      // 1 Jan 2027); label map alag taaki purane caller ka naam rahe.
+      const [{ data: emps }, { data: labels }] = await Promise.all([
+        supabase.from('user_profiles').select('id,name').eq('is_active', true).eq('role', 'employee'),
+        supabase.from('user_profiles').select('id,name'),
+      ]);
       const em: Record<string,string> = {};
-      (emps||[]).forEach((e:any) => { em[e.id] = e.name; });
+      (labels||[]).forEach((e:any) => { em[e.id] = e.name; });
       setEmpMap(em);
       setEmployees(emps || []);
 

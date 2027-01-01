@@ -510,7 +510,7 @@ const SalesDashboardPage: React.FC = () => {
             <select value={empFilter} onChange={(e) => { setEmpFilter(e.target.value); setPage(1); }}
               className="h-8 w-[170px] rounded-md border border-input bg-transparent px-2 text-xs dark:bg-slate-800">
               <option value="all">All employees</option>
-              {employees.map((e) => (
+              {employees.filter((e) => e.is_active !== false).map((e) => (
                 <option key={e.id} value={e.id}>{e.name}{e.employee_code ? ` (${e.employee_code})` : ''}</option>
               ))}
             </select>

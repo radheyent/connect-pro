@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Share2, Phone, History, Users, Clock, Plus, Info, MapPin } from 'lucide-react';
+import { Share2, Phone, History, Users, Clock, Plus, Info, MapPin, Lock, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -358,7 +358,7 @@ const EmployeeLeadsPage: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="calling-type space-y-6">
       <div className="flex flex-col md:flex-row gap-4 items-center justify-between border-b pb-4 border-slate-200">
         <div>
           <h1 className="text-2xl font-bold text-slate-800 dark:text-white">My Leads</h1>
@@ -619,7 +619,7 @@ const EmployeeLeadsPage: React.FC = () => {
 
       {/* ── Post-Call Modal with StatusSelect ── */}
       <Dialog open={isCallModalOpen} onOpenChange={setIsCallModalOpen}>
-        <DialogContent className="sm:max-w-[480px] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="calling-type sm:max-w-[480px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Phone className="h-5 w-5 text-blue-500" />Log Call Details
@@ -653,7 +653,7 @@ const EmployeeLeadsPage: React.FC = () => {
 
       {/* ── Edit Status Modal with StatusSelect ── */}
       <Dialog open={isEditModalOpen} onOpenChange={setIsEditModalOpen}>
-        <DialogContent className="sm:max-w-[480px] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="calling-type sm:max-w-[480px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Update Lead Status</DialogTitle>
             <DialogDescription>Change status for {activeLead?.name}</DialogDescription>
@@ -691,7 +691,7 @@ const EmployeeLeadsPage: React.FC = () => {
         setIsWAModalOpen(open);
         if (!open) setWAData({ totalNumbers: '1', anyCharge: 'Zero', note: '', number2: '', number3: '' });
       }}>
-        <DialogContent className="sm:max-w-[420px] p-0 overflow-hidden rounded-2xl border border-slate-200 shadow-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="calling-type sm:max-w-[420px] p-0 overflow-hidden rounded-2xl border border-slate-200 shadow-2xl max-h-[90vh] overflow-y-auto">
           <div className="bg-green-600 text-white p-4 sticky top-0 z-10">
             <h4 className="font-bold text-base">Close My Sale</h4>
             <p className="text-[11px] opacity-80 uppercase font-semibold tracking-wider">WhatsApp Submission Form</p>
@@ -804,7 +804,7 @@ const EmployeeLeadsPage: React.FC = () => {
 
       {/* ── Call History Modal ── */}
       <Dialog open={isHistoryModalOpen} onOpenChange={setIsHistoryModalOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="calling-type sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <History className="h-5 w-5 text-blue-500" />Call History
@@ -845,7 +845,7 @@ const EmployeeLeadsPage: React.FC = () => {
 
       {/* ── Add Lead Modal ── */}
       <Dialog open={isAddLeadModalOpen} onOpenChange={setIsAddLeadModalOpen}>
-        <DialogContent className="sm:max-w-[450px]">
+        <DialogContent className="calling-type sm:max-w-[450px]">
           <DialogHeader>
             <DialogTitle>Add New Lead</DialogTitle>
             <DialogDescription>Create a new lead assigned to yourself.</DialogDescription>
@@ -874,97 +874,142 @@ const EmployeeLeadsPage: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* ── Lead Details Modal ── */}
+      {/* ── Lead Details Modal ──
+          Ricky, 1 Jan 2027: purana popup ganda lag raha tha —
+          alignment nahi, fonts/design kat rahe the. Naya saaf
+          layout: compact header, barabar info rows, ek jaise
+          buttons. Font sizes calling-type scale (11/13/16/20). */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
-        <DialogContent className="sm:max-w-[520px] p-0 overflow-hidden rounded-2xl">
-
-          {/* ── Header: gradient + avatar ── */}
-          <div className="relative bg-gradient-to-br from-slate-800 via-slate-900 to-slate-800 px-5 pt-6 pb-10">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {/* Avatar circle with initials */}
-                <div className="h-11 w-11 rounded-full bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
-                  <span className="text-lg font-black text-white leading-none">
-                    {activeLead?.name?.charAt(0)?.toUpperCase() || '?'}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-[17px] font-bold text-white leading-tight truncate">{activeLead?.name}</h2>
-                  <p className="text-slate-400 font-mono text-xs mt-0.5 tracking-wider">{activeLead?.phone}</p>
-                </div>
+        <DialogContent
+          showCloseButton={false}
+          className="calling-type gap-0 overflow-hidden rounded-3xl p-0 sm:max-w-[480px]"
+        >
+          {/* Header */}
+          <div className="relative bg-gradient-to-br from-slate-800 via-slate-900 to-slate-800 px-5 py-5">
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => setIsDetailsModalOpen(false)}
+              className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-slate-300 transition-colors hover:bg-white/20 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="flex items-center gap-3 pr-10">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10">
+                <span className="text-lg leading-none font-black text-white">
+                  {activeLead?.name?.charAt(0)?.toUpperCase() || '?'}
+                </span>
               </div>
-              <span className={cn("px-2.5 py-1 text-[10px] font-bold rounded-full uppercase shrink-0 mt-0.5 tracking-wide",
-                activeLead?.status === 'Interested' ? "bg-green-400/20 text-green-300 border border-green-400/30" :
-                activeLead?.status === 'Follow-up'  ? "bg-blue-400/20 text-blue-300 border border-blue-400/30" :
-                activeLead?.status === 'Complete'   ? "bg-indigo-400/20 text-indigo-300 border border-indigo-400/30" :
-                "bg-white/10 text-slate-300 border border-white/10")}>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate leading-tight font-bold text-white">
+                  {activeLead?.name}
+                </h2>
+                <p className="mt-0.5 font-mono text-sm tracking-wider text-slate-400">
+                  {activeLead?.phone}
+                </p>
+              </div>
+              <span
+                className={cn(
+                  "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide uppercase",
+                  activeLead?.status === 'Interested'
+                    ? "border border-green-400/30 bg-green-400/20 text-green-300"
+                    : activeLead?.status === 'Follow-up'
+                      ? "border border-blue-400/30 bg-blue-400/20 text-blue-300"
+                      : activeLead?.status === 'Complete'
+                        ? "border border-indigo-400/30 bg-indigo-400/20 text-indigo-300"
+                        : "border border-white/10 bg-white/10 text-slate-300"
+                )}
+              >
                 {activeLead?.status || 'Fresh'}
               </span>
             </div>
           </div>
 
-          {/* ── Info Cards: overlapping the header ── */}
-          <div className="-mt-6 px-4 space-y-2.5 pb-4 max-h-[55vh] overflow-y-auto">
-
-            {/* Matching Number — violet accent */}
-            <div className="bg-white rounded-xl shadow-sm border border-violet-100 overflow-hidden">
-              <div className="flex items-center gap-2 bg-violet-50 px-3 py-1.5 border-b border-violet-100">
-                <div className="h-1.5 w-1.5 rounded-full bg-violet-400 shrink-0" />
-                <span className="text-[10px] font-bold text-violet-500 uppercase tracking-widest">Matching Number</span>
-              </div>
-              <div className="px-3 py-2.5">
-                <p className={cn("text-sm font-semibold leading-relaxed break-all",
-                  activeLead?.matching_number ? "text-violet-900" : "text-slate-300 font-normal italic")}>
-                  {activeLead?.matching_number || 'Not provided'}
+          {/* Info rows — ek jaisi spacing, label upar value neeche */}
+          <div className="max-h-[55vh] space-y-2.5 overflow-y-auto bg-slate-50 px-4 py-4 dark:bg-slate-950/40">
+            {[
+              {
+                label: 'Matching Number',
+                value: activeLead?.matching_number,
+                dot: 'bg-violet-400',
+                labelCls: 'text-violet-500',
+                valueCls: 'text-violet-900 dark:text-violet-200',
+                border: 'border-violet-100 dark:border-violet-400/20',
+              },
+              {
+                label: 'Operator',
+                value: activeLead?.current_operator,
+                dot: 'bg-amber-400',
+                labelCls: 'text-amber-600',
+                valueCls: 'text-amber-900 dark:text-amber-200',
+                border: 'border-amber-100 dark:border-amber-400/20',
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className={cn(
+                  "rounded-2xl border bg-white px-3.5 py-3 shadow-sm dark:bg-white/[0.04]",
+                  row.border
+                )}
+              >
+                <div className="flex items-center gap-2">
+                  <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", row.dot)} />
+                  <span className={cn("text-[11px] font-bold tracking-widest uppercase", row.labelCls)}>
+                    {row.label}
+                  </span>
+                </div>
+                <p
+                  className={cn(
+                    "mt-1.5 pl-3.5 text-sm leading-snug font-semibold break-words whitespace-pre-wrap",
+                    row.value ? row.valueCls : "font-normal text-slate-400 italic"
+                  )}
+                >
+                  {row.value || 'Not provided'}
                 </p>
               </div>
-            </div>
+            ))}
 
-            {/* Operator — amber accent */}
-            <div className="bg-white rounded-xl shadow-sm border border-amber-100 overflow-hidden">
-              <div className="flex items-center gap-2 bg-amber-50 px-3 py-1.5 border-b border-amber-100">
-                <div className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
-                <span className="text-[10px] font-bold text-amber-600 uppercase tracking-widest">Operator</span>
+            {/* Last Call */}
+            <div className="rounded-2xl border border-teal-100 bg-white px-3.5 py-3 shadow-sm dark:border-teal-400/20 dark:bg-white/[0.04]">
+              <div className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-400" />
+                <span className="text-[11px] font-bold tracking-widest text-teal-600 uppercase">
+                  Last Call
+                </span>
               </div>
-              <div className="px-3 py-2.5">
-                <p className={cn("text-sm font-semibold leading-relaxed break-words whitespace-pre-wrap",
-                  activeLead?.current_operator ? "text-amber-900" : "text-slate-300 font-normal italic")}>
-                  {activeLead?.current_operator || 'Not provided'}
-                </p>
-              </div>
-            </div>
-
-            {/* Last Call + Duration — teal accent */}
-            <div className="bg-white rounded-xl shadow-sm border border-teal-100 overflow-hidden">
-              <div className="flex items-center gap-2 bg-teal-50 px-3 py-1.5 border-b border-teal-100">
-                <div className="h-1.5 w-1.5 rounded-full bg-teal-400 shrink-0" />
-                <span className="text-[10px] font-bold text-teal-600 uppercase tracking-widest">Last Call</span>
-              </div>
-              <div className="px-3 py-2.5 flex items-center justify-between gap-2">
-                <p className={cn("text-sm font-semibold",
-                  activeLead?.last_call_date ? "text-teal-900" : "text-slate-300 font-normal italic")}>
+              <div className="mt-1.5 flex items-center justify-between gap-2 pl-3.5">
+                <p
+                  className={cn(
+                    "text-sm leading-snug font-semibold",
+                    activeLead?.last_call_date
+                      ? "text-teal-900 dark:text-teal-200"
+                      : "font-normal text-slate-400 italic"
+                  )}
+                >
                   {activeLead?.last_call_date
                     ? format(new Date(activeLead.last_call_date), 'hh:mm a · dd MMM yyyy')
                     : 'No calls yet'}
                 </p>
                 {activeLead?.last_call_duration ? (
-                  <span className="shrink-0 text-[10px] font-bold bg-teal-100 text-teal-700 px-2 py-0.5 rounded-full">
+                  <span className="shrink-0 rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-bold text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
                     {activeLead.last_call_duration}s
                   </span>
                 ) : null}
               </div>
             </div>
 
-            {/* Notes — rose accent, only if filled */}
+            {/* Notes — only if filled */}
             {activeLead?.notes && (
-              <div className="bg-white rounded-xl shadow-sm border border-rose-100 overflow-hidden">
-                <div className="flex items-center gap-2 bg-rose-50 px-3 py-1.5 border-b border-rose-100">
-                  <div className="h-1.5 w-1.5 rounded-full bg-rose-400 shrink-0" />
-                  <span className="text-[10px] font-bold text-rose-500 uppercase tracking-widest">Notes</span>
+              <div className="rounded-2xl border border-rose-100 bg-white px-3.5 py-3 shadow-sm dark:border-rose-400/20 dark:bg-white/[0.04]">
+                <div className="flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
+                  <span className="text-[11px] font-bold tracking-widest text-rose-500 uppercase">
+                    Notes
+                  </span>
                 </div>
-                <div className="px-3 py-2.5">
-                  <p className="text-sm text-rose-900 whitespace-pre-wrap leading-relaxed font-medium">{activeLead.notes}</p>
-                </div>
+                <p className="mt-1.5 pl-3.5 text-sm leading-snug font-medium whitespace-pre-wrap text-rose-900 dark:text-rose-200">
+                  {activeLead.notes}
+                </p>
               </div>
             )}
 
@@ -974,15 +1019,17 @@ const EmployeeLeadsPage: React.FC = () => {
                   href={activeLead.location_link}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 flex items-center gap-2.5 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2.5 hover:bg-blue-100 transition-colors"
+                  className="flex flex-1 items-center gap-2.5 rounded-2xl border border-blue-100 bg-blue-50 px-3.5 py-3 transition-colors hover:bg-blue-100 dark:border-blue-400/20 dark:bg-blue-400/10"
                 >
-                  <MapPin className="h-4 w-4 text-blue-600 shrink-0" />
-                  <span className="text-sm font-bold text-blue-700">Open Customer Location</span>
+                  <MapPin className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-300" />
+                  <span className="text-sm font-bold text-blue-700 dark:text-blue-200">
+                    Open Customer Location
+                  </span>
                 </a>
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-11 w-11 p-0 border-blue-200 text-blue-600 shrink-0"
+                  className="h-11 w-11 shrink-0 border-blue-200 p-0 text-blue-600 dark:border-blue-400/30 dark:text-blue-300"
                   onClick={() => handleShareLocation(activeLead)}
                   title="Share location"
                 >
@@ -992,17 +1039,22 @@ const EmployeeLeadsPage: React.FC = () => {
             )}
           </div>
 
-          {/* ── Footer Actions ── */}
-          <div className="px-4 pb-4 pt-1 flex gap-2">
-            <Button size="sm"
-              className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl h-10 text-xs tracking-wide shadow"
-              onClick={() => { setIsDetailsModalOpen(false); startCall(activeLead!); }}>
-              <Phone className="h-3.5 w-3.5 mr-1.5" />CALL NOW
+          {/* Footer actions — teenon ek jaise size */}
+          <div className="flex gap-2 bg-slate-50 px-4 pt-1 pb-4 dark:bg-slate-950/40">
+            <Button
+              size="sm"
+              className="h-11 flex-1 rounded-xl bg-slate-900 text-sm font-bold tracking-wide text-white shadow hover:bg-slate-800"
+              onClick={() => { setIsDetailsModalOpen(false); startCall(activeLead!); }}
+            >
+              <Phone className="mr-1.5 h-4 w-4" />
+              CALL NOW
             </Button>
-            <Button variant="outline" size="sm"
-              className="flex-1 border-slate-200 text-slate-700 font-bold rounded-xl h-10 text-xs tracking-wide hover:bg-slate-50"
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-11 flex-1 rounded-xl border-slate-200 bg-white text-sm font-bold tracking-wide text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-white/[0.04] dark:text-slate-200"
               onClick={() => {
-                if (!canUpdateStatus(activeLead!)) { toast.error('📞 Call first'); return; }
+                if (!canUpdateStatus(activeLead!)) { toast.error('Call first'); return; }
                 setIsDetailsModalOpen(false);
                 setEditStatus(activeLead?.status || 'Fresh');
                 setEditNotes(activeLead?.notes || '');
@@ -1010,16 +1062,27 @@ const EmployeeLeadsPage: React.FC = () => {
                 setEditFollowUpDate(activeLead?.follow_up_date || '');
                 setEditFollowUpTime(activeLead?.follow_up_time || '');
                 setIsEditModalOpen(true);
-              }}>
-              {canUpdateStatus(activeLead!) ? 'UPDATE' : '🔒 Call First'}
+              }}
+            >
+              {canUpdateStatus(activeLead!) ? (
+                'UPDATE'
+              ) : (
+                <>
+                  <Lock className="mr-1.5 h-4 w-4" />
+                  Call First
+                </>
+              )}
             </Button>
-            <Button variant="outline" size="sm"
-              className="flex-1 border-slate-200 text-slate-700 font-bold rounded-xl h-10 text-xs tracking-wide hover:bg-slate-50"
-              onClick={() => { setIsDetailsModalOpen(false); setIsHistoryModalOpen(true); fetchCallHistory(activeLead?.id!); }}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-11 flex-1 rounded-xl border-slate-200 bg-white text-sm font-bold tracking-wide text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-white/[0.04] dark:text-slate-200"
+              onClick={() => { setIsDetailsModalOpen(false); setIsHistoryModalOpen(true); fetchCallHistory(activeLead?.id!); }}
+            >
+              <History className="mr-1.5 h-4 w-4" />
               HISTORY
             </Button>
           </div>
-
         </DialogContent>
       </Dialog>
     </div>

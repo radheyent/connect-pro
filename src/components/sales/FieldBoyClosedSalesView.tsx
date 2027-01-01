@@ -176,7 +176,7 @@ const FieldBoyClosedSalesView: React.FC = () => {
   useEffect(() => {
     if (!profile?.name) return;
     (async () => {
-      const { data } = await supabase.from('user_profiles').select('name').eq('role', 'field_boy');
+      const { data } = await supabase.from('user_profiles').select('name').eq('role', 'field_boy').eq('is_active', true);
       const myFirst = profile.name.trim().split(/\s+/)[0]?.toLowerCase();
       if (!myFirst) return;
       const clash = (data || []).some((p: any) => {

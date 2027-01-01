@@ -1,8 +1,12 @@
 // Leave Requests tab — leave_requests table (leave-requests.sql).
 //
 // Employee applies -> pending row here. Admin decision:
-//   Approve -> attendance status 'leave'  (source 'leave-approved')
-//   Reject  -> attendance status 'absent' (source 'leave-rejected')
+//   Approve -> attendance status 'leave'
+//   Reject  -> attendance status 'absent'
+//   source hamesha 'admin' — DB check constraint sirf
+//   'self' / 'admin' / 'import' allow karta hai (1 Jan 2027:
+//   'leave-approved'/'leave-rejected' par Reject error aaya tha).
+//   Approve/Reject ki pehchan remarks mein rehti hai.
 //   No decision by the day after next -> auto-rejected as Absent
 //   when this tab loads (Ricky: approve ho to Leave, warna Absent).
 import React, { useCallback, useEffect, useState } from 'react';
@@ -70,7 +74,7 @@ export const LeaveTab: React.FC<{
         remarks: approve
           ? `Leave approved${reason ? `: ${reason}` : ''}`
           : `Leave ${auto ? 'not approved in time' : 'rejected'}${reason ? `: ${reason}` : ''} — Absent`,
-        source: approve ? 'leave-approved' : 'leave-rejected',
+        source: 'admin',
         marked_by: user.id,
       }, { onConflict: 'emp_id,date' });
     if (attErr) {

@@ -121,7 +121,7 @@ const FieldExpensesPage: React.FC = () => {
       const [fieldRows, empRows, userRes] = await Promise.all([
         fetchPaged<any>('field_expenses', from, to),
         fetchPaged<any>('employee_expenses', from, to),
-        supabase.from('user_profiles').select('id,name').eq('is_active', true),
+        supabase.from('user_profiles').select('id,name,role').eq('is_active', true).in('role', ['employee', 'field_boy']),
       ]);
       setFieldExpenses(fieldRows.map((f: any) => ({ ...f, source: 'field' })));
       setEmployeeExpenses(empRows.map((e: any) => ({ ...e, source: 'employee' })));
@@ -789,7 +789,7 @@ const FieldExpensesPage: React.FC = () => {
               <label className="text-xs font-medium text-slate-600">Employee</label>
               <Select value={addForm.field_boy_id} onValueChange={(v) => setAddForm({ ...addForm, field_boy_id: v })}>
                 <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
-                <SelectContent>{users.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}</SelectContent>
+                <SelectContent>{users.filter((u: any) => u.role === 'field_boy').map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">

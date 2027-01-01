@@ -164,6 +164,26 @@ export default function LoginPage() {
     redirectTimer.current = window.setTimeout(() => navigate('/', { replace: true }), 1700);
   };
 
+  // Forgot password (Ricky, 31 Dec 2026): opens WhatsApp to the
+  // admin's number with the reset message pre-filled, carrying the
+  // email / employee ID typed above — the user only presses Send.
+  const handleForgotPassword = () => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError('Enter your email / employee ID above first, then tap Forgot password.');
+      document.getElementById('email')?.focus();
+      return;
+    }
+    const message =
+      'Sir, I forgot my Connect Pro password. Please reset it.\n' +
+      `Email / Employee ID: ${trimmed}`;
+    window.open(
+      `https://wa.me/918377919293?text=${encodeURIComponent(message)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  };
+
   // A-F4: a disabled account is signed out by AuthContext; surface the
   // reason here instead of a generic auth error. Shown until the next
   // sign-in attempt (handleSubmit clears it).
@@ -378,13 +398,20 @@ export default function LoginPage() {
                   </button>
                 </form>
 
-                <p className="mt-6 text-center text-xs text-slate-500">
-                  Trouble signing in? Contact your administrator.
+                <p className="mt-6 text-center text-xs text-slate-400">
+                  Forgot your password?{' '}
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    className="font-semibold text-emerald-400 underline-offset-2 transition-colors hover:text-emerald-300 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
+                  >
+                    WhatsApp the admin
+                  </button>
                 </p>
               </div>
             </div>
 
-            <p className="mt-6 text-center text-[11px] text-slate-600">
+            <p className="mt-6 text-center text-[11px] text-slate-500">
               Protected by role-based access control
             </p>
           </div>
