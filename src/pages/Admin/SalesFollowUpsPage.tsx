@@ -184,12 +184,14 @@ const SalesFollowUpsPage: React.FC = () => {
     }
   };
 
+  // Monthly Targets mein sirf active log (Ricky, 1 Jan 2027) —
+  // inactive ka purana target set ho tab bhi list mein nahi aayega.
   const targetEmployees = useMemo(
-    () => employees.filter((e) => e.role !== 'field_boy' && (e.is_active !== false || targetsToday[e.id] !== undefined)),
-    [employees, targetsToday]);
+    () => employees.filter((e) => e.role !== 'field_boy' && e.is_active !== false),
+    [employees]);
   const targetFieldBoys = useMemo(
-    () => employees.filter((e) => e.role === 'field_boy' && (e.is_active !== false || targetsToday[e.id] !== undefined)),
-    [employees, targetsToday]);
+    () => employees.filter((e) => e.role === 'field_boy' && e.is_active !== false),
+    [employees]);
 
   // Header + tabs must ALWAYS render, even when the 2nd Supabase
   // project is not configured yet. Only the content below is

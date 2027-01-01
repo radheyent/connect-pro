@@ -86,7 +86,7 @@ export const RecordsTab: React.FC<{
             <Select value={empFilter} onValueChange={setEmpFilter}>
               <SelectTrigger className="w-full"><SelectValue placeholder="All employees" /></SelectTrigger>
               <SelectContent>
-                {employees.map(e => <SelectItem key={e.id} value={e.id}>{empName(e)}{isActive(e) ? '' : ' (inactive)'}</SelectItem>)}
+                {employees.filter(isActive).map(e => <SelectItem key={e.id} value={e.id}>{empName(e)}</SelectItem>)}
               </SelectContent>
             </Select>
           </Field>

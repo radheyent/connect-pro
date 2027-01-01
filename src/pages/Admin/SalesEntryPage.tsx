@@ -80,6 +80,7 @@ const SalesEntryPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) 
         .from('user_profiles')
         .select('id,name,employee_code,role,is_active')
         .in('role', ['employee', 'field_boy'])
+        .eq('is_active', true)
         .order('name');
       if (error) toast.error('Could not load employees: ' + error.message);
       setEmployees((data as SalesFormEmp[]) || []);
