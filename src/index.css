@@ -332,3 +332,22 @@ select:focus {
   background-color: rgb(15 23 42);
   color: rgb(241 245 249);
 }
+
+/* ── Calling type scale — SIRF employee side My Leads/calling
+   (Ricky, 1 Jan 2027): reel wala 4-font-size rule yahin lagega,
+   admin side aur baaki app bilkul nahi chhedegi.
+   11 caption · 13 body · 16 title · 20 heading. ── */
+.calling-type { font-size: 13px; line-height: 1.45; }
+.calling-type [class~="text-[9px]"],
+.calling-type [class~="text-[10px]"],
+.calling-type [class~="text-[11px]"],
+.calling-type .text-xs { font-size: 11px; }
+.calling-type .text-sm,
+.calling-type [class~="text-[13px]"] { font-size: 13px; }
+.calling-type .text-base,
+.calling-type [class~="text-[17px]"] { font-size: 16px; }
+.calling-type .text-lg,
+.calling-type .text-xl,
+.calling-type .text-2xl { font-size: 20px; }
+.calling-type h1 { font-size: 20px; letter-spacing: -0.02em; }
+.calling-type h2 { font-size: 16px; letter-spacing: -0.01em; }
