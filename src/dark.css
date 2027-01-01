@@ -47,10 +47,15 @@
    DashboardLayout root via the `dark-ambient` class; light mode
    is untouched because the rule only matches under `.dark`. */
 .dark .dark-ambient {
+  /* Ricky, 1 Jan 2027: dark mode reel jaisa — gehri navy base par
+     indigo/cyan ambient glow, glass cards uske upar float karein.
+     Base colour DashboardLayout ke dark:bg-slate-950 se aata hai,
+     yahan sirf roshni ki layers hain. */
   background-image:
-    radial-gradient(720px 340px at 12% -5%, rgba(99, 102, 241, 0.12), transparent 70%),
-    radial-gradient(620px 300px at 88% -5%, rgba(34, 211, 238, 0.10), transparent 70%),
-    radial-gradient(520px 280px at 50% 115%, rgba(52, 211, 153, 0.05), transparent 70%);
+    radial-gradient(820px 420px at 10% -10%, rgba(99, 102, 241, 0.20), transparent 70%),
+    radial-gradient(720px 380px at 90% -10%, rgba(34, 211, 238, 0.15), transparent 70%),
+    radial-gradient(640px 340px at 50% 115%, rgba(168, 85, 247, 0.10), transparent 70%),
+    radial-gradient(520px 300px at 85% 105%, rgba(52, 211, 153, 0.07), transparent 70%);
 }
 
 @layer utilities {

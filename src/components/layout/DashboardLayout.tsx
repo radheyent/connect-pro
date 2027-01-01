@@ -493,7 +493,7 @@ const DashboardLayout: React.FC = () => {
 
   return (
     <div className={cn(
-      'flex h-screen overflow-hidden font-sans transition-colors duration-200 dark-ambient',
+      'flex h-screen overflow-hidden font-sans transition-colors duration-200 app-ambient dark-ambient',
       'bg-slate-50 text-slate-900',
       'dark:bg-slate-950 dark:text-slate-100'
     )}>
@@ -508,7 +508,7 @@ const DashboardLayout: React.FC = () => {
         {/* Header */}
         <header className={cn(
           'h-14 sm:h-16 shrink-0 flex items-center justify-between px-3 sm:px-6 z-20 shadow-sm border-b transition-colors',
-          'bg-white border-slate-200',
+          'bg-white/75 backdrop-blur-xl border-white/60',
           'dark:bg-slate-900/75 dark:backdrop-blur-xl dark:border-slate-800'
         )}>
           {/* Left side */}
@@ -527,7 +527,7 @@ const DashboardLayout: React.FC = () => {
             </Sheet>
 
             {/* Dynamic page title */}
-            <h1 className="text-sm sm:text-lg font-bold truncate dark:text-white">
+            <h1 className="text-sm sm:text-lg font-bold tracking-tight truncate dark:text-white">
               {pageTitle}
             </h1>
             {isLive ? (
@@ -608,7 +608,7 @@ const DashboardLayout: React.FC = () => {
                   className={cn(
                     // A-F33: proper responsive width — no inline maxWidth patch.
                     'absolute top-11 right-0 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl shadow-2xl z-50 overflow-hidden border',
-                    'bg-white border-slate-200',
+                    'bg-white/75 backdrop-blur-xl border-white/60',
                     'dark:bg-slate-900/85 dark:backdrop-blur-xl dark:border-slate-700'
                   )}
                 >
@@ -638,9 +638,9 @@ const DashboardLayout: React.FC = () => {
         <main className={cn(
           // Extra bottom padding on phone only, so page content is never
           // hidden behind the floating bottom navigation pill.
-          'flex-1 overflow-y-auto px-3 pt-3 pb-28 sm:px-4 sm:pt-4 lg:pb-4 transition-colors',
-          'bg-slate-50/50',
-          'dark:bg-slate-950/70'
+          // Background transparent: ambient light shell root se
+          // dikhti hai, glass cards uske upar float karte hain.
+          'flex-1 overflow-y-auto px-3 pt-3 pb-28 sm:px-4 sm:pt-4 lg:pb-4 transition-colors'
         )}>
           <ErrorBoundary>
             <Outlet />
