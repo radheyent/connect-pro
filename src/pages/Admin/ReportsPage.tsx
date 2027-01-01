@@ -117,7 +117,7 @@ const ReportsPage: React.FC = () => {
         { data: calls,   error: cErr },
         { data: wa,      error: wErr },
       ] = await Promise.all([
-        supabase.from('user_profiles').select('id,name,role').eq('is_active', true),
+        supabase.from('user_profiles').select('id,name,role').eq('is_active', true).eq('role', 'employee'), // calling report: sirf active Employees
         supabase.from('leads').select('id,status,assigned_to,created_date,completed_date,last_call_date'),
         supabase.from('call_attempts').select('id,fake_call,user_id,lead_id,created_at'),
         supabase.from('whatsapp_messages').select('id,user_id,created_at'),

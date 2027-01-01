@@ -43,17 +43,21 @@ const FollowUpsPage: React.FC = () => {
   const [editForm, setEditForm] = useState({ status: '', follow_up_date: '', follow_up_time: '', notes: '', assigned_to: '', location_link: '' });
   const [saving, setSaving] = useState(false);
 
-  const userMap = useMemo(() => Object.fromEntries(employees.map(e => [e.id, e.name])), [employees]);
+  const [labelMap, setLabelMap] = useState<Record<string, string>>({});
+  const userMap = labelMap;
 
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [leadRes, empRes] = await Promise.all([
+      const [leadRes, empRes, labelRes] = await Promise.all([
         supabase.from('leads').select('*').eq('status', 'Follow-up').order('follow_up_date', { ascending: true }),
-        supabase.from('user_profiles').select('id,name').eq('is_active', true),
+        // Calling follow-ups: sirf active Employees (Ricky, 1 Jan 2027).
+        supabase.from('user_profiles').select('id,name').eq('is_active', true).eq('role', 'employee'),
+        supabase.from('user_profiles').select('id,name'),
       ]);
       setLeads(leadRes.data || []);
       setEmployees(empRes.data || []);
+      setLabelMap(Object.fromEntries((labelRes.data || []).map((e: any) => [e.id, e.name])));
     } catch (e: any) {
       toast.error('Failed to load follow-ups');
     } finally {

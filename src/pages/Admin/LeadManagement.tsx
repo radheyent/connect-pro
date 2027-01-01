@@ -490,14 +490,18 @@ const LeadManagement: React.FC = () => {
       ).order('created_date', { ascending: false }).range(from, from + PAGE_SIZE - 1);
       // Tab counts use the same employee filter but no status/search filter,
       // exactly like the old in-memory counts.
-      const [leadRes, empRes, counts] = await Promise.all([
+      const [leadRes, empRes, labelRes, counts] = await Promise.all([
         dataQuery,
-        supabase.from('user_profiles').select('id,name,role').eq('is_active', true),
+        // Calling process: sirf active Employees — field boy/admin/
+        // disabled assign ya filter mein kabhi nahi (Ricky, 1 Jan 2027).
+        supabase.from('user_profiles').select('id,name,role').eq('is_active', true).eq('role', 'employee'),
+        // Label map alag: purane lead par assignee ka naam bana rahe.
+        supabase.from('user_profiles').select('id,name'),
         fetchTabCounts(empFilter),
       ]);
       if (leadRes.error) throw leadRes.error;
       const empMap: Record<string,string> = {};
-      (empRes.data||[]).forEach((e:any) => { empMap[e.id] = e.name; });
+      (labelRes.data||[]).forEach((e:any) => { empMap[e.id] = e.name; });
       setLeads((leadRes.data||[]).map((l:any) => ({ ...l, _empName: empMap[l.assigned_to] || '' })));
       setTotalCount(leadRes.count ?? 0);
       setTabCounts(counts);
