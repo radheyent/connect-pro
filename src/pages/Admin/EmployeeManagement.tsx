@@ -64,8 +64,11 @@ const EmployeeManagement: React.FC = () => {
 
   // Search / filters / pagination (B-F53)
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  // Default view: sirf active Employees (Ricky, 1 Jan 2027).
+  // Field boy/disabled dekhna ho to filter se chun sakte hain —
+  // management (enable/disable) yahin se hota hai.
+  const [roleFilter, setRoleFilter] = useState('employee');
+  const [statusFilter, setStatusFilter] = useState('active');
   const [currentPage, setCurrentPage] = useState(1);
 
   // B-F39: the last employee-list load error, shown as a banner (never

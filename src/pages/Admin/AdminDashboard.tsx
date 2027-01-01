@@ -121,7 +121,7 @@ const AdminDashboard: React.FC = () => {
       // instead of loading all leads / call_attempts into the browser.
       // Genuine = total calls − fake calls (same as before: a null fake_call
       // counted as genuine, and total − fake preserves that exactly).
-      const { data: emps, error: empsError } = await supabase.from('user_profiles').select('id,name').eq('role','employee');
+      const { data: emps, error: empsError } = await supabase.from('user_profiles').select('id,name').eq('role','employee').eq('is_active', true);
       if (empsError) throw empsError;
       if (emps) {
         const perf = await Promise.all(emps.map(async (emp: any) => {
